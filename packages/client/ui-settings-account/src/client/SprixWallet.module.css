@@ -1,0 +1,33 @@
+.dialog { width: min(650px, 93vw); }
+
+.dialog h3 { font-size: 15px; margin: 22px 0 8px; }
+.dialog button {
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 0;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+}
+
+.dialog button:disabled { opacity: 0.45; cursor: default; }
+.tabs, .balances, .pagination { display: flex; align-items: center; gap: 8px; margin-top: 16px; }
+.tabs button[aria-pressed="true"] { background: #e8e7ff; color: #413498; font-weight: 650; }
+.balances { align-items: stretch; flex-wrap: wrap; }
+
+.balances > div {
+  flex: 1 1 125px;
+  background: color-mix(in srgb, #8779fa 10%, Canvas);
+  border-radius: 12px;
+  padding: 12px 15px;
+}
+
+.balances strong { display: block; margin-top: 6px; font-size: 24px; }
+.ledger { list-style: none; margin: 0; padding: 0; }
+.ledger li {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 0;
+  border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+}
+.ledger li > span:last-child { text-align: right; white-space: nowrap; }
+.pagination { justify-content: center; }

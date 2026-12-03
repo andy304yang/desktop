@@ -1,0 +1,31 @@
+.page {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 60rem;
+  margin-inline: auto;
+  padding: clamp(24px, 6vw, 76px);
+  overflow: auto;
+}
+.page h1 { font-size: 1.65rem; }
+.page h2 { font-size: 1.1rem; }
+.page article { border: 1px solid currentColor; border-radius: 12px; padding: 1rem 1.25rem; }
+.page p { opacity: .75; }
+.tabs { display: flex; gap: .5rem; }
+.tabs button { color: inherit; background: transparent; font: inherit; padding: .4rem .8rem; border: 1px solid transparent; border-radius: 6px; cursor: pointer; }
+.tabs button[aria-pressed=true] { border-color: currentColor; }
+.login { position:fixed; inset:0; z-index:9999; overflow:auto; display:flex; flex-direction:column; color:#252525; background:#f7f7f7; font:14px system-ui,sans-serif; pointer-events:auto; }
+.login header { height:49px; flex:none; display:flex; align-items:center; gap:9px; padding:0 20px 0 82px; border-bottom:1px solid #dedede; -webkit-app-region:drag; }
+.login header small { border-left:1px solid #ccc; padding-left:8px; }
+.login form { width:min(calc(100% - 34px),415px); box-sizing:border-box; margin:auto; padding:26px; border:1px solid #dedede; border-radius:14px; background:white; }
+.mark { display:grid; place-items:center; width:57px; height:57px; margin-bottom:18px; border:1px solid #ddd; background:#f7f7f7; border-radius:15px; }
+.login small,.login p,.login footer { color:#686868; }
+.login h1 { font-size:24px; margin:7px 0; letter-spacing:-.035em; }
+.login form label { display:block; margin:15px 0; font-size:13px; }
+.login label span,.login .agree { display:flex; align-items:center; gap:7px; }
+.login label span {margin-top:6px}
+.login input:not([type=checkbox]),.login button,.login b {padding:9px; background:white; border:1px solid #d8d8d8; border-radius:8px; color:#252525; }
+.login input:not([type=checkbox]) {flex:1; min-width:0}
+.login button {cursor:pointer}
+.login button:disabled {opacity:.5; cursor:default}
+.login .submit {width:100%; background:#222; color:white}
+.login footer {text-align:center; padding:14px; font-size:11px}
