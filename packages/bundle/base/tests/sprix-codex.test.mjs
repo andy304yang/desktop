@@ -110,6 +110,7 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
 
   let probes = 0
   let beforeRetry
+  let cliInput
   const childProcesses = new Set()
   const processMock = mock.module('node:child_process', { namedExports: {
     spawn(...args) {
@@ -118,13 +119,18 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
       child.on('close', () => childProcesses.delete(child))
       return child
     },
-    execFile(_command, _args, _options, callback) {
+    execFile(_command, args, _options, callback) {
       probes += 1
       const input = new PassThrough()
       const chunks = []
       input.on('data', chunk => chunks.push(chunk))
-      input.on('end', () => {
-        const prompt = JSON.parse(Buffer.concat(chunks).toString('utf8')).history.at(-1).text
+      input.on('end', async () => {
+        const history = JSON.parse(Buffer.concat(chunks).toString('utf8')).history
+        const imageFlag = args.find(arg => arg.startsWith('--image='))
+        const paths = imageFlag?.slice('--image='.length).split(',') ?? []
+        try { cliInput = { history, paths, images: await Promise.all(paths.map(path => readFile(path))) } }
+        catch (error) { callback(error, '', ''); return }
+        const prompt = history.at(-1).text
         const addition = prompt.match(/计算 (\d+) \+ (\d+)/)
         callback(null, addition ? String(Number(addition[1]) + Number(addition[2])) : '本地普通聊天', '')
       })
@@ -139,7 +145,10 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
   } })
 
   const { SprixCodex } = await import('../src/sprix-codex.mjs')
-  const adapter = new SprixCodex()
+  const adapter = new SprixCodex(() => ({ async readImageRequest(ref) {
+    assert.equal(ref.attachmentId, 'sha256:fixture-image')
+    return { data: Buffer.from('fixture raster bytes'), mediaType: 'image/png' }
+  } }))
   const message = (text, kind = 'user') => ({ role: 'user', source: { kind }, content: [{ type: 'text', text }] })
   const stream = (messages, sessionId = 'fixture-session', signal) => adapter.stream({
     model: 'gpt-5.6-luna', messages, sessionId, signal,
@@ -155,6 +164,18 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
   }
 
   try {
+    await suite.test('retained images reach the CLI once and offloaded images do not block text', async () => {
+      const image = { type: 'image', attachment: { attachmentId: 'sha256:fixture-image', width: 4, height: 4, bytes: 20 } }
+      const earlier = { ...message('看这张图片'), content: [...message('看这张图片').content, image, image] }
+      assert.equal(await completion([earlier, message('再说一遍')]), '本地普通聊天')
+      assert.deepEqual(cliInput.images, [Buffer.from('fixture raster bytes')])
+      assert.match(cliInput.history[0].text, /\[图片 1\]\n\[图片 1\]/)
+      await assert.rejects(readFile(cliInput.paths[0]), { code: 'ENOENT' })
+      await completion([{ ...earlier, content: [{ ...image, offloaded: true }, { type: 'attachment' }] }, message('继续聊天')])
+      assert.deepEqual(cliInput.paths, [])
+      assert.match(cliInput.history[0].text, /图片已从当前上下文移出/)
+    })
+
     await suite.test('a yielded listener resumes on the same MCP connection until a terminal reply', async () => {
       await reset('yield')
       const iterator = stream([message('帮我开启自动接单')])

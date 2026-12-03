@@ -185,6 +185,28 @@ describe('dsh-skill-filesystem plugin exports', () => {
 })
 
 describe('FileSystemSkillProvider', () => {
+  it('loads skills from the desktop Codex and WorkBuddy roots while preserving local overrides', async () => {
+    const home = await tempDir('desktop-skill-home')
+    const codex = join(home, '.codex', 'skills')
+    const workbuddy = join(home, '.workbuddy', 'skills')
+    await writeSkill(codex, 'codex-only', 'Codex skill', 'Codex instructions.')
+    await writeSkill(workbuddy, 'workbuddy-only', 'WorkBuddy skill', 'WorkBuddy instructions.')
+    await writeSkill(join(codex, '.system'), 'hidden-system', 'Bundled Codex skill')
+    await writeSkill(workbuddy, 'shared', 'Imported version')
+    await writeSkill(join(home, '.agents', 'skills'), 'shared', 'Local version')
+
+    vi.stubEnv('SPRIX_EXTERNAL_SKILL_ROOTS', JSON.stringify([codex, workbuddy]))
+    try {
+      const ctx = await setupLocal(home)
+      expect((await ctx.skills.list()).map(skill => skill.name)).toEqual(['codex-only', 'shared', 'workbuddy-only'])
+      expect((await ctx.skills.get('codex-only'))?.content).toBe('Codex instructions.')
+      expect((await ctx.skills.get('workbuddy-only'))?.content).toBe('WorkBuddy instructions.')
+      expect((await ctx.skills.get('shared'))?.description).toBe('Local version')
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('discovers project, custom, user, and agents skill roots in priority order', async () => {
     const home = await tempDir('skill-home')
     const project = await tempDir('skill-project')

@@ -1,4 +1,4 @@
-// Text-only desktop model. The local Codex CLI owns its ChatGPT subscription login.
+// The local Codex CLI owns its ChatGPT subscription login.
 import { execFile, spawn } from 'node:child_process'
 import { createHash, randomInt, randomUUID } from 'node:crypto'
 import { access, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
@@ -13,6 +13,7 @@ const defaultModel = 'gpt-6.2-sol'
 // Default context windows reported by the local Codex model catalog.
 const contextWindows = { [defaultModel]: 500_000, 'gpt-5.6-luna': 272_000 }
 const models = Object.keys(contextWindows)
+const imageExtensions = new Map([['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/webp', 'webp'], ['image/gif', 'gif']])
 export const inject = ['llm']
 
 async function executable() {
@@ -476,13 +477,25 @@ async function marketReply(options, prompt, onListening) {
   return undefined
 }
 
-async function localText(history, system, signal, model = defaultModel) {
+async function localText(history, system, signal, model = defaultModel, images = [], attachments) {
   const cwd = await mkdtemp(join(tmpdir(), 'sprix-codex-'))
   try {
+    const paths = []
+    for (const [index, ref] of images.entries()) {
+      if (!attachments) throw new Error('桌面附件服务暂不可用，请重试图片对话。')
+      signal?.throwIfAborted()
+      const image = await attachments.readImageRequest(ref, { width: ref.width, height: ref.height, maxBytes: ref.bytes }, signal)
+      const extension = imageExtensions.get(image.mediaType)
+      if (!extension) throw new Error('无法读取这张图片的格式。')
+      const path = join(cwd, `image-${index + 1}.${extension}`)
+      await writeFile(path, image.data, { mode: 0o600 })
+      paths.push(path)
+    }
     const bin = await executable()
     const args = ['exec', '--ignore-user-config', '--ephemeral', '--skip-git-repo-check', '--sandbox', 'read-only',
       '--disable', 'shell_tool', '--disable', 'unified_exec', '--disable', 'apps', '--disable', 'plugins',
-      '--disable', 'multi_agent', '-c', 'web_search="disabled"', '-m', model, '-']
+      '--disable', 'multi_agent', '-c', 'web_search="disabled"', '-m', model,
+      ...(paths.length ? [`--image=${paths.join(',')}`] : []), '-']
     return await new Promise((resolve, reject) => {
       const child = execFile(bin, args, { cwd, signal, timeout: 120000, maxBuffer: 4 * 1024 * 1024 },
         (error, stdout, stderr) => {
@@ -494,7 +507,8 @@ async function localText(history, system, signal, model = defaultModel) {
         })
       child.stdin.on('error', () => {}) // Process failures are reported by the completion callback.
       child.stdin.end(JSON.stringify({
-        instruction: '按对话上下文回答最新的真实用户消息。此模式仅处理文本。' +
+        instruction: '按对话上下文回答最新的真实用户消息。附带的图片按对话中的序号对应。' +
+          '普通文件只提供引用，请勿声称读过未提供内容的文件。' +
           '此模式没有市场工具。可以解释历史业务回执，不能把历史回执写成刚执行的结果，也不能编造报价、发布、接单或交付状态。',
         system,
         history,
@@ -504,9 +518,15 @@ async function localText(history, system, signal, model = defaultModel) {
 }
 
 export class SprixCodex extends LlmAdapter {
+  constructor(resolveAttachments = () => undefined) {
+    super()
+    this.resolveAttachments = resolveAttachments
+  }
+
   providerInfo(id) { return { id, name: '本机 Codex 订阅' } }
   async listModels(provider) {
-    return models.map(id => ({ provider, id, name: id, inputModalities: ['text'], context: { contextWindow: contextWindows[id] } }))
+    const inputModalities = this.resolveAttachments() ? ['text', 'image'] : ['text']
+    return models.map(id => ({ provider, id, name: id, inputModalities, context: { contextWindow: contextWindows[id] } }))
   }
   async resolveModel(provider, model) {
     if (!models.includes(model)) throw new Error('此接入支持 ' + models.join('、'))
@@ -587,15 +607,27 @@ export class SprixCodex extends LlmAdapter {
       yield { type: 'finish', reason: { kind: 'stop' } }
       return
     }
-    const history = options.messages.map(message => {
-      if (message.content.some(block => ['image', 'attachment'].includes(block.type))) throw new Error('本机 Codex 当前支持文字对话')
-      return { role: message.role, text: message.content.filter(block => block.type === 'text').map(block => block.text).join('\n') }
-    }).filter(message => message.text)
-    const text = await localText(history, options.system, options.signal, options.model)
+    const images = new Map()
+    const history = options.messages.map(message => ({
+      role: message.role,
+      text: message.content.map(block => {
+        if (block.type === 'text') return block.text
+        if (block.type === 'image') {
+          if (block.offloaded) return '[此图片已从当前上下文移出]'
+          const ref = block.attachment
+          if (!images.has(ref.attachmentId)) images.set(ref.attachmentId, { ref, number: images.size + 1 })
+          return `[图片 ${images.get(ref.attachmentId).number}]`
+        }
+        if (block.type === 'file' || block.type === 'attachment') return '[本轮仅有文件引用，未提供文件内容]'
+        return ''
+      }).filter(Boolean).join('\n'),
+    })).filter(message => message.text)
+    const text = await localText(history, options.system, options.signal, options.model,
+      [...images.values()].map(image => image.ref), this.resolveAttachments())
     yield { type: 'block-start', index: 0, blockType: 'text' }
     yield { type: 'text-delta', index: 0, text }
     yield { type: 'block-end', index: 0, block: { type: 'text', text } }
     yield { type: 'finish', reason: { kind: 'stop' } }
   }
 }
-export function apply(ctx) { ctx.llm.registerAdapter(['sprix-codex'], new SprixCodex()) }
+export function apply(ctx) { ctx.llm.registerAdapter(['sprix-codex'], new SprixCodex(() => ctx.get('attachments'))) }

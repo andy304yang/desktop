@@ -1,13 +1,16 @@
 import { readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 
-export const externalSkillRoots = [
-  { source: 'Codex', directory: join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'skills') },
-  { source: 'WorkBuddy', directory: join(homedir(), '.workbuddy', 'skills') },
-]
+export function resolveExternalSkillRoots(environment: NodeJS.ProcessEnv) {
+  const home = homedir()
+  return [
+    { source: 'Codex', directory: resolve(environment.CODEX_HOME || join(home, '.codex'), 'skills') },
+    { source: 'WorkBuddy', directory: join(home, '.workbuddy', 'skills') },
+  ]
+}
 
-export async function listExternalSkills() {
+export async function listExternalSkills(externalSkillRoots: ReturnType<typeof resolveExternalSkillRoots>) {
   return Promise.all(externalSkillRoots.map(async ({ source, directory }) => {
     let names: string[]
     try {

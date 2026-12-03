@@ -32,7 +32,7 @@ import { DesktopPlatformView, PLATFORM_IPC, platformBounds } from './platform-vi
 import { installDesktopFileDrag } from './file-drag.ts'
 import { installDesktopDirectoryPicker } from './directory-picker.ts'
 import { DesktopBackendController } from './backend-controller.ts'
-import { externalSkillRoots, listExternalSkills } from './external-skills.ts'
+import { listExternalSkills, resolveExternalSkillRoots } from './external-skills.ts'
 import { createMarketClient } from './sprix-market.ts'
 import { DESKTOP_IPC, SCHEME, assertDesktopSender, type DesktopUpdateState } from './ipc.ts'
 import { readDeviceInfo } from './device-info.ts'
@@ -531,7 +531,7 @@ async function main(): Promise<void> {
     const environment = {
       ...hostEnvironment,
       DSH_DESKTOP_USER_DATA_DIR: app.getPath('userData'),
-      SPRIX_EXTERNAL_SKILL_ROOTS: JSON.stringify(externalSkillRoots.map(root => root.directory)),
+      SPRIX_EXTERNAL_SKILL_ROOTS: JSON.stringify(resolveExternalSkillRoots(hostEnvironment).map(root => root.directory)),
       DSH_CLIENT_VERSION: desktopClientVersion(),
     }
     const host = new DesktopHostProcess(resources.node, resources.dsh, activeProject,
@@ -802,9 +802,9 @@ async function main(): Promise<void> {
     process.platform === 'darwin' ? 'macos' : process.platform === 'win32' ? 'windows' : 'linux', () => { refreshApplicationMenu() }, window => updateOverlays.input(window))
   app.on('will-quit', () => { shortcuts.dispose() })
 
-  ipcMain.handle('sprix:list-external-skills', event => {
+  ipcMain.handle('sprix:list-external-skills', async event => {
     assertProductSender(event)
-    return listExternalSkills()
+    return listExternalSkills(resolveExternalSkillRoots(await loginShell))
   })
   const marketRequest = createMarketClient()
   ipcMain.handle('sprix:market', (event, action, input) => {
