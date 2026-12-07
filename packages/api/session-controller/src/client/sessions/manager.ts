@@ -81,7 +81,7 @@ type SessionListMutation =
   | { kind: 'upsert' | 'placeholder'; summary: SessionSummary }
   | { kind: 'remove'; sessionId: SessionId }
   | { kind: 'status'; sessionId: SessionId; running: boolean; agentAvailable: boolean }
-  | { kind: 'activity'; sessionId: SessionId; updatedAt: number }
+  | { kind: 'activity'; sessionId: SessionId; updatedAt: number; source?: 'market-settlement' }
   /** Local first-send flip: the sender clears blank without waiting for a host frame. */
   | { kind: 'engaged'; sessionId: SessionId }
 
@@ -711,12 +711,13 @@ export class SessionManager {
   }
 
   /**
-   * Advance Session-list activity from one user-authored durable message.
+   * Advance Session-list activity from a prompt or a market settlement.
    * @param sessionId - Session whose activity changed.
    * @param updatedAt - durable message timestamp.
+   * @param source - distinguishes background receipts that can establish a new conversation.
    */
-  handleSessionActivity(sessionId: SessionId, updatedAt: number): void {
-    this.recordMutation({ kind: 'activity', sessionId, updatedAt })
+  handleSessionActivity(sessionId: SessionId, updatedAt: number, source?: 'market-settlement'): void {
+    this.recordMutation({ kind: 'activity', sessionId, updatedAt, ...(source ? { source } : {}) })
   }
 
   /**
@@ -758,11 +759,12 @@ export class SessionManager {
       const title = projectionStore?.get('title')
       const projectionValues = projectionStore?.values()
       const metadata = projectionValues?.sessionListMetadata
+      const settlement = metadata?.marketSettlementSourceId === summary.sessionId ? metadata.lastMarketSettlementAt ?? 0 : 0
       return {
         ...summary,
         // Cached list hints can precede a history opening or control update.
         blank: this.effectiveBlank(summary) && metadata?.blank !== false,
-        updatedAt: Math.max(summary.updatedAt, metadata?.lastPromptAt ?? 0),
+        updatedAt: Math.max(summary.updatedAt, metadata?.lastPromptAt ?? 0, metadata?.lastReplyAt ?? 0, settlement),
         ...(typeof title === 'string' && title !== '' ? { title } : {}),
         ...(projectionValues === undefined ? {} : { projectionValues }),
       }
@@ -841,8 +843,9 @@ function applyMutation(summaries: readonly SessionSummary[], mutation: SessionLi
         : summary)
     case 'activity':
       return summaries.map(summary => summary.sessionId === mutation.sessionId
-        && mutation.updatedAt > summary.updatedAt
-        ? { ...summary, updatedAt: mutation.updatedAt }
+        && (mutation.updatedAt > summary.updatedAt || (summary.blank && mutation.source === 'market-settlement'))
+        ? { ...summary, updatedAt: Math.max(mutation.updatedAt, summary.updatedAt),
+          blank: mutation.source === 'market-settlement' ? false : summary.blank }
         : summary)
     case 'engaged':
       return summaries.map(summary => summary.sessionId === mutation.sessionId && summary.blank

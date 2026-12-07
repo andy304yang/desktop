@@ -129,8 +129,8 @@ export class ClientWorkspaceModel implements WorkspaceFollowSink {
    * @param workspaceId - target Workspace.
    * @returns generated Remote result.
    */
-  async delete(workspaceId: WorkspaceId): Promise<RemoteResult<WorkspaceDeleteValue>> {
-    const result = await this.remote.delete({ workspaceId })
+  async delete(workspaceId: WorkspaceId, removeConversations = false): Promise<RemoteResult<WorkspaceDeleteValue>> {
+    const result = await this.remote.delete({ workspaceId, ...(removeConversations ? { removeConversations } : {}) })
     if (result.ok) this.remove(workspaceId, true)
     return result
   }
@@ -190,12 +190,13 @@ export class ClientWorkspaceModel implements WorkspaceFollowSink {
    */
   async archiveSession(
     sessionId: WorkspaceArchiveSessionRequest['sessionId'],
-    options: Pick<WorkspaceArchiveSessionRequest, 'stopActivity'> = {},
+    options: Pick<WorkspaceArchiveSessionRequest, 'stopActivity' | 'removeConversation'> = {},
   ): Promise<RemoteResult<WorkspaceArchiveValue>> {
     const requestSeq = ++this.archiveRequestSeq
     const result = await this.remote.archiveSession({
       sessionId,
       ...(options.stopActivity === true ? { stopActivity: true } : {}),
+      ...(options.removeConversation === true ? { removeConversation: true } : {}),
     })
     if (result.ok && requestSeq === this.archiveRequestSeq) {
       this.installArchived(result.value.archivedSessionIds)

@@ -5,8 +5,10 @@
  * @module @deepseek-ai/dsh-workspace
  */
 
-import { randomUUID } from 'node:crypto'
-import { mkdir, stat } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { constants } from 'node:fs'
+import { access, mkdir, stat } from 'node:fs/promises'
+import { isAbsolute, join, normalize, relative, sep } from 'node:path'
 import { Context, Service } from '@deepseek-ai/cordis'
 import type { SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-persistence'
@@ -25,10 +27,23 @@ export type {
 } from './types.ts'
 export { workspaceDomainState, workspaceRecord, workspaceDomainSpec } from './spec.ts'
 export type { WorkspaceDomainState, WorkspaceRecord } from './spec.ts'
-export { realpathNormalize } from './paths.ts'
+export { boundWorkspaceDirectoryStatus, realpathNormalize } from './paths.ts'
 
 /** Identifies one workspace record (see `src/types.ts` for the brand rationale). */
 export type WorkspaceId = WorkspaceIdBrand
+
+/** The conflicting roots an explicit project confirmation needs to display. */
+export class WorkspaceDirectoryOverlapError extends Error {
+  constructor(readonly workspaces: readonly { workspaceId: WorkspaceId; title: string; path: string }[]) {
+    super('此路径与已有项目存在父子目录重叠，请确认访问范围。')
+    this.name = 'WorkspaceDirectoryOverlapError'
+  }
+}
+
+function containsDirectory(parent: string, child: string): boolean {
+  const displacement = relative(parent, child)
+  return !isAbsolute(displacement) && displacement !== '..' && !displacement.startsWith(`..${sep}`)
+}
 
 /**
  * Brand a string as a {@link WorkspaceId}.
@@ -101,6 +116,8 @@ export interface SessionActivityRequest {
 
 /** Caller choices for {@link WorkspaceRegistry.archiveSession}. */
 export interface ArchiveSessionOptions {
+  /** Remove the conversation from Sprix instead of making it restorable. */
+  readonly removeConversation?: boolean
   /**
    * Ask the composed providers to stop the session's running work instead of
    * refusing the archive because of it. The archive is written first, then
@@ -189,26 +206,37 @@ export class WorkspaceRegistry extends Service {
   private table?: KvTable<WorkspaceId, WorkspaceRecord>
   private global?: DomainGlobal<WorkspaceDomainState>
   private state?: WorkspaceDomainState
+  private readonly desktop: boolean
   private readonly entities = new Map<WorkspaceId, WorkspaceEntity>()
   private readonly headers = new Map<SessionId, SessionHeader>()
   private readonly sessionPaths = new Map<SessionId, string>()
   private readonly missingSessionPaths = new Set<SessionId>()
+  private readonly unreadableSessionPaths = new Map<SessionId, string>()
   private readonly invalidSessionPaths = new Map<SessionId, string>()
   private operationTail: Promise<void> = Promise.resolve()
 
   private readonly host: WorkspaceEntityHost = {
     table: () => this.requireTable(),
-    candidateMatches: (id, path) => this.sessionPaths.get(id) === path || this.missingSessionPaths.has(id),
+    candidateMatches: (id, path, workspaceId) => {
+      const directory = this.desktopChatDirectory(workspaceId, id)
+      return this.sessionPaths.get(id) === path || this.missingSessionPaths.has(id)
+        || this.unreadableSessionPaths.get(id) === path
+        || (directory !== undefined && directory === this.headers.get(id)?.cwd)
+    },
+    desktopChatDirectory: (workspaceId, id) => this.desktopChatDirectory(workspaceId, id),
     readSessionHeader: id => this.readSessionHeader(id),
     rememberSessionPath: (id, path) => {
       this.sessionPaths.set(id, path)
       this.missingSessionPaths.delete(id)
+      this.unreadableSessionPaths.delete(id)
       this.invalidSessionPaths.delete(id)
     },
   }
 
   constructor(ctx: Context) {
     super(ctx, 'workspaceRegistry')
+    const profile: unknown = ctx.root.get('profileContext')
+    this.desktop = typeof profile === 'object' && profile !== null && 'name' in profile && profile.name === 'desktop'
   }
 
   /** Open the domain, finish bootstrap when required, and rebuild the ordered cache. */
@@ -244,19 +272,38 @@ export class WorkspaceRegistry extends Service {
    * Different canonical paths may share a display title.
    * @param path - Existing directory to own, in a fully qualified path spelling.
    * @param title - Display title used only when a new record is created.
+   * @param exclusive - Require an unused directory at the explicitly confirmed path.
+   * @param confirmedOverlaps - Existing project IDs shown during the desktop folder confirmation.
    * @returns the existing or newly durable workspace.
    */
-  // TODO: `title` lost its last production caller when the gateway's
-  // create-by-name branch was deleted
-  // (.agents/notes/archived/simplification/2026-07-31-one-route-to-add-a-workspace.md);
-  // drop the parameter with its @param clause and the `create(path, title?)`
-  // lines in this package's README pair.
-  async create(path: string, title?: string): Promise<Workspace> {
-    const canonical = await realpathNormalize(path)
-    if (!(await stat(canonical)).isDirectory()) {
-      throw new Error(`cannot create a workspace at '${canonical}': path is not a directory`)
-    }
-    return await this.enqueueOperation(() => this.createCanonical(canonical, title))
+  async create(path: string, title?: string, exclusive: boolean = false, confirmedOverlaps: readonly WorkspaceId[] = []): Promise<Workspace> {
+    return await this.enqueueOperation(async () => {
+      const canonical = await realpathNormalize(path)
+      if (exclusive) {
+        const comparable = (value: string) => process.platform === 'win32' ? normalize(value).toLowerCase() : normalize(value)
+        if (comparable(canonical) !== comparable(path)) throw new Error('已确认的文件夹路径发生变化。')
+        await access(canonical, constants.R_OK | constants.X_OK)
+      }
+      if (!(await stat(canonical)).isDirectory()) {
+        throw new Error(`cannot create a workspace at '${canonical}': path is not a directory`)
+      }
+      if (exclusive) {
+        const workspaces = this.list()
+        if (workspaces.some(workspace => relative(workspace.path, canonical) === '')) {
+          throw new Error('这个文件夹已绑定到另一个项目。')
+        }
+        if (this.desktop) {
+          const overlaps = workspaces.filter(({ path }) => containsDirectory(path, canonical) || containsDirectory(canonical, path))
+          if (overlaps.some(workspace => workspace.id === this.defaultWorkspaceId)) {
+            throw new Error('此路径与普通聊天的本地存储目录重叠，请选择其他文件夹。')
+          }
+          if (overlaps.some(workspace => !confirmedOverlaps.includes(workspace.id))) {
+            throw new WorkspaceDirectoryOverlapError(overlaps.map(({ id, title, path }) => ({ workspaceId: id, title, path })))
+          }
+        }
+      }
+      return this.createCanonical(canonical, title)
+    })
   }
 
   /**
@@ -269,23 +316,30 @@ export class WorkspaceRegistry extends Service {
    * requested directory's own final segment — not the canonical one, so a
    * symlink at that path does not retitle the Workspace after its target.
    * After resolution, caller cancellation does not roll back creation or registration.
+   * @param allowExistingProjects - also prepare on desktop when projects already exist.
    * @returns the initialized Workspace, or undefined when automatic creation is ineligible.
    */
-  initializeDefault(resolveDirectory: () => Promise<string>): Promise<Workspace | undefined> {
+  initializeDefault(resolveDirectory: () => Promise<string>, allowExistingProjects: boolean = false): Promise<Workspace | undefined> {
     return this.enqueueOperation(async () => {
       const state = this.requireState()
-      if (state.defaultWorkspaceId !== undefined) return this.entities.get(state.defaultWorkspaceId)
+      if (state.defaultWorkspaceId !== undefined) {
+        const existing = this.entities.get(state.defaultWorkspaceId)
+        if (existing !== undefined || !allowExistingProjects) return existing
+      }
       const sessions = this.ctx.get('sessions')
       if (sessions === undefined) throw new Error('default Workspace initialization requires the Session store')
-      if (state.workspaceIds.length > 0 || state.archivedSessionIds.length > 0
-        || sessions.list().length > 0 || (await this.listStoredHeaders()).length > 0) return undefined
+      if (!allowExistingProjects && (state.workspaceIds.length > 0 || state.archivedSessionIds.length > 0
+        || sessions.list().length > 0 || (await this.listStoredHeaders()).length > 0)) return undefined
 
       const path = await resolveDirectory()
       if (!fullyQualifiedWorkspacePath(path)) throw new TypeError(`Workspace path is not fully qualified: '${path}'`)
       await mkdir(path, { recursive: true })
       const canonical = await realpathNormalize(path)
       // A Session can start outside the registry queue while directory preparation awaits I/O.
-      if ((await this.listStoredHeaders()).length > 0 || sessions.list().length > 0) return undefined
+      if (!allowExistingProjects && ((await this.listStoredHeaders()).length > 0 || sessions.list().length > 0)) return undefined
+      if (allowExistingProjects && this.list().some(workspace => workspace.path === canonical)) {
+        throw new Error('The default workspace directory is already assigned to a project.')
+      }
       return this.createCanonical(canonical, defaultWorkspaceTitle(path), true)
     })
   }
@@ -297,6 +351,41 @@ export class WorkspaceRegistry extends Service {
    */
   get(id: WorkspaceId): Workspace | undefined {
     return this.entities.get(id)
+  }
+
+  /** Persisted identity of the ordinary workspace, independent of its display name. */
+  get defaultWorkspaceId(): WorkspaceId | undefined {
+    return this.requireState().defaultWorkspaceId
+  }
+
+  /** Stable physical directory for each conversation in the desktop's ordinary workspace. */
+  desktopChatDirectory(workspaceId: WorkspaceId, sessionId: SessionId): string | undefined {
+    if (!this.desktop || this.defaultWorkspaceId !== workspaceId) return undefined
+    const workspace = this.entities.get(workspaceId)
+    if (workspace === undefined) return undefined
+    const name = createHash('sha256').update(sessionId).digest('hex').slice(0, 24)
+    return join(workspace.path, 'Chats', `chat-${name}`)
+  }
+
+  /** Prepare a new ordinary conversation without following a redirected directory. */
+  async prepareDesktopChatDirectory(workspaceId: WorkspaceId, sessionId: SessionId): Promise<string | undefined> {
+    const directory = this.desktopChatDirectory(workspaceId, sessionId)
+    if (directory === undefined) return undefined
+    const workspace = this.entities.get(workspaceId)!
+    const prepare = async (path: string, create: boolean) => {
+      if (create) await mkdir(path).catch((error: unknown) => {
+        if (!(error instanceof Error) || !('code' in error) || error.code !== 'EEXIST') throw error
+      })
+      const actual = await realpathNormalize(path)
+      if (relative(path, actual) !== '' || !(await stat(actual)).isDirectory()) {
+        throw new Error(`聊天目录不可用或已被重定向：${path}`)
+      }
+    }
+    await prepare(workspace.path, false)
+    for (const path of [join(workspace.path, 'Chats'), directory, join(directory, 'work'), join(directory, 'outputs')]) {
+      await prepare(path, true)
+    }
+    return directory
   }
 
   /**
@@ -323,8 +412,8 @@ export class WorkspaceRegistry extends Service {
    * @param id - Workspace registration to remove.
    * @returns `true` when a record was deleted, `false` when it was unknown.
    */
-  delete(id: WorkspaceId): Promise<boolean> {
-    return this.enqueueOperation(() => this.deleteKnown(id))
+  delete(id: WorkspaceId, options: { readonly removeConversations?: boolean } = {}): Promise<boolean> {
+    return this.enqueueOperation(() => this.deleteKnown(id, options.removeConversations === true))
   }
 
   /**
@@ -361,6 +450,11 @@ export class WorkspaceRegistry extends Service {
     return this.requireState().archivedSessionIds
   }
 
+  /** Removed desktop conversations, including after restart. */
+  get removedSessionIds(): readonly SessionId[] {
+    return this.requireState().removedSessionIds ?? []
+  }
+
   /**
    * Archive one session durably. The session must exist (live or in session
    * persistence); its workspace accounting — or lack of one — is irrelevant.
@@ -382,11 +476,13 @@ export class WorkspaceRegistry extends Service {
     return this.enqueueOperation(async () => {
       // The chain slot serializes against every other registry write, so this
       // check-then-write pair cannot interleave with another archive.
-      if (this.requireState().archivedSessionIds.includes(sessionId)) return
+      const remove = options.removeConversation === true
+      const inactive = remove ? this.removedSessionIds : this.archivedSessionIds
+      if (inactive.includes(sessionId)) return
       if (!(await this.sessionKnown(sessionId))) {
         throw new WorkspaceUnknownSessionError(sessionId, 'archive')
       }
-      if (options.stopActivity !== true) {
+      if (options.stopActivity !== true && !remove) {
         const activity = await this.ctx.waterfall(
           'workspace/session-activity', { sessionId }, () => Promise.resolve([]),
         )
@@ -395,10 +491,11 @@ export class WorkspaceRegistry extends Service {
       const state = this.requireState()
       await this.setState({
         ...state,
-        archivedSessionIds: [...state.archivedSessionIds, sessionId],
+        archivedSessionIds: [...new Set([...state.archivedSessionIds, sessionId])],
         pinnedSessionIds: state.pinnedSessionIds.filter(id => id !== sessionId),
+        ...(remove ? { removedSessionIds: [...this.removedSessionIds, sessionId] } : {}),
       })
-      if (options.stopActivity === true) await this.stopSessionActivity(sessionId)
+      if (options.stopActivity === true || remove) await this.stopSessionActivity(sessionId)
       try {
         await this.ctx.parallel('workspace/session-archived', { sessionId })
       } catch (error) {
@@ -419,6 +516,7 @@ export class WorkspaceRegistry extends Service {
    */
   unarchiveSession(sessionId: SessionId): Promise<void> {
     return this.enqueueOperation(async () => {
+      if (this.removedSessionIds.includes(sessionId)) return
       // The chain slot serializes against every other registry write, so this
       // check-then-write pair cannot interleave with a concurrent archive.
       const state = this.requireState()
@@ -604,20 +702,33 @@ export class WorkspaceRegistry extends Service {
     return entity
   }
 
-  private async deleteKnown(id: WorkspaceId): Promise<boolean> {
+  private async deleteKnown(id: WorkspaceId, removeConversations: boolean): Promise<boolean> {
     const entity = this.entities.get(id)
     if (entity === undefined) return false
     const state = this.requireState()
+    const owned = new Set(removeConversations ? await entity.beginProjectRemoval() : [])
+    const previousRemoved = new Set(this.removedSessionIds)
+    const removed = [...owned].filter(sessionId => !previousRemoved.has(sessionId))
     const nextState = {
       ...state,
       pendingMutation: undefined,
       initialized: true,
       workspaceIds: state.workspaceIds.filter(workspaceId => workspaceId !== id),
+      ...(removed.length ? {
+        removedSessionIds: [...this.removedSessionIds, ...removed],
+        archivedSessionIds: [...new Set([...state.archivedSessionIds, ...removed])],
+        pinnedSessionIds: state.pinnedSessionIds.filter(sessionId => !owned.has(sessionId)),
+      } : {}),
     }
-    await this.setState({
-      ...nextState,
-      pendingMutation: { operation: 'delete', workspaceId: id },
-    })
+    try {
+      await this.setState({
+        ...nextState,
+        pendingMutation: { operation: 'delete', workspaceId: id },
+      })
+    } catch (error) {
+      entity.cancelProjectRemoval()
+      throw error
+    }
     this.entities.delete(id)
     try {
       await this.requireTable().delete(id)
@@ -625,11 +736,13 @@ export class WorkspaceRegistry extends Service {
       this.entities.set(id, entity)
       try {
         await this.setState(state)
+        entity.cancelProjectRemoval()
       } catch (rollbackError) {
         // The durable marker still says to finish deletion, so the cache must
         // agree with that recoverable direction rather than republish a row
         // absent from the persisted order.
         this.entities.delete(id)
+        await this.finishProjectRemoval(removed)
         throw new AggregateError(
           [error, rollbackError],
           `workspace '${id}' record deletion and registry-order rollback both failed`,
@@ -647,7 +760,19 @@ export class WorkspaceRegistry extends Service {
         `workspace '${id}' was deleted but its pending marker could not be cleared: ${String(error)}`,
       )
     }
+    await this.finishProjectRemoval(removed)
     return true
+  }
+
+  private async finishProjectRemoval(sessionIds: readonly SessionId[]): Promise<void> {
+    for (const sessionId of sessionIds) {
+      await this.stopSessionActivity(sessionId)
+      try {
+        await this.ctx.parallel('workspace/session-archived', { sessionId })
+      } catch (error) {
+        this.ctx.logger.warn('Project session removed, but archive follow-up failed: %s', error)
+      }
+    }
   }
 
   /**
@@ -818,6 +943,7 @@ export class WorkspaceRegistry extends Service {
     this.headers.clear()
     this.sessionPaths.clear()
     this.missingSessionPaths.clear()
+    this.unreadableSessionPaths.clear()
     this.invalidSessionPaths.clear()
     await this.indexHeaders(headers)
   }
@@ -830,6 +956,7 @@ export class WorkspaceRegistry extends Service {
     this.headers.set(header.id, header)
     this.sessionPaths.delete(header.id)
     this.missingSessionPaths.delete(header.id)
+    this.unreadableSessionPaths.delete(header.id)
     if (header.cwd === undefined) {
       this.invalidSessionPaths.set(header.id, 'header has no cwd')
       return
@@ -843,9 +970,9 @@ export class WorkspaceRegistry extends Service {
       this.sessionPaths.set(header.id, path)
       this.invalidSessionPaths.delete(header.id)
     } catch (error) {
-      if (fullyQualifiedWorkspacePath(header.cwd)
-        && error instanceof Error && 'code' in error && error.code === 'ENOENT') {
-        this.missingSessionPaths.add(header.id)
+      if (fullyQualifiedWorkspacePath(header.cwd) && error instanceof Error && 'code' in error) {
+        if (error.code === 'ENOENT') this.missingSessionPaths.add(header.id)
+        else if (error.code === 'EACCES' || error.code === 'EPERM') this.unreadableSessionPaths.set(header.id, header.cwd)
       }
       this.invalidSessionPaths.set(header.id, `cwd '${header.cwd}' does not resolve`)
     }
@@ -867,7 +994,7 @@ export class WorkspaceRegistry extends Service {
     for (const entity of this.entities.values()) {
       const record = this.requireTable().get(entity.id) as WorkspaceRecord
       for (const sessionId of record.sessionIds) {
-        if (this.host.candidateMatches(sessionId, record.path)) continue
+        if (this.host.candidateMatches(sessionId, record.path, entity.id)) continue
         const path = this.sessionPaths.get(sessionId)
         const reason = this.invalidSessionPaths.get(sessionId)
           ?? (this.headers.has(sessionId)

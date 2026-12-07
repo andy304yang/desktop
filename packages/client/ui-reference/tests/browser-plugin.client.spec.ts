@@ -119,6 +119,7 @@ async function bench(
   new RemoteService(ctx)
   ctx.provide('remote.fileReferences', { list: files })
   ctx.provide('remote.sessionReferenceResolver', { candidates: sessions })
+  ctx.provide('remote.workspaceFiles', { stat: vi.fn() })
   ctx.provide('locale', new LocaleRuntime(ctx))
   const sessionStore = new TestSessions(async (action) => { await action() }, ctx)
   onTestFinished(async () => {
@@ -143,7 +144,7 @@ describe('apply', () => {
   it('declares its services and releases the @ reference registration on disposal', async () => {
     expect(inject).toEqual([
       'inputTriggers', 'locale', 'sessions', 'remote', 'remote.fileReferences',
-      'remote.sessionReferenceResolver', 'sidebarRight', 'slots', 'uiConversation',
+      'remote.sessionReferenceResolver', 'remote.workspaceFiles', 'sidebarRight', 'slots', 'uiConversation',
     ])
     const { fiber } = await bench()
     let registered: InputTriggerSource | undefined
@@ -166,6 +167,7 @@ describe('apply', () => {
     new RemoteService(ctx)
     ctx.provide('remote.fileReferences', { list: () => Promise.resolve({ ok: true, value: [] }) })
     ctx.provide('remote.sessionReferenceResolver', { candidates: () => Promise.resolve({ ok: true, value: [] }) })
+    ctx.provide('remote.workspaceFiles', { stat: vi.fn() })
     ctx.provide('locale', new LocaleRuntime(ctx))
     const sessions = new TestSessions(async (action) => { await action() }, ctx)
     onTestFinished(() => sessions.disposeScopes())
@@ -678,6 +680,25 @@ describe('pick and codec', () => {
 })
 
 describe('reference preview', () => {
+  it('checks a desktop file under the originating Session and preserves missing versus unavailable', async () => {
+    vi.stubGlobal('__DSH_HOST_PATHS__', {})
+    onTestFinished(() => vi.unstubAllGlobals())
+    const { ctx } = await bench()
+    const stat = vi.mocked(ctx.remote.workspaceFiles.stat)
+      .mockResolvedValueOnce({ ok: false, error: { code: 'workspace-file/not-found' } })
+      .mockResolvedValueOnce({ ok: false, error: { code: 'gateway/internal' } })
+      .mockResolvedValueOnce({ ok: true, value: {} })
+    const entry = ctx.slots.entries('conversation.user.text.node').find(candidate => candidate.options.key === 'file')!
+    const factory = entry.inject as NonNullable<typeof entry.inject> & ((id: SessionId) => FileReferenceInjected)
+    const file = factory(session.sessionId)
+    const signal = new AbortController().signal
+    const target = '/workspace/docs/a b.md'
+    await expect(file.checkFile?.(target, signal)).resolves.toBe('missing')
+    await expect(file.checkFile?.(target, signal)).resolves.toBe('unavailable')
+    await expect(file.checkFile?.(target, signal)).resolves.toBe('available')
+    expect(stat).toHaveBeenCalledWith(session.sessionId, target, signal)
+  })
+
   it('binds each inline file action to its originating Session', async () => {
     const { ctx, sessions } = await bench()
     const entry = ctx.slots.entries('conversation.user.text.node').find(candidate => candidate.options.key === 'file')!

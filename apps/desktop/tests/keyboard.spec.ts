@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { EventEmitter } from 'node:events'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
@@ -14,6 +14,11 @@ import type { DesktopBrowserLeaseId, DesktopBrowserReservation } from '@deepseek
 import { DESKTOP_IPC } from '../src/ipc.ts'
 
 const ipc = vi.hoisted(() => ({ handle: vi.fn(), removeHandler: vi.fn() }))
+const finderReveal = vi.hoisted(() => vi.fn())
+const browserSession = vi.hoisted(() => ({
+  setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn(), setDevicePermissionHandler: vi.fn(),
+  setDisplayMediaRequestHandler: vi.fn(), on: vi.fn(), webRequest: { onBeforeRequest: vi.fn() },
+}))
 const overlays = await vi.hoisted(async () => {
   const { EventEmitter } = await import('node:events')
   class Window extends EventEmitter {
@@ -32,10 +37,9 @@ const overlays = await vi.hoisted(async () => {
   }
   return { Window }
 })
-vi.mock('electron', () => ({ ipcMain: ipc, BrowserWindow: overlays.Window, WebContentsView: overlays.Window, app: { isPackaged: true }, session: { fromPartition: () => ({
-  setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn(), setDevicePermissionHandler: vi.fn(),
-  setDisplayMediaRequestHandler: vi.fn(), on: vi.fn(), webRequest: { onBeforeRequest: vi.fn() },
-}) } }))
+vi.mock('electron', () => ({ ipcMain: ipc, BrowserWindow: overlays.Window, WebContentsView: overlays.Window,
+  app: { isPackaged: true, getPath: () => tmpdir() }, session: { fromPartition: () => browserSession },
+  shell: { showItemInFolder: finderReveal } }))
 const { installDesktopShortcuts } = await import('../src/keyboard.ts')
 const { DesktopBrowserGuests } = await import('../src/browser-guests.ts')
 const { DesktopUpdateOverlays } = await import('../src/update-overlay.ts')
@@ -62,8 +66,12 @@ const installFixture = installDesktopShortcuts as (
   overlayInput: (window: WindowFixture) => { readonly revision: number; readonly blocked: boolean },
 ) => KeyboardFixture
 type GuestsFixture = {
-  acquire(owner: ContentsFixture, workspace: unknown): DesktopBrowserReservation
+  setAccount(accountId: string | undefined): void
+  acquire(owner: ContentsFixture, workspace: unknown, accountId: string): DesktopBrowserReservation
   release(owner: ContentsFixture, id: unknown): Promise<void>
+  cancelActiveDownload(owner: ContentsFixture, id: unknown): void
+  resumeInterruptedDownload(owner: ContentsFixture, id: unknown): boolean
+  revealSavedDownload(owner: ContentsFixture, id: unknown): Promise<boolean>
   bind(window: WindowFixture, attachInput: (guest: ContentsFixture, name: DesktopBrowserLeaseId) => () => void): void
 }
 
@@ -204,7 +212,8 @@ it.each([false, true])('blocks approved browser guest input across update overla
   ])
   const guests = new DesktopBrowserGuests(() => undefined) as GuestsFixture
   guests.bind(f.window, (guest, name) => f.keyboard.attachGuest(f.window, guest, name))
-  const reservation = guests.acquire(f.contents, 'session:test')
+  guests.setAccount('desktop-account')
+  const reservation = guests.acquire(f.contents, 'session:test', 'desktop-account')
   const { frame, guest } = browserGuest(reservation)
   const attach = () => {
     const event = { preventDefault: vi.fn() }
@@ -718,7 +727,8 @@ it.each(['macos', 'windows', 'linux'] as const)('routes approved %s browser gues
   const guests = new DesktopBrowserGuests(() => undefined) as GuestsFixture
   const attach = vi.fn((guest: ContentsFixture, name: DesktopBrowserLeaseId) => f.keyboard.attachGuest(f.window, guest, name))
   guests.bind(f.window, attach)
-  const reservation = guests.acquire(f.contents, 'session:test')
+  guests.setAccount('desktop-account')
+  const reservation = guests.acquire(f.contents, 'session:test', 'desktop-account')
   const { frame, guest } = browserGuest(reservation)
   const rejected = { preventDefault: vi.fn() }
   f.contents.emit('will-attach-webview', rejected, {}, { src: 'about:blank#unknown', partition: reservation.partition })
@@ -757,6 +767,113 @@ it.each(['macos', 'windows', 'linux'] as const)('routes approved %s browser gues
   expect(f.contents.send).toHaveBeenCalledOnce()
   guest.emit('destroyed')
   await release
+})
+
+it('asks the user where to save an approved browser download and reports the actual outcome to its source tab', async () => {
+  const f = await fixture('macos')
+  const guests = new DesktopBrowserGuests(() => 'http://127.0.0.1:3456') as GuestsFixture
+  guests.bind(f.window, () => () => {})
+  guests.setAccount('desktop-account')
+  const reservation = guests.acquire(f.contents, 'session:downloads', 'desktop-account')
+  const { frame, guest } = browserGuest(reservation)
+  f.contents.emit('will-attach-webview', { preventDefault: vi.fn() }, {}, { src: frame.url, partition: reservation.partition })
+  f.contents.emit('did-attach-webview', {}, guest)
+  guest.emit('dom-ready')
+  frame.url = 'https://example.test/files'
+  const handler = browserSession.on.mock.calls.find(([name]) => name === 'will-download')![1]
+  const downloadRoot = await mkdtemp(join(tmpdir(), 'dsh-browser-download-'))
+  onTestFinished(() => rm(downloadRoot, { recursive: true, force: true }))
+  const savedPath = join(downloadRoot, 'renamed.txt')
+  function item(url: string) {
+    return Object.assign(new EventEmitter(), {
+      getFilename: () => 'download.txt', getMimeType: () => 'text/plain', getURLChain: () => [url],
+      setSaveDialogOptions: vi.fn(), getSavePath: () => savedPath, cancel: vi.fn(),
+      canResume: vi.fn(() => true), resume: vi.fn(),
+      getTotalBytes: () => 100, getReceivedBytes: () => 40,
+    })
+  }
+  const denied = { preventDefault: vi.fn() }
+  const invalid = item('http://localhost:3456/private')
+  handler(denied, invalid, guest)
+  expect(denied.preventDefault).toHaveBeenCalledOnce()
+  expect(invalid.setSaveDialogOptions).not.toHaveBeenCalled()
+  const file = item('https://example.test/file.txt')
+  const accepted = { preventDefault: vi.fn() }
+  handler(accepted, file, guest)
+  expect(accepted.preventDefault).not.toHaveBeenCalled()
+  expect(file.setSaveDialogOptions).toHaveBeenCalledWith(expect.objectContaining({ defaultPath: join(tmpdir(), 'download.txt') }))
+  expect(f.contents.send).toHaveBeenLastCalledWith(DESKTOP_IPC.browserDownload,
+    { lease: reservation.lease, status: 'pending', name: 'download.txt' })
+  file.emit('updated', {}, 'progressing')
+  expect(f.contents.send).toHaveBeenLastCalledWith(DESKTOP_IPC.browserDownload,
+    { lease: reservation.lease, status: 'downloading', name: 'download.txt', progress: 40 })
+  const count = vi.mocked(f.contents.send).mock.calls.length
+  file.emit('updated', {}, 'progressing')
+  expect(f.contents.send).toHaveBeenCalledTimes(count)
+  const another = guests.acquire(f.contents, 'session:other-tab', 'desktop-account')
+  expect(guests.resumeInterruptedDownload(f.contents, reservation.lease)).toBe(false)
+  file.emit('updated', {}, 'interrupted')
+  expect(f.contents.send).toHaveBeenLastCalledWith(DESKTOP_IPC.browserDownload,
+    { lease: reservation.lease, status: 'interrupted', name: 'download.txt', progress: 40, canResume: true })
+  expect(guests.resumeInterruptedDownload(f.contents, another.lease)).toBe(false)
+  expect(guests.resumeInterruptedDownload(f.contents, reservation.lease)).toBe(true)
+  expect(guests.resumeInterruptedDownload(f.contents, reservation.lease)).toBe(false)
+  expect(file.resume).toHaveBeenCalledOnce()
+  file.emit('updated', {}, 'progressing')
+  expect(f.contents.send).toHaveBeenLastCalledWith(DESKTOP_IPC.browserDownload,
+    { lease: reservation.lease, status: 'downloading', name: 'download.txt', progress: 40 })
+  await writeFile(savedPath, 'browser download fixture')
+  file.emit('done', {}, 'completed')
+  await vi.waitFor(() => expect(f.contents.send).toHaveBeenLastCalledWith(DESKTOP_IPC.browserDownload,
+    { lease: reservation.lease, status: 'saved', name: 'renamed.txt' }))
+  await expect(guests.revealSavedDownload(f.contents, another.lease)).resolves.toBe(false)
+  await expect(guests.revealSavedDownload(f.contents, reservation.lease)).resolves.toBe(true)
+  expect(finderReveal).toHaveBeenCalledExactlyOnceWith(savedPath)
+  await rename(savedPath, savedPath + '.moved')
+  await writeFile(savedPath, 'a replacement')
+  await expect(guests.revealSavedDownload(f.contents, reservation.lease)).resolves.toBe(false)
+  expect(finderReveal).toHaveBeenCalledOnce()
+  const stopped = item('https://example.test/stop.txt')
+  handler(accepted, stopped, guest)
+  stopped.canResume.mockReturnValue(false)
+  stopped.emit('updated', {}, 'interrupted')
+  expect(guests.resumeInterruptedDownload(f.contents, reservation.lease)).toBe(false)
+  guests.cancelActiveDownload(f.contents, another.lease)
+  expect(stopped.cancel).not.toHaveBeenCalled()
+  guests.cancelActiveDownload(f.contents, reservation.lease)
+  expect(stopped.cancel).toHaveBeenCalledOnce()
+  stopped.emit('done', {}, 'cancelled')
+  expect(f.contents.send).toHaveBeenLastCalledWith(DESKTOP_IPC.browserDownload,
+    { lease: reservation.lease, status: 'cancelled', name: 'download.txt' })
+})
+
+it('persists browser storage per verified Sprix account and workspace and revokes old account guests', async () => {
+  const f = await fixture('macos')
+  const guests = new DesktopBrowserGuests(() => 'http://127.0.0.1:3456') as GuestsFixture
+  guests.bind(f.window, () => () => {})
+  expect(() => guests.acquire(f.contents, 'cwd:/same-project', 'first-account')).toThrow()
+  guests.setAccount('first-account')
+  const first = guests.acquire(f.contents, 'cwd:/same-project', 'first-account')
+  expect(first.partition).toMatch(/^persist:dsh-sidebar-browser-v1-[0-9a-f]{64}$/)
+  expect(guests.acquire(f.contents, 'cwd:/same-project', 'first-account').partition).toBe(first.partition)
+  expect(guests.acquire(f.contents, 'cwd:/other-project', 'first-account').partition).not.toBe(first.partition)
+  const restarted = new DesktopBrowserGuests(() => undefined) as GuestsFixture
+  restarted.setAccount('first-account')
+  expect(restarted.acquire(f.contents, 'cwd:/same-project', 'first-account').partition).toBe(first.partition)
+
+  const { guest, frame } = browserGuest(first)
+  f.contents.emit('will-attach-webview', { preventDefault: vi.fn() }, {}, { src: frame.url, partition: first.partition })
+  f.contents.emit('did-attach-webview', {}, guest)
+  guest.emit('dom-ready')
+  guests.setAccount('second-account')
+  expect(guest.close).toHaveBeenCalledOnce()
+  expect(() => guests.acquire(f.contents, 'cwd:/same-project', 'first-account')).toThrow()
+  expect(guests.acquire(f.contents, 'cwd:/same-project', 'second-account').partition).not.toBe(first.partition)
+  const checkRequest = browserSession.webRequest.onBeforeRequest.mock.calls[0]![0]
+  const callback = vi.fn()
+  checkRequest({ url: 'https://example.test' }, callback)
+  expect(callback).toHaveBeenCalledWith({ cancel: true })
+  guest.emit('destroyed')
 })
 
 it('keeps browser guest chord state local and leaves accepted bindings active through guest navigation', async () => {

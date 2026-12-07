@@ -118,7 +118,7 @@ interface WorkspaceNavigation {
   openSession(sessionId: SessionId): void
   openWorkspace(
     workspaceId: Parameters<ConversationInjected['selectWorkspace']>[0],
-    beforeOpen: (sessionId: SessionId) => void,
+    beforeOpen?: (sessionId: SessionId) => void,
   ): Promise<void>
 }
 
@@ -365,7 +365,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       hooks: {
         composerBlock: sessionId === undefined ? ABSENT_BLOCK : composerBlocks.storeFor(sessionId),
       },
-      selectWorkspace: workspaceId => workspaceNavigation.openWorkspace(workspaceId, (nextId) => {
+      selectWorkspace: workspaceId => workspaceNavigation.openWorkspace(workspaceId, 'sprixTestMarket' in globalThis ? undefined : (nextId) => {
         if (sessionId !== undefined && nextId !== sessionId) {
           const from = inputHub.shell(sessionId)
           // A draft with a submission in flight stays with the Session that is admitting it.
@@ -524,9 +524,11 @@ export function apply(ctx: Context, config: Config = Config({})): void {
               uploads.push(file)
               continue
             }
-            const relative = relativizeToCwd(path, cwd)
+            // Sprix shares one draft across workspaces. Keep native selections
+            // bound to the selected file before any workspace summary arrives.
+            const referencePath = 'sprixTestMarket' in globalThis ? path : relativizeToCwd(path, cwd)
             // A completed directory chip needs closed quotes; the directory grammar keeps them open for drill.
-            const mention = formatFileMention({ path: directory ? `${relative}/` : relative, kind: 'file' }, false)
+            const mention = formatFileMention({ path: directory ? `${referencePath}/` : referencePath, kind: 'file' }, false)
             if (mention === undefined) return t('attachment.pathUnsupported')
             const label = workspaceTitleOf(path) || file.name
             references.push({

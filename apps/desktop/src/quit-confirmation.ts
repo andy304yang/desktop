@@ -7,6 +7,15 @@ import type { DesktopLocale, DesktopMessages } from './locale.ts'
 /** Locale key of the explanation shown before quitting, or none when quitting interrupts nothing. */
 export type DesktopQuitPrompt = Extract<keyof DesktopMessages, 'quitActiveTasks' | 'quitScheduledTasks' | 'quitActiveAndScheduledTasks'> | undefined
 
+export function sprixWorkImpact(work: DesktopQuitInspection['sprixWork']): string | undefined {
+  if (!work) return undefined
+  const parts = [
+    work.localTasks ? `${work.localTasks} 项本地工作` : '',
+    work.marketExecutions ? `${work.marketExecutions} 笔本机尚未交付的接单` : '',
+  ].filter(Boolean)
+  return parts.length ? `将停止这台电脑上的${parts.join('和')}。` : undefined
+}
+
 /**
  * Choose the confirmation copy for one inspection result.
  * @param inspection - Host answer, or `unknown` when the inspection failed or missed its deadline.
@@ -68,13 +77,15 @@ export class DesktopQuitConfirmation {
   private async decide(): Promise<boolean> {
     const inspection = this.options.inspect()
     if (inspection === undefined) return true
-    const prompt = resolveDesktopQuitPrompt(await inspection.catch((error: unknown) => {
+    const affected = await inspection.catch((error: unknown) => {
       console.warn('desktop quit: task inspection unavailable', error)
       return 'unknown' as const
-    }))
+    })
+    const prompt = resolveDesktopQuitPrompt(affected)
     if (this.disposed) return false
     if (prompt === undefined) return true
-    const { messages } = this.options.locale()
+    const { id, messages } = this.options.locale()
+    const impact = id === 'zh-CN' && affected !== 'unknown' ? sprixWorkImpact(affected.sprixWork) : undefined
     const windows = (this.options.platform ?? process.platform) === 'win32'
     // Button order follows each platform: macOS lays buttons out right-to-left from index 0, so
     // "Quit" sits right of "Cancel"; the Windows task dialog keeps array order, "Quit" left of "Cancel".
@@ -83,7 +94,9 @@ export class DesktopQuitConfirmation {
       ...(windows && this.options.icon !== undefined ? { icon: this.options.icon } : {}),
       title: messages.aboutProduct,
       message: messages.quitTitle,
-      detail: messages[prompt],
+      detail: impact && affected !== 'unknown'
+        ? [impact, affected.scheduledTasks && messages.quitScheduledTasks].filter(Boolean).join('\n')
+        : messages[prompt],
       buttons: [messages.quit, messages.cancel],
       defaultId: 0,
       cancelId: 1,

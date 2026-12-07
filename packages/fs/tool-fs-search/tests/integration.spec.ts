@@ -23,6 +23,8 @@ import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { TOOL_ABORTED_BEFORE_DISPATCH } from '@deepseek-ai/dsh-tools'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import * as ToolFsSearch from '@deepseek-ai/dsh-tool-fs-search'
+import { DesktopReadAccess } from '@deepseek-ai/dsh-working-directory/src/read-access.ts'
+import LocalFileSystem from '../../fs-local/src/index.ts'
 
 const testToolSignal = new AbortController().signal
 
@@ -77,6 +79,51 @@ describe('search tools over the real subprocess service + the packaged rg', () =
     vi.restoreAllMocks()
     await ctx.fiber.dispose()
     await rm(dir, { recursive: true, force: true })
+  })
+
+  it('checks the real desktop search root before ripgrep starts and scopes approvals to one search', async () => {
+    const workspace = join(dir, 'src')
+    const linked = join(workspace, 'notes-link.md')
+    await symlink(join(dir, 'notes.md'), linked)
+    const owner = { session: { header: { id: 'desktop-search', cwd: workspace } } }
+    ctx.provide('profileContext', { name: 'desktop' } as never)
+    await ctx.plugin(LocalFileSystem)
+    ctx.set('workingDirectory', {
+      defaultDirectory: workspace,
+      get: () => workspace,
+      ensure: () => Promise.resolve(workspace),
+      desktopReadAccess: new DesktopReadAccess(ctx),
+    })
+    ctx.provide('sandboxPolicy', { resolve: () => ({ mode: 'workspace-write', workspaceRoot: workspace }) } as never)
+    const request = vi.fn(async (_details: unknown) => 'rejected' as 'rejected' | 'allowed-once')
+    ctx.provide('approval', { request } as never)
+    const spawn = vi.spyOn(ctx.subprocess, 'spawn')
+
+    const inside = await call('grep', { pattern: 'alpha' }, owner)
+    expect(inside.isError).toBe(false)
+    expect(text(inside)).toContain('alpha.ts')
+    expect(text(inside)).not.toContain('alpha appears here too')
+    expect(request).not.toHaveBeenCalled()
+
+    spawn.mockClear()
+    expect(await call('grep', { pattern: 'alpha', path: linked }, owner))
+      .toMatchObject({ error: { info: { code: 'FS_SANDBOX_DENIED' } } })
+    expect(spawn).not.toHaveBeenCalled()
+    expect(request).toHaveBeenLastCalledWith(expect.objectContaining({
+      displayReason: expect.objectContaining({ zh: expect.stringContaining('notes.md') }),
+    }))
+
+    request.mockResolvedValueOnce('allowed-once')
+    const outside = await call('glob', { pattern: '*.md', path: '..' }, owner)
+    expect(outside.isError).toBe(false)
+    expect(text(outside)).toContain('notes.md')
+    expect(request).toHaveBeenLastCalledWith(expect.objectContaining({
+      displayReason: expect.objectContaining({ zh: expect.stringContaining('子文件夹') }),
+    }))
+
+    expect(await call('glob', { pattern: '*.md', path: '..' }, owner))
+      .toMatchObject({ error: { info: { code: 'FS_SANDBOX_DENIED' } } })
+    expect(spawn).toHaveBeenCalledTimes(1)
   })
 
   describe('glob', () => {

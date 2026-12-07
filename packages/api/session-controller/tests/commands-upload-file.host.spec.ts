@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { AgentModel, modelSelectionProjectionDefinition } from '@deepseek-ai/dsh-agent'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { Context, FiberState } from '@deepseek-ai/cordis'
@@ -13,6 +16,7 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { MessageSource, UserMessage } from '@deepseek-ai/dsh-llm'
 import SessionStore, { Session, SessionId, SessionLogOffset, type SessionEvent } from '@deepseek-ai/dsh-session'
 import CommandRuntime from '@deepseek-ai/dsh-commands'
+import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local'
 import { createScope } from '@deepseek-ai/dsh-scope'
 import FileUploads from '@deepseek-ai/dsh-client-file-upload'
 import type { FileUploadReceiptId } from '@deepseek-ai/dsh-client-file-upload/types'
@@ -47,6 +51,7 @@ async function uploadHarness(
   origin?: 'subagent',
   imageLimits: ImageAttachmentLimits = IMAGE_LIMITS,
   seed?: readonly SessionEvent[],
+  desktopCwd?: string,
 ): Promise<{
   ctx: Context
   controller: SessionCommandController
@@ -62,13 +67,17 @@ async function uploadHarness(
 }> {
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
+  if (desktopCwd !== undefined) {
+    ctx.provide('profileContext', { name: 'desktop' } as never)
+    await ctx.plugin(LocalFileSystem, { cwd: desktopCwd }).await()
+  }
   await ctx.plugin(SessionStore)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(CommandRuntime)
   const session = ctx.sessions.create(SESSION, {
     ...(seed === undefined ? {} : { seed, inheritedEventCount: SessionLogOffset(seed.length) }),
-    meta: { cwd: '/workspace', ...(origin === undefined ? {} : { origin }), ...(seed === undefined ? {} : { isSeeded: true }) },
+    meta: { cwd: desktopCwd ?? '/workspace', ...(origin === undefined ? {} : { origin }), ...(seed === undefined ? {} : { isSeeded: true }) },
   })
   const inbox = createInboxStub()
   const accept = (target: InboxTarget, message: UserMessage): void => {
@@ -169,6 +178,38 @@ function promptRequest(content: Parameters<SessionCommandController['prompt']>[0
 }
 
 describe('Session file uploads', () => {
+  it('rejects a stale or unreadable desktop file before admitting a prompt and accepts a repaired draft once', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'dsh-desktop-attachment-'))
+    onTestFinished(() => rm(cwd, { recursive: true, force: true }))
+    const { ctx, controller, followup, saveImages } = await uploadHarness(undefined, IMAGE_LIMITS, undefined, cwd)
+    await writeFile(join(cwd, 'existing.txt'), 'available')
+    const request = {
+      ...promptRequest([{ type: 'text', text: '整理附件' }]),
+      localFiles: ['existing.txt', '搬走的资料.txt'],
+    }
+    await expect(controller.prompt(request, USER_SOURCE)).rejects.toMatchObject({
+      code: 'session/attachment-invalid',
+      details: { reason: 'LOCAL_FILE_UNAVAILABLE', fileName: '搬走的资料.txt' },
+    })
+    await writeFile(join(cwd, '搬走的资料.txt'), '')
+    const read = vi.spyOn(ctx.fs, 'readByteRange').mockRejectedValueOnce(new Error('permission denied'))
+    await expect(controller.prompt(request, USER_SOURCE)).rejects.toMatchObject({
+      code: 'session/attachment-invalid',
+      details: { reason: 'LOCAL_FILE_UNAVAILABLE', fileName: 'existing.txt' },
+    })
+    read.mockRestore()
+    expect(followup).not.toHaveBeenCalled()
+    expect(saveImages).not.toHaveBeenCalled()
+    await expect(controller.prompt(request, USER_SOURCE)).resolves.toEqual({ accepted: true })
+    expect(followup).toHaveBeenCalledOnce()
+    expect(followup).toHaveBeenCalledWith(expect.objectContaining({
+      source: expect.objectContaining({
+        localReadPaths: [await ctx.fs.resolve('existing.txt', { cwd }).then(target => ctx.fs.processPath(target)),
+          await ctx.fs.resolve('搬走的资料.txt', { cwd }).then(target => ctx.fs.processPath(target))],
+      }),
+    }))
+  })
+
   it('registers an HTTP route bound to the upload service', async () => {
     const { uploadRoute } = await uploadHarness()
     await expect(uploadRoute(new Request('http://host/upload')))

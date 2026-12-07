@@ -1,3 +1,6 @@
+import { access, mkdir, mkdtemp, realpath, rename, rm, symlink } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
@@ -8,7 +11,7 @@ import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
 import type { Workspace, WorkspaceId } from '@deepseek-ai/dsh-workspace'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   ApiSessionAgentController,
   ApiSessionCwdConflict,
@@ -59,6 +62,41 @@ async function baseContext(): Promise<Context> {
 }
 
 describe('Session creation failures', () => {
+  it('refuses a missing or redirected desktop project before creating a session and can retry after restoration', async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'sprix-closed-project-')))
+    const ctx = await baseContext()
+    onTestFinished(async () => {
+      await ctx.fiber.dispose()
+      await rm(root, { recursive: true, force: true })
+    })
+    ctx.provide('profileContext', { name: 'desktop' } as never)
+    const path = join(root, 'project')
+    const moved = join(root, 'moved')
+    const foreign = join(root, 'foreign')
+    await mkdir(path)
+    await mkdir(foreign)
+    const attachSession = vi.fn(async () => {})
+    const workspace = { id: 'project' as WorkspaceId, path, attachSession }
+    ctx.provide('workspaceRegistry', { get: () => workspace } as never)
+    const createSession = vi.fn(publishedSession(ctx, SessionId('project-chat')))
+    const controller = new SessionCommandController(ctx, controllerAgents(ctx, { createSession }), root)
+    const create = () => controller.create({ workspaceId: workspace.id })
+    await rename(path, moved)
+    await expect(create()).rejects.toMatchObject({
+      code: 'session/workspace-directory-unavailable',
+      details: { status: 'missing', path, workspaceId: workspace.id },
+    })
+    await expect(access(path)).rejects.toMatchObject({ code: 'ENOENT' })
+    await symlink(foreign, path, process.platform === 'win32' ? 'junction' : 'dir')
+    await expect(create()).rejects.toMatchObject({ code: 'session/workspace-directory-unavailable' })
+    expect(createSession).not.toHaveBeenCalled()
+    expect(attachSession).not.toHaveBeenCalled()
+    await rm(path)
+    await rename(moved, path)
+    await expect(create()).resolves.toEqual({ sessionId: 'project-chat' })
+    expect(createSession).toHaveBeenCalledWith(expect.objectContaining({ cwd: path, verifyWorkspaceDirectory: expect.any(Function) }))
+  })
+
   it('creates in the default cwd without a named identity when no explicit target is supplied', async () => {
     const ctx = await baseContext()
     ctx.provide('workspaceRegistry', { get: () => undefined, list: () => [], archivedSessionIds: [] } as never)
@@ -184,6 +222,38 @@ function resolvedHandle(ctx: Context, sessionId: SessionId): AgentHandle {
 }
 
 describe('Session fork failures', () => {
+  it('uses a new directory for a desktop ordinary fork while retaining its inherited turns', async () => {
+    const ctx = await baseContext()
+    ctx.provide('profileContext', { name: 'desktop' } as never)
+    const parent = completedSession(ctx, 'desktop-parent', '/chat-one')
+    parent.append('working-directory/change', { cwd: '/chat-one/work' })
+    const attachSession = vi.fn(async () => {})
+    const workspace = { id: 'desktop-default' as WorkspaceId, sessionIds: [parent.id], attachSession }
+    const prepareDesktopChatDirectory = vi.fn(async () => '/chat-two')
+    ctx.provide('workspaceRegistry', {
+      list: () => [workspace], defaultWorkspaceId: workspace.id, prepareDesktopChatDirectory,
+    } as never)
+    vi.spyOn(ctx.agents, 'create').mockImplementation(async (options) => {
+      const session = ctx.sessions.create(options.sessionId, {
+        meta: options.meta!, seed: options.seed!, inheritedEventCount: options.inheritedEventCount!,
+      })
+      const handle = resolvedHandle(ctx, session.id)
+      const agent = { ...handle.agent, session } as Agent
+      await options.setup?.(ctx, agent)
+      return { ...handle, agent }
+    })
+    const controller = new SessionCommandController(ctx, controllerAgents(ctx), '/default')
+    const { sessionId } = await controller.fork({ sessionId: parent.id })
+    const fork = ctx.sessions.get(sessionId)!
+    expect(prepareDesktopChatDirectory).toHaveBeenCalledWith(workspace.id, sessionId)
+    expect(attachSession).toHaveBeenCalledWith(sessionId)
+    expect(fork.header.cwd).toBe('/chat-two')
+    expect(fork.snapshotEvents()).toContainEqual(expect.objectContaining({ type: 'user/message' }))
+    expect(fork.snapshotEvents().at(-1)).toMatchObject({ type: 'working-directory/change', data: { cwd: '/chat-two' } })
+    expect(parent.snapshotEvents().at(-1)).toMatchObject({ data: { cwd: '/chat-one/work' } })
+    await ctx.fiber.dispose()
+  })
+
   it('maps missing cold sources with and without persistence', async () => {
     const withoutPersistence = await baseContext()
     withoutPersistence.provide('workspaceRegistry', { list: () => [] } as never)

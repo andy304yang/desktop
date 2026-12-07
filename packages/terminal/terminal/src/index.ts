@@ -6,6 +6,7 @@
 
 import { Context, Service } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import type {} from '@deepseek-ai/dsh-workspace'
 import { TerminalBackendCleanupError, TerminalError } from './error.ts'
 import type {
   TerminalBackend,
@@ -95,6 +96,13 @@ export class TerminalSessionService extends Service {
 
   constructor(ctx: Context) {
     super(ctx, 'terminals')
+    ctx.on('workspace/session-stop', async ({ sessionId }) => {
+      if (!this.isRemoved(sessionId)) return
+      const owners = [...this.ownerCleanups.keys()].filter(owner => owner.id === sessionId)
+      const results = await Promise.allSettled(owners.map(owner => this.disposeOwned(owner)))
+      const errors = results.flatMap(result => result.status === 'rejected' ? [result.reason as unknown] : [])
+      if (errors.length) throw new AggregateError(errors, 'Removed conversation PTY cleanup failed')
+    })
     ctx.effect(() => () => this.disposeAll(), 'pty teardown')
   }
 
@@ -297,7 +305,11 @@ export class TerminalSessionService extends Service {
   }
 
   private isLiveOwner(owner: Agent): boolean {
-    return !this.disposedOwners.has(owner) && this.ctx.get('agents')?.get(owner.id) === owner
+    return !this.disposedOwners.has(owner) && !this.isRemoved(owner.id) && this.ctx.get('agents')?.get(owner.id) === owner
+  }
+
+  private isRemoved(sessionId: Agent['id']): boolean {
+    return this.ctx.get('workspaceRegistry')?.removedSessionIds?.includes(sessionId) === true
   }
 
   private ensureOwnerCleanup(owner: Agent): void {

@@ -3,8 +3,18 @@
  * secrets replace every known secret value before text leaves the instance.
  */
 
+import { SdkHttpError, UnauthorizedError } from '@modelcontextprotocol/client'
+
 /** Local failure whose message contains no expanded configuration or upstream text. */
 export class McpLocalError extends Error {}
+
+export class McpOAuthCredentialUnavailableError extends McpLocalError {}
+
+export function mcpAuthorizationRequired(error: unknown): boolean {
+  return error instanceof McpOAuthCredentialUnavailableError
+    || error instanceof UnauthorizedError
+    || (error instanceof SdkHttpError && error.status === 401)
+}
 
 /** Placeholder written in place of a known secret value. */
 const REDACTED = '[redacted]'

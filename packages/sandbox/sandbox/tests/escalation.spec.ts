@@ -170,6 +170,18 @@ describe('approveEscalation', () => {
       .rejects.toBe(reason)
   })
 
+  it('does not return a wider policy if the task stops while the approval arrives', async () => {
+    const controller = new AbortController()
+    const reason = new DOMException('task stopped', 'AbortError')
+    await expect(approveEscalation(req(), ingredients({
+      signal: controller.signal,
+      approver: { request: async () => {
+        controller.abort(reason)
+        return 'allowed-once'
+      } },
+    }))).rejects.toBe(reason)
+  })
+
   it('an outcome outside the closed union trips the exhaustiveness guard (defensive)', async () => {
     await expect(approveEscalation(req(), ingredients({ approver: approver('bogus' as never) }))).rejects.toThrow()
   })

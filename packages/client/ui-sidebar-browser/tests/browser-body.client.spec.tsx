@@ -38,12 +38,12 @@ const absentState = {
 }
 
 function mountBrowser(navigation?: { readonly url?: string },
-  options: { initial?: BrowserTabState; createPage?: BrowserPageFactory; refreshShortcut?: ReturnType<BrowserBodyProps['useTabInfo']>['tab']['refreshShortcut'] } = {}) {
+  options: { addressSearch?: boolean; initial?: BrowserTabState; createPage?: BrowserPageFactory; refreshShortcut?: ReturnType<BrowserBodyProps['useTabInfo']>['tab']['refreshShortcut'] } = {}) {
   const store = createBrowserStore().create(`browser-body-test-${String(++mountSequence)}`)
   if (options.initial !== undefined) store.actions.replace(TAB, options.initial)
   const lifetime = new AbortController()
   lifetimes.add(lifetime)
-  const injected = createBrowserControllers(store.actions, options.createPage ?? createIframePage, () => true)
+  const injected = createBrowserControllers(store.actions, options.createPage ?? createIframePage, () => true, options.addressSearch)
   controllers.push(injected)
   const { keyedHooks, ...commands } = injected
   const tabActions = { bindCommands: vi.fn<ReturnType<BrowserBodyProps['useTabInfo']>['tab']['actions']['bindCommands']>(() => vi.fn()), openResource: vi.fn(), openTab: vi.fn(), close: vi.fn() }
@@ -87,6 +87,33 @@ afterEach(async () => {
 })
 
 describe('BrowserBody', () => {
+  it('shows progress and keeps download actions in the source tab', async () => {
+    const state = createSnapshotStore<BrowserFrameState>({ ...emptyBrowserFrame(),
+      download: { status: 'downloading', name: 'report.pdf', progress: 40 } })
+    const cancelDownload = vi.fn()
+    const resumeDownload = vi.fn(async () => false)
+    const revealDownload = vi.fn(async () => false)
+    const mounted = mountBrowser(undefined, { createPage: () => ({
+      presentation: { mount: () => () => {} },
+      frame: { getSnapshot: state.getSnapshot, subscribe: state.subscribe,
+        loadUrl: vi.fn(), goBack: vi.fn(), goForward: vi.fn(), reload: vi.fn(), dispose: async () => {},
+        cancelDownload, resumeDownload, revealDownload },
+    }) })
+    expect(mounted.view.getByRole('status').textContent).toContain('正在下载 report.pdf · 40%')
+    fireEvent.click(mounted.view.getByRole('button', { name: '取消下载' }))
+    expect(cancelDownload).toHaveBeenCalledOnce()
+    act(() => { state.set({ ...state.getSnapshot(), download: { status: 'interrupted', name: 'report.pdf', canResume: true } }) })
+    expect(mounted.view.getByRole('status').textContent).toContain('下载已中断')
+    fireEvent.click(mounted.view.getByRole('button', { name: '继续下载' }))
+    await waitFor(() => expect(mounted.view.getByRole('status').textContent).toContain('暂时无法继续'))
+    expect(resumeDownload).toHaveBeenCalledOnce()
+    act(() => { state.set({ ...state.getSnapshot(), download: { status: 'saved', name: 'report.pdf' } }) })
+    fireEvent.click(mounted.view.getByRole('button', { name: '在文件夹中显示' }))
+    await waitFor(() => expect(mounted.view.getByRole('status').textContent).toContain('文件已移动或无法访问'))
+    expect(revealDownload).toHaveBeenCalledOnce()
+    expect(mounted.tabActions.openTab).not.toHaveBeenCalled()
+  })
+
   it('displays the effective browser refresh accelerator', () => {
     const mounted = mountBrowser(undefined, { refreshShortcut: { id: 'page.refresh' as never,
       label: 'Refresh', aliases: [], binding: null, keys: ['Ctrl', 'R'], aria: 'Control+R',
@@ -137,6 +164,33 @@ describe('BrowserBody', () => {
     fireEvent.change(input, { target: { value: 'file:///work/index.html' } })
     fireEvent.submit(input.closest('form')!)
     expect(mounted.view.getByRole('alert').textContent).toBe(zh['error.protocol'])
+  })
+
+  it('submits a search only after composition and keeps URL-like inputs on the address path', async () => {
+    const mounted = mountBrowser(undefined, { addressSearch: true })
+    const input = mounted.view.getByRole('textbox', { name: zh['address.searchPlaceholder'] })
+    const form = input.closest('form')!
+    fireEvent.compositionStart(input)
+    fireEvent.change(input, { target: { value: '闪电 AI & Agent' } })
+    fireEvent.submit(form)
+    expect(mounted.view.container.querySelector('iframe')).toBeNull()
+    fireEvent.compositionEnd(input)
+    fireEvent.submit(form)
+    await waitFor(() => {
+      const target = new URL(mounted.view.container.querySelector('iframe')!.src)
+      expect(target.origin).toBe('https://www.bing.com')
+      expect(target.searchParams.get('q')).toBe('闪电 AI & Agent')
+    })
+    fireEvent.change(input, { target: { value: 'sprix' } })
+    fireEvent.click(mounted.view.getByRole('button', { name: zh['search.web'] }))
+    await waitFor(() => expect(mounted.view.container.querySelector('iframe')?.src).toBe('https://www.bing.com/search?q=sprix'))
+    fireEvent.change(input, { target: { value: 'file:///private/file.txt' } })
+    fireEvent.submit(form)
+    expect(mounted.view.getByRole('alert').textContent).toBe(zh['error.protocol'])
+    expect(mounted.view.container.querySelector('iframe')?.src).toBe('https://www.bing.com/search?q=sprix')
+    fireEvent.change(input, { target: { value: 'https://user:secret@example.com' } })
+    fireEvent.submit(form)
+    expect(mounted.view.getByRole('alert').textContent).toBe(zh['error.credentials'])
   })
 
   it('renders HTTPS in the fixed sandbox and follows controller history', async () => {

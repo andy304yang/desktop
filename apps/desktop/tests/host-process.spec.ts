@@ -33,6 +33,11 @@ server.listen(0, '127.0.0.1', () => {
   process.send({ type: 'ready', url: 'http://127.0.0.1:' + server.address().port + '/?token=fixture' })
 })
 process.on('message', message => {
+  if (message.type === 'boot-injections') {
+    process.send({ type: 'boot-injections', requestId: message.requestId,
+      injections: [{ kind: 'script', src: 'plugins/??fixture/client.js&rev=' + message.requestId }] })
+    return
+  }
   if (message.type === 'file-drag-cancel') {
     process.send({ type: 'file-drag-resource', requestId: message.requestId, resource: null })
     return
@@ -204,6 +209,16 @@ ${HTTP_HOST}`)
       .toEqual([false, true, false])
     await host.stop(true)
     await expect(host.updateTasks('inspect')).rejects.toThrow('Host is unavailable')
+  })
+
+  it('asks for boot injections separately for each document', async () => {
+    const host = hostProcess(projectWithHost())
+    await host.start()
+    const first = await host.collectBootInjections()
+    const next = await host.collectBootInjections()
+    expect(first).toHaveLength(1)
+    expect(next).toHaveLength(1)
+    expect(next).not.toEqual(first)
   })
 
   it('correlates quit inspections with task requests and fails an unanswered one at its own deadline', async () => {

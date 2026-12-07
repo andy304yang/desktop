@@ -32,6 +32,7 @@ interface SessionsBench {
   setMainView(id: SessionId, count: number): void
   setRetainInfo(id: SessionId, count: number): void
   emitStatus(id: SessionId, running: boolean): void
+  emitSettlement(id: SessionId, time: number): void
   release(id: SessionId): Promise<void>
 }
 
@@ -42,12 +43,15 @@ const roots: Context[] = []
 function createSessionsBench(ctx: Context): SessionsBench {
   roots.push(ctx)
   let statusListener: ((id: SessionId, running: boolean) => void) | undefined
+  let activityListener: ((id: SessionId, time: number, source: 'market-settlement') => void) | undefined
   ctx.provide('remote', {
-    $on: (_event: string, listener: (id: SessionId, running: boolean) => void) => {
-      statusListener = listener
-      return () => {
-        if (statusListener === listener) statusListener = undefined
+    $on: (event: string, listener: never) => {
+      if (event === 'api-session/status') {
+        statusListener = listener
+        return () => { if (statusListener === listener) statusListener = undefined }
       }
+      activityListener = listener
+      return () => { if (activityListener === listener) activityListener = undefined }
     },
   } as never)
   const list = createSnapshotStore<SessionListState>({
@@ -174,6 +178,9 @@ function createSessionsBench(ctx: Context): SessionsBench {
     emitStatus(id, running) {
       if (statusListener === undefined) throw new Error('api-session/status is not subscribed')
       statusListener(id, running)
+    },
+    emitSettlement(id, time) {
+      activityListener?.(id, time, 'market-settlement')
     },
     async release(id) {
       bindings.delete(id)
@@ -522,6 +529,162 @@ describe('UiSession bindings', () => {
 })
 
 describe('UiSession status', () => {
+  it('keeps desktop replies unread until the matching conversation is actually shown', () => {
+    vi.stubGlobal('sprixTestMarket', {})
+    try {
+      const ctx = new Context()
+      const bench = createSessionsBench(ctx)
+      const first = sessionId('first')
+      const second = sessionId('second')
+      for (const id of [first, second]) bench.binding(id)
+      bench.setMainView(first, 1)
+      const session = createUiSession(ctx, bench)
+      for (const id of [first, second]) {
+        bench.emitStatus(id, true)
+        bench.emitStatus(id, false)
+      }
+      expect(session.sessionStatus.getSnapshot().get(first)?.completionUnread).toBe(true)
+      expect(session.sessionStatus.getSnapshot().get(second)?.completionUnread).toBe(true)
+      bench.emitStatus(first, true)
+      expect(session.sessionStatus.getSnapshot().get(first)?.completionUnread).toBe(true)
+      session.setConversationShown(true)
+      expect(session.sessionStatus.getSnapshot().get(first)?.completionUnread).toBe(false)
+      expect(session.sessionStatus.getSnapshot().get(second)?.completionUnread).toBe(true)
+      bench.emitStatus(first, false)
+      expect(session.sessionStatus.getSnapshot().get(first)?.completionUnread).toBe(false)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('restores an unread desktop reply after reload and keeps its acknowledgement on the next reload', () => {
+    const values = new Map<string, string>()
+    vi.stubGlobal('sprixTestMarket', {})
+    vi.stubGlobal('window', { localStorage: {
+      getItem: (key: string) => values.get(key),
+      setItem: (key: string, value: string) => values.set(key, value),
+      removeItem: (key: string) => values.delete(key),
+    } })
+    try {
+      const unread = sessionId('unread')
+      const alreadyRead = sessionId('read')
+      const newWindow = () => {
+        const ctx = new Context()
+        const bench = createSessionsBench(ctx)
+        bench.binding(unread)
+        bench.binding(alreadyRead)
+        return { bench, ui: createUiSession(ctx, bench) }
+      }
+      const first = newWindow()
+      first.bench.emitStatus(unread, true)
+      first.bench.emitStatus(unread, false)
+
+      const reopened = newWindow()
+      expect(reopened.ui.sessionStatus.getSnapshot().get(unread)?.completionUnread).toBe(true)
+      expect(reopened.ui.sessionStatus.getSnapshot().get(alreadyRead)?.completionUnread).toBe(false)
+      reopened.bench.setMainView(unread, 1)
+      expect(reopened.ui.sessionStatus.getSnapshot().get(unread)?.completionUnread).toBe(true)
+      reopened.ui.setConversationShown(true)
+      expect(reopened.ui.sessionStatus.getSnapshot().get(unread)?.completionUnread).toBe(false)
+
+      expect(newWindow().ui.sessionStatus.getSnapshot().get(unread)?.completionUnread).toBe(false)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('acknowledges only a shown source conversation and remembers its settlement after reload', () => {
+    const values = new Map<string, string>()
+    vi.stubGlobal('window', { localStorage: {
+      getItem: (key: string) => values.get(key),
+      setItem: (key: string, value: string) => values.set(key, value),
+    } })
+    try {
+      const ctx = new Context()
+      const bench = createSessionsBench(ctx)
+      const first = sessionId('settled-first')
+      const second = sessionId('settled-second')
+      const fork = sessionId('settled-fork')
+      for (const id of [first, second, fork]) bench.binding(id)
+      bench.setMainView(first, 1)
+      const session = createUiSession(ctx, bench)
+      bench.emitSettlement(first, 10)
+      bench.emitSettlement(second, 20)
+      expect(session.sessionStatus.getSnapshot().get(first)?.marketSettlementUnread).toBe(true)
+      session.setConversationShown(true)
+      expect(session.sessionStatus.getSnapshot().get(first)?.marketSettlementUnread).toBeUndefined()
+      expect(session.sessionStatus.getSnapshot().get(second)?.marketSettlementUnread).toBe(true)
+
+      const reloadedCtx = new Context()
+      const reloaded = createSessionsBench(reloadedCtx)
+      for (const id of [first, second, fork]) reloaded.binding(id)
+      reloaded.list.update(draft => {
+        for (const [id, source, time] of [[first, first, 10], [second, second, 20], [fork, first, 10]] as const) {
+          draft.byId[id]!.projectionValues = { sessionListMetadata: {
+            blank: false, lastPromptAt: null, lastMarketSettlementAt: time, marketSettlementSourceId: source,
+          } }
+        }
+      })
+      const restored = createUiSession(reloadedCtx, reloaded)
+      expect(restored.sessionStatus.getSnapshot().get(first)?.marketSettlementUnread).toBeUndefined()
+      expect(restored.sessionStatus.getSnapshot().get(second)?.marketSettlementUnread).toBe(true)
+      expect(restored.sessionStatus.getSnapshot().get(fork)?.marketSettlementUnread).toBeUndefined()
+      reloaded.setMainView(second, 1)
+      restored.setConversationShown(true)
+      expect(restored.sessionStatus.getSnapshot().get(second)?.marketSettlementUnread).toBeUndefined()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('keeps a second retained conversation unread until the desktop renders it', () => {
+    vi.stubGlobal('sprixTestMarket', {})
+    let focused = true
+    const desktopWindow = new EventTarget()
+    vi.stubGlobal('window', desktopWindow)
+    vi.stubGlobal('document', Object.assign(new EventTarget(), {
+      visibilityState: 'visible',
+      hasFocus: () => focused,
+    }))
+    try {
+      const ctx = new Context()
+      const bench = createSessionsBench(ctx)
+      const shown = sessionId('currently-shown')
+      const retained = sessionId('next-conversation')
+      for (const id of [shown, retained]) bench.binding(id)
+      bench.setMainView(shown, 1)
+      const ui = createUiSession(ctx, bench)
+      ui.setConversationShown(true)
+      bench.setMainView(retained, 1)
+
+      for (const id of [shown, retained]) {
+        bench.emitStatus(id, true)
+        bench.emitStatus(id, false)
+        bench.emitSettlement(id, 20)
+      }
+      expect(ui.sessionStatus.getSnapshot().get(shown)?.completionUnread).toBe(false)
+      expect(ui.sessionStatus.getSnapshot().get(shown)?.marketSettlementUnread).toBeUndefined()
+      expect(ui.sessionStatus.getSnapshot().get(retained)).toMatchObject({
+        completionUnread: true, marketSettlementUnread: true,
+      })
+
+      ui.setConversationShown(false)
+      bench.setMainView(shown, 0)
+      expect(ui.sessionStatus.getSnapshot().get(retained)?.marketSettlementUnread).toBe(true)
+      ui.setConversationShown(true)
+      expect(ui.sessionStatus.getSnapshot().get(retained)?.completionUnread).toBe(false)
+      expect(ui.sessionStatus.getSnapshot().get(retained)?.marketSettlementUnread).toBeUndefined()
+
+      focused = false
+      bench.emitSettlement(retained, 30)
+      expect(ui.sessionStatus.getSnapshot().get(retained)?.marketSettlementUnread).toBe(true)
+      focused = true
+      desktopWindow.dispatchEvent(new Event('focus'))
+      expect(ui.sessionStatus.getSnapshot().get(retained)?.marketSettlementUnread).toBeUndefined()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
   it('keeps synthetic-row status unknown until an event or Host baseline establishes it', () => {
     const ctx = new Context()
     const bench = createSessionsBench(ctx)

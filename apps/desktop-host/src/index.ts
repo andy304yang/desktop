@@ -1,6 +1,7 @@
 /** Launch the Desktop profile through the Web application and report its URL to Electron. */
 
 import { delimiter, join } from 'node:path'
+import { mkdir } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import type { PluginOperationRunId } from '@deepseek-ai/dsh-plugin-manager/diagnostic'
 import { formatFatalDiagnostic } from './fatal-diagnostic.ts'
@@ -9,10 +10,12 @@ import { runProfile } from '@deepseek-ai/dsh/profile-boot'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type {} from '@deepseek-ai/dsh-deepseek-account'
+import type {} from '@deepseek-ai/dsh-settings'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { localDragResource } from './file-drag.ts'
 
 import { installDesktopUpdateTaskControl } from './update-tasks.ts'
-import { installDesktopQuitInspection } from './quit-inspection.ts'
+import { installDesktopQuitInspection, settleDesktopReceivingForExit } from './quit-inspection.ts'
 import { installPlatformSessionPublisher } from './platform-session.ts'
 import { installOperationDiagnostics } from './operation-diagnostics.ts'
 
@@ -70,6 +73,50 @@ async function main(): Promise<void> {
   process.on('message', (message: unknown) => {
     if (typeof message !== 'object' || message === null || !('type' in message)) return
     if (message.type === 'shutdown') { void stop(); return }
+    if (message.type === 'getting-started') {
+      if (!('requestId' in message) || !Number.isSafeInteger(message.requestId)
+        || !('sessionId' in message) || typeof message.sessionId !== 'string'
+        || !/^session-[0-9a-f-]{36}$/.test(message.sessionId)) return
+      const { requestId, sessionId } = message
+      void (async () => {
+        try {
+          const { ctx } = await application
+          const home = process.env.DSH_HOME
+          if (stopping !== undefined || !home) throw new Error('Host unavailable')
+          const directory = join(home, 'sprix-conversations', sessionId, 'work')
+          await mkdir(directory, { recursive: true, mode: 0o700 })
+          const controller = ctx.get('sessionController') as {
+            createGettingStartedConversation(id: SessionId, workDirectory: string): Promise<void>
+          } | undefined
+          if (!controller) throw new Error('Session controller unavailable')
+          await controller.createGettingStartedConversation(sessionId as SessionId, directory)
+          await send({ type: 'getting-started', requestId })
+        } catch (error) {
+          console.error(error)
+          await send({ type: 'getting-started', requestId, error: 'Could not create the welcome conversation' })
+        }
+      })().catch((error: unknown) => { console.error(error) })
+      return
+    }
+    if (message.type === 'quit-finalize') {
+      if (!('requestId' in message) || !Number.isSafeInteger(message.requestId)) return
+      const { requestId } = message
+      const accountId = 'accountId' in message ? message.accountId : undefined
+      if (accountId !== undefined && (typeof accountId !== 'string' || !/^\d{10}$/.test(accountId))) return
+      void (async () => {
+        try {
+          if (stopping !== undefined) throw new Error('Host stopping')
+          const { ctx } = await application
+          if (accountId === undefined) await control.updateTasks?.('lock')
+          if (stopping !== undefined) throw new Error('Host stopping')
+          await settleDesktopReceivingForExit(ctx, accountId)
+          await send({ type: 'quit-finalize', requestId })
+        } catch {
+          await send({ type: 'quit-finalize', requestId, error: 'Sprix order interruption was not confirmed' })
+        }
+      })().catch((error: unknown) => { console.error(error) })
+      return
+    }
     if (message.type === 'file-drag-cancel') {
       if ('requestId' in message && typeof message.requestId === 'number') dragReads.get(message.requestId)?.abort()
       return
@@ -111,6 +158,22 @@ async function main(): Promise<void> {
       })().catch((error: unknown) => { console.error(error) })
       return
     }
+    if (message.type === 'boot-injections') {
+      if (!('requestId' in message) || !Number.isSafeInteger(message.requestId)) return
+      const { requestId } = message
+      void (async () => {
+        try {
+          const { ctx } = await application
+          if (stopping !== undefined) throw new Error('Host stopping')
+          const injections = ctx.webServer.collectIndexInjections(ctx.connection.browserPeer)
+          await send({ type: 'boot-injections', requestId, injections })
+        } catch (error) {
+          await send({ type: 'boot-injections', requestId, injections: [],
+            error: error instanceof Error ? error.message : String(error) })
+        }
+      })().catch((error: unknown) => { console.error(error) })
+      return
+    }
     if (message.type !== 'update-tasks' || !('requestId' in message) || !Number.isSafeInteger(message.requestId)
       || !('action' in message) || !['inspect', 'lock', 'unlock'].includes(String(message.action))) return
     void (async () => {
@@ -126,6 +189,9 @@ async function main(): Promise<void> {
   })
   process.once('disconnect', () => { void stop() })
   const { ctx } = await application
+  if (process.env.SPRIX_DESKTOP_RESET_PERMISSION_DEFAULT === '1') {
+    await ctx.settings.update('permission', { defaultPreset: 'workspace-write' })
+  }
   installOperationDiagnostics(ctx, record => send({ type: 'plugin-operation', record }), 32, runId)
   control.updateTasks = installDesktopUpdateTaskControl(ctx)
   control.quitInspection = installDesktopQuitInspection(ctx)
@@ -133,7 +199,7 @@ async function main(): Promise<void> {
     if (process.connected) process.send?.({ type: 'platform-session', session })
   })
   const url = ctx.connection.authenticatedUrl(`${ctx.webServer.protocol}//127.0.0.1:${String(ctx.webServer.port)}`)
-  if (process.connected) process.send?.({ type: 'ready', url, injections: ctx.webServer.collectIndexInjections(ctx.connection.browserPeer) }, (error) => { if (error !== null) console.error(error) })
+  if (process.connected) process.send?.({ type: 'ready', url }, (error) => { if (error !== null) console.error(error) })
 }
 
 if (import.meta.main) {

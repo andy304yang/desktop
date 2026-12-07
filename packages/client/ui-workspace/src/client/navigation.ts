@@ -23,6 +23,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { DraftInitializationOptions } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { RowToast } from './contract/slots.ts'
 import { pinOrderAccounts, pinOrderSource } from './pin-order.ts'
+import { isSprixDesktop } from './sprix-desktop.ts'
 import type { WorkspaceViewStoreActions } from './stores.ts'
 
 interface MainSelection {
@@ -34,6 +35,10 @@ interface MainSelection {
 export interface StartSessionOptions extends DraftInitializationOptions {
   /** Agent preset the Session runs; the Host default when omitted. */
   readonly agentPreset?: string
+  /** Start in Recent, or restore the ordinary draft on return from management. */
+  readonly ordinary?: true
+  /** Create a fresh draft for a dedicated management action. */
+  readonly isolatedDraft?: true
 }
 
 /** Workspace archive and directory operations consumed by Client UI domains. */
@@ -56,7 +61,7 @@ export interface UiWorkspace {
   openWorkspace(
     workspaceId: WorkspaceId,
     beforeOpen?: (sessionId: SessionId) => void,
-    options?: Pick<StartSessionOptions, 'agentPreset'>,
+    options?: Pick<StartSessionOptions, 'agentPreset' | 'isolatedDraft'>,
   ): Promise<void>
   /**
    * Fork a Session without changing the current selection.
@@ -94,7 +99,7 @@ export interface UiWorkspace {
    * @param sessionId - Session to archive.
    * @param options - `stopActivity` asks the Host to stop the Session's running work instead of refusing.
    */
-  archiveSession(sessionId: SessionId, options?: { readonly stopActivity?: boolean }): Promise<void>
+  archiveSession(sessionId: SessionId, options?: { readonly stopActivity?: boolean; readonly removeConversation?: boolean }): Promise<void>
   /**
    * Unarchive a Session, restoring it to its recorded Workspace position.
    * @param sessionId - Session to unarchive.
@@ -174,6 +179,9 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     {}, { persist: { name: 'dsh.sessions.current' } },
   )
   private mainReference: SessionReference | undefined
+  private ordinaryDraft: { workspaceId: WorkspaceId; sessionId: SessionId } | undefined
+  private resumeDraftAfterManagement = false
+  private readonly isolatedDrafts = new Set<SessionId>()
   private restorationNavigation: AbortSignal | undefined
 
   /**
@@ -214,12 +222,20 @@ class UiWorkspaceService extends Service implements UiWorkspace {
    */
   private async connectBlank(
     workspaceId: WorkspaceId,
-    reuse: Pick<StartSessionOptions, 'agentPreset'>,
+    reuse: Pick<StartSessionOptions, 'agentPreset' | 'isolatedDraft'>,
   ): Promise<SessionId> {
     const workspace = this.workspaces.list.getSnapshot().items
       .find(item => item.workspaceId === workspaceId)
     if (workspace === undefined) {
       throw new Error(`uiWorkspace.connectWorkspace: unknown workspace ${workspaceId}`)
+    }
+    if (reuse.isolatedDraft === true) {
+      const sessionId = await this.createNamed({
+        workspaceId,
+        ...(reuse.agentPreset === undefined ? {} : { agentPreset: reuse.agentPreset }),
+      })
+      this.isolatedDrafts.add(sessionId)
+      return sessionId
     }
     const inflight = this.connecting.get(workspaceId)
     if (inflight !== undefined && inflight.agentPreset === reuse.agentPreset) return inflight.attempt
@@ -235,13 +251,18 @@ class UiWorkspaceService extends Service implements UiWorkspace {
   private createInWorkspace(workspace: WorkspaceView, options: Pick<StartSessionOptions, 'agentPreset'>): Promise<SessionId> {
     const archived = this.workspaces.list.getSnapshot().archivedSessionIds
     const sessions = this.sessions.list.getSnapshot()
-    const blank = sessions.ids.find((id) => {
+    const isolatedDefault = workspace.isDefault && isSprixDesktop()
+    const reusable = (id: SessionId): boolean => {
       const summary = sessions.byId[id]
       const listed = summary?.projectionValues?.agentPreset
-      return summary !== undefined && summary.blank && summary.cwd === workspace.path
+      return summary !== undefined && summary.blank && summary.cwd !== undefined
+        && (isolatedDefault ? summary.cwd !== workspace.path : summary.cwd === workspace.path)
         && workspace.sessionIds.includes(id) && !archived.includes(id)
+        && !this.isolatedDrafts.has(id)
         && (options.agentPreset === undefined || typeof listed !== 'string' || listed === options.agentPreset)
-    })
+    }
+    const previousDraft = this.ordinaryDraft?.workspaceId === workspace.workspaceId ? this.ordinaryDraft.sessionId : undefined
+    const blank = previousDraft !== undefined && reusable(previousDraft) ? previousDraft : sessions.ids.find(reusable)
     return this.createNamed({
       workspaceId: workspace.workspaceId,
       ...(blank === undefined ? {} : { sessionId: blank }),
@@ -297,7 +318,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
   openWorkspace(
     workspaceId: WorkspaceId,
     beforeOpen?: (sessionId: SessionId) => void,
-    options: Pick<StartSessionOptions, 'agentPreset'> = {},
+    options: Pick<StartSessionOptions, 'agentPreset' | 'isolatedDraft'> = {},
   ): Promise<void> {
     return this.openWorkspaceSession(workspaceId, beforeOpen, options)
   }
@@ -305,7 +326,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
   private async openWorkspaceSession(
     workspaceId: WorkspaceId,
     beforeOpen: ((sessionId: SessionId) => void) | undefined,
-    reuse: Pick<StartSessionOptions, 'agentPreset'>,
+    reuse: Pick<StartSessionOptions, 'agentPreset' | 'isolatedDraft'>,
   ): Promise<void> {
     const navigation = AbortSignal.any([this.ctx.layout.beginNavigation(), this.lifetime.signal])
     let sessionId: SessionId
@@ -318,7 +339,13 @@ class UiWorkspaceService extends Service implements UiWorkspace {
       throw error
     }
     if (navigation.aborted) return
-    this.replaceMain(sessionId, navigation, 'reveal', beforeOpen)
+    const prepare = beforeOpen ?? (reuse.agentPreset === undefined && reuse.isolatedDraft !== true && isSprixDesktop()
+      ? (id: SessionId) => this.attachWorkspaceDraft(id, workspaceId)
+      : undefined)
+    this.replaceMain(sessionId, navigation, 'reveal', prepare)
+    if (reuse.isolatedDraft === true && this.mainReference?.sessionId === sessionId) {
+      this.resumeDraftAfterManagement = true
+    }
   }
 
   async forkSession(
@@ -335,13 +362,32 @@ class UiWorkspaceService extends Service implements UiWorkspace {
   }
 
   startSession(workspaceId?: WorkspaceId, options?: StartSessionOptions): void {
-    const { agentPreset, ...draft } = options ?? {}
+    const { agentPreset, ordinary, isolatedDraft, ...draft } = options ?? {}
+    const reuse = { ...(agentPreset === undefined ? {} : { agentPreset }), ...(isolatedDraft === undefined ? {} : { isolatedDraft }) }
     const draftOptions = options === undefined ? undefined : draft
     const initializeDraft = draftOptions !== undefined && (draftOptions.prompt !== undefined
       || (draftOptions.whenDraftExists ?? (draftOptions.clearPreviousDraft === true ? 'replace' : 'keep')) === 'replace')
     const workspace = this.workspaces.list.getSnapshot()
-    const sessions = this.sessions.list.getSnapshot()
     const current = this.mainReference?.sessionId
+    const returningFromManagement = this.resumeDraftAfterManagement || (current !== undefined && this.isolatedDrafts.has(current))
+    const restoreDraft = isSprixDesktop() && returningFromManagement && workspaceId === undefined
+      && isolatedDraft !== true && agentPreset === undefined && !initializeDraft
+      ? workspace.items.find(item => item.workspaceId === this.ordinaryDraft?.workspaceId)?.workspaceId
+      : undefined
+    if (restoreDraft !== undefined) {
+      workspaceId = restoreDraft
+    } else if (ordinary === true || (isolatedDraft === true && workspaceId === undefined)) {
+      const existing = workspace.items.find(item => item.isDefault)
+      if (existing === undefined) {
+        const navigation = AbortSignal.any([this.ctx.layout.beginNavigation(), this.lifetime.signal])
+        void this.initializeDefaultWorkspace(navigation).then(created => {
+          if (created !== undefined && !navigation.aborted) this.startSession(created.workspaceId, { ...draft, ...reuse })
+        })
+        return
+      }
+      workspaceId = existing.workspaceId
+    }
+    const sessions = this.sessions.list.getSnapshot()
     const currentWorkspaceId = current === undefined
       ? undefined
       : workspace.items.find(item => item.sessionIds.includes(current))?.workspaceId
@@ -361,7 +407,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
       const binding = this.sessions.binding(id)
       if (binding === undefined) this.draftPreparationFailed()
       this.prepareDraft(binding, draftOptions)
-    } : undefined, agentPreset === undefined ? {} : { agentPreset })
+    } : undefined, reuse)
     void opening.catch(
       (reason: unknown) => { console.warn('new session failed:', reason) },
     )
@@ -373,13 +419,21 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     if (conversation.input.requestDraftInitialization(binding, options) === 'blocked') this.draftPreparationFailed()
   }
 
+  private attachWorkspaceDraft(id: SessionId, workspaceId: WorkspaceId): void {
+    const binding = this.sessions.binding(id)
+    if (binding === undefined) this.draftPreparationFailed()
+    if (this.ctx.get('conversation')?.input.requestWorkspaceDraft(binding) === 'blocked') this.draftPreparationFailed()
+    this.ordinaryDraft = { workspaceId, sessionId: id }
+    this.resumeDraftAfterManagement = false
+  }
+
   private draftPreparationFailed(): never {
     const message = this.ctx.locale.bind('workspace')('draft.initializationFailed')
     this.notify({ kind: 'createFailed', message })
     throw new Error(message)
   }
 
-  async archiveSession(sessionId: SessionId, options: { readonly stopActivity?: boolean } = {}): Promise<void> {
+  async archiveSession(sessionId: SessionId, options: { readonly stopActivity?: boolean; readonly removeConversation?: boolean } = {}): Promise<void> {
     await this.workspaces.archiveSession(sessionId, options)
     if (this.mainReference?.sessionId === sessionId) this.clearMain()
   }
@@ -478,7 +532,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     const navigation = AbortSignal.any([this.ctx.layout.beginNavigation(), this.lifetime.signal])
     this.restorationNavigation = navigation
     let sessionId: SessionId | undefined
-    if (summary !== undefined && workspace !== undefined && summary.cwd === workspace.path
+    if (summary !== undefined && workspace !== undefined && (summary.cwd === workspace.path || workspace.isDefault && isSprixDesktop())
       && !workspaces.archivedSessionIds.includes(summary.id)) {
       sessionId = await this.restoreBlank(workspace.workspaceId, summary.id)
     }
@@ -489,8 +543,9 @@ class UiWorkspaceService extends Service implements UiWorkspace {
       target = prepared?.workspaceId
     }
     if (sessionId === undefined && target !== undefined) sessionId = await this.connectWorkspace(target)
-    if (sessionId !== undefined && !navigation.aborted) {
-      this.replaceMain(sessionId, navigation, 'preserve')
+    if (sessionId !== undefined && target !== undefined && !navigation.aborted) {
+      const workspaceId = target
+      this.replaceMain(sessionId, navigation, 'preserve', isSprixDesktop() ? id => this.attachWorkspaceDraft(id, workspaceId) : undefined)
     }
   }
 
@@ -569,7 +624,10 @@ function sessionCreateErrorOf(error: unknown): SessionCreateError | undefined {
  */
 function creationFailureMessage(error: unknown): string {
   const refused = sessionCreateErrorOf(error)
-  if (refused !== undefined) return `${refused.rpcError.code}: ${refused.rpcError.message}`
+  if (refused !== undefined) {
+    const { code, message } = refused.rpcError
+    return code === 'session/workspace-directory-unavailable' ? message : `${code}: ${message}`
+  }
   return error instanceof Error ? error.message : String(error)
 }
 

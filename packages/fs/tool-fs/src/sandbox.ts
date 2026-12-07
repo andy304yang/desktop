@@ -13,10 +13,11 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { ToolArgsError } from '@deepseek-ai/dsh-tools'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
-import type { SandboxExecutionPolicy, SandboxMode } from '@deepseek-ai/dsh-sandbox'
+import type { EscalationTarget, SandboxExecutionPolicy, SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import { ESCALATION_TARGETS, approveEscalation, escalationHintMarker, sandboxDenialMarker, sandboxPermissionsDescription, validateEscalationArgs } from '@deepseek-ai/dsh-sandbox'
 import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
-import { FsError } from '@deepseek-ai/dsh-fs'
+import { FsError, type FsTarget } from '@deepseek-ai/dsh-fs'
+import { sessionResolveOptions } from './session-cwd.ts'
 
 /** The two escalation arguments a mutating tool may carry (advertised only under a confining backend). */
 export interface FsEscalationArgs {
@@ -83,10 +84,12 @@ export class FsSandboxController {
    * @param toolName - the mutating tool's name, for the approval audit trail.
    * @param args - the call's escalation arguments.
    * @param exec - the tool-execution context (agent, callId, signal).
+   * @param resolveTargets - optional resolved file effects to show during approval.
    * @returns the policy to pass to the mutation, or undefined for an
    *   unsandboxed backend.
    */
-  async resolvePolicy(toolName: string, args: FsEscalationArgs, exec: ToolExecution): Promise<SandboxExecutionPolicy | undefined> {
+  async resolvePolicy(toolName: string, args: FsEscalationArgs, exec: ToolExecution,
+    resolveTargets?: (policy: SandboxExecutionPolicy) => Promise<readonly EscalationTarget[]>): Promise<SandboxExecutionPolicy | undefined> {
     const standingPolicy = this.policy?.resolve({ ...exec.agent ? { session: exec.agent.session } : {} })
     if (args.sandbox_permissions !== undefined && args.sandbox_permissions === standingPolicy?.mode) return standingPolicy
     const justification = args.sandbox_permissions === undefined && args.justification?.trim() === ''
@@ -101,7 +104,10 @@ export class FsSandboxController {
     }
     const policy = standingPolicy as SandboxExecutionPolicy
     const approvedMode = await approveEscalation(
-      { requestedMode: args.sandbox_permissions, justification: args.justification, effectiveMode: policy.mode, subject: 'operation' },
+      {
+        requestedMode: args.sandbox_permissions, justification: args.justification, effectiveMode: policy.mode, subject: 'operation',
+        ...(resolveTargets === undefined ? {} : { resolveTargets: () => resolveTargets(policy) }),
+      },
       {
         approver: this.ctx.get('approval'),
         agent: exec.agent,
@@ -111,6 +117,24 @@ export class FsSandboxController {
       },
     )
     return { ...policy, mode: approvedMode }
+  }
+
+  /** Bind a one-shot write/edit grant to the real file shown to the user. */
+  async resolveMutation(toolName: 'write' | 'edit', args: FsEscalationArgs, exec: ToolExecution, path: string): Promise<{
+    target: FsTarget
+    policy: SandboxExecutionPolicy | undefined
+  }> {
+    const resolve = async () => this.ctx.fs.resolve(path, await sessionResolveOptions(this.ctx, exec))
+    let requested: FsTarget | undefined
+    const policy = await this.resolvePolicy(toolName, args, exec, async () => {
+      requested = await resolve()
+      return [{ kind: toolName, path: this.ctx.fs.processPath(requested) }]
+    })
+    const target = await resolve()
+    if (requested !== undefined && target.targetKey !== requested.targetKey) {
+      throw new FsError('The file location changed after approval. No file was modified. Recheck the path and request approval again.', 'FS_STALE_VERSION')
+    }
+    return { target: requested ?? target, policy }
   }
 
   /**

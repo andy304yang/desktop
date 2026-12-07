@@ -33,6 +33,32 @@ function chip(shell: SessionInputShell): void {
 }
 
 describe('reference submission', () => {
+  it('sends selected file chips as access metadata, excluding typed text and folders', async () => {
+    const path = '/outside/chosen file.txt'
+    const mention = `@"${path}"`
+    const sink = vi.fn((): Promise<SubmitOutcome> => Promise.resolve({ kind: 'success' }))
+    const shell = new SessionInputShell({
+      actx: {} as Context,
+      defaultSink: sink,
+      commandAttachments,
+      inputTriggers: () => ({
+        serializeReference: async (_source: string, ref: string) => ref,
+        track: vi.fn(),
+        lexicon: { getSnapshot: () => new Map(), subscribe: () => () => {} },
+      } as unknown as InputTriggerController),
+    })
+    shell.setDraft('@/outside/merely-typed.txt')
+    expect(shell.addFiles([
+      { source: 'reference', ref: mention, clipboardText: mention, appearance: 'file', label: 'chosen file.txt' },
+      { source: 'reference', ref: '@/outside/', clipboardText: '@/outside/', appearance: 'folder', label: 'outside/' },
+    ], [])).toBe(true)
+    shell.submit('queue')
+    await vi.waitFor(() => {
+      expect(sink).toHaveBeenCalledWith(expect.stringContaining('@/outside/merely-typed.txt'),
+        [], 'queue', expect.any(AbortSignal), expect.any(Function), [path])
+    })
+  })
+
   it('mirrors canonical reference text so a persisted draft remains resolvable after remount', async () => {
     const mirror = vi.fn()
     const first = new SessionInputShell({

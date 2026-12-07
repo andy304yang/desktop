@@ -17,8 +17,10 @@
  * @module @deepseek-ai/dsh-mcp-manager
  */
 
+import { createHash, randomUUID } from 'node:crypto'
+import { credentialKey } from '@deepseek-ai/dsh-credentials'
 import { Context, Service } from '@deepseek-ai/cordis'
-import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import { Remote, TypertRemoteService, principalOf } from '@deepseek-ai/dsh-typert-protocol'
 import type { Fiber, Volatile, VolatileSnapshot } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import * as McpClient from '@deepseek-ai/dsh-mcp-client'
@@ -27,7 +29,11 @@ import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import type { McpCloseResult, McpProbeOptions, McpProbeResult, ReconnectConfig } from '@deepseek-ai/dsh-mcp-client'
 import { deepEqualJson } from '@deepseek-ai/dsh-util-values'
 import { assertTemplateSyntax } from '@deepseek-ai/dsh-mcp-client'
-import type { McpManagedServerStatus, McpManagedServerView } from './types.ts'
+import type {
+  DesktopMcpApplication, DesktopMcpApplicationView, DesktopMcpConnectRequest, DesktopMcpConnectResult,
+  McpManagedServerStatus, McpManagedServerView,
+} from './types.ts'
+import type {} from '@deepseek-ai/dsh-settings'
 // Side-effect type imports: declare the tool service and Loader's volatile events.
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
@@ -57,6 +63,9 @@ export interface McpManagedServerEntry {
   headers: Record<string, string>
   /** Durable intent: whether the entry asks for a running instance. */
   enabled: boolean
+  /** Display metadata of a user-confirmed desktop application. */
+  desktopApp?: DesktopMcpApplication | null
+  desktopOAuth?: boolean
   /** Per-tool-call timeout override in milliseconds; omission uses the mcp-client default. */
   toolCallTimeoutMs?: number
   /** Per-attempt startup budget in milliseconds; the manager schema defaults to 30000. */
@@ -93,6 +102,12 @@ const ServerEntrySchema = z.object({
   url: z.string().default(''),
   headers: z.dict(String).default({}),
   enabled: z.boolean().default(true),
+  desktopOAuth: z.boolean(),
+  desktopApp: z.union([z.const(null), z.object({
+    name: z.string().min(1).max(40).required(),
+    description: z.string().min(1).max(200).required(),
+    auth: z.union(['none', 'mixed', 'oauth']).required(),
+  })]).default(null),
   toolCallTimeoutMs: z.number(),
   startupTimeoutMs: z.number().min(1).max(MAX_TIMER_DELAY_MS).default(30_000),
   closeTimeoutMs: z.number().min(1).max(MAX_TIMER_DELAY_MS),
@@ -207,6 +222,13 @@ export default class McpServerManager extends TypertRemoteService {
   private readonly watchers = new Set<() => void>()
   /** Aborted at service dispose so `watch` streams end. */
   private readonly lifetime = new AbortController()
+  private readonly desktopAuthorizations = new Map<string, {
+    cancel: AbortController
+    lifetime: AbortSignal
+    completing: boolean
+    wait: () => Promise<McpClient.DesktopMcpGrant>
+    save: (signal: AbortSignal, grant: McpClient.DesktopMcpGrant) => Promise<DesktopMcpConnectResult>
+  }>()
   /** Settled operation tail serializing every lifecycle operation. */
   private tail: Promise<unknown> = Promise.resolve()
   /** Set at service dispose: refuse new operations while queued ones drain. */
@@ -274,6 +296,215 @@ export default class McpServerManager extends TypertRemoteService {
       status: this.statuses.get(name)
         ?? (entries[name]?.enabled ? { state: 'connecting', attempt: 0 } : { state: 'disabled' }),
     }))
+  }
+
+  /** List only custom applications installed through the desktop product flow. */
+  @Remote
+  desktopApplications(): DesktopMcpApplicationView[] {
+    this.desktopSettings()
+    return Object.entries(this.config.servers.get()).flatMap(([id, entry]) =>
+      entry.desktopApp ? [this.desktopApplication(id, entry.desktopApp, entry.enabled, entry.desktopOAuth)] : [])
+  }
+
+  /** Confirm one external endpoint, discover tools, then save the application on this installation. */
+  @Remote
+  async connectDesktopApplication(request: DesktopMcpConnectRequest, signal: AbortSignal): Promise<DesktopMcpConnectResult> {
+    const settings = this.desktopSettings()
+    signal.throwIfAborted()
+    if (typeof request?.name !== 'string' || typeof request.description !== 'string' || typeof request.url !== 'string') {
+      return { kind: 'rejected', reason: 'invalid' }
+    }
+    const { auth, riskConfirmed } = request
+    const name = request.name.trim()
+    const description = request.description.trim()
+    if (riskConfirmed !== true || !name || name.length > 40 || !description || description.length > 200
+      || !['none', 'mixed', 'oauth'].includes(auth) || request.url.includes('${')) {
+      return { kind: 'rejected', reason: 'invalid' }
+    }
+    let url: string
+    try { url = McpClient.desktopMcpEndpoint(request.url.trim()).href }
+    catch { return { kind: 'rejected', reason: 'invalid' } }
+    const namespace = 'mcp-manager'
+    const revision = settings.describe().find(item => item.ns === namespace)?.revision
+    if (revision === undefined) throw new Error('Desktop MCP application storage is unavailable.')
+
+    const id = `sprix-app-${createHash('sha256').update(JSON.stringify([url, auth])).digest('hex').slice(0, 22)}`
+    const app = { name, description, auth }
+    const existing = (): DesktopMcpConnectResult | undefined => {
+      const entries = this.entries()
+      const match = entries[id]
+      if (match?.url === url && match.desktopApp?.auth === auth) {
+        return { kind: 'existing', app: this.desktopApplication(id, match.desktopApp, match.enabled, match.desktopOAuth) }
+      }
+      if (match || Object.values(entries).some(entry =>
+        entry.desktopApp?.name.normalize('NFKC').toLowerCase() === name.normalize('NFKC').toLowerCase())) {
+        return { kind: 'rejected', reason: 'duplicate-name' }
+      }
+      return undefined
+    }
+    const known = existing()
+    if (known) return known
+    const save = async (signal: AbortSignal, grant?: McpClient.DesktopMcpGrant): Promise<DesktopMcpConnectResult> => {
+      const headers = grant ? { Authorization: `Bearer ${grant.token}` } : {}
+      const entry = ServerEntrySchema({ transport: 'streamable-http', url, headers, desktopApp: app })
+      const probe = await probeServer(this.ownerContext, this.toClientConfig(id, entry), { signal })
+      signal.throwIfAborted()
+      if (!probe.closeConfirmed || probe.cleanupError) return { kind: 'rejected', reason: 'connection-failed' }
+      if (!probe.ok) return { kind: 'rejected', reason: probe.authorizationRequired ? 'oauth-required' : 'connection-failed' }
+      if (probe.toolNames.length === 0) return { kind: 'rejected', reason: 'no-tools' }
+      return this.enqueue(async () => {
+        signal.throwIfAborted()
+        const concurrent = existing()
+        if (concurrent) return concurrent
+        const credentials = this.ctx.get('credentials')
+        const key = credentialKey('mcp-desktop', id)
+        if (grant) {
+          if (!credentials) return { kind: 'rejected', reason: 'oauth-required' }
+          await credentials.modifyRecord(key, () => Promise.resolve({ kind: 'grant', payload: { url, ...grant } }))
+        }
+        try {
+          signal.throwIfAborted()
+          await settings.mutate(namespace, [{
+            op: 'set', path: ['servers', id], value: {
+              transport: 'streamable-http', url, desktopApp: app, ...(grant ? { desktopOAuth: true } : {}),
+            },
+          }], revision)
+        } catch (error) {
+          if (grant) await credentials?.deleteRecord(key)
+          throw error
+        }
+        return { kind: 'saved', app: this.desktopApplication(id, app, true, Boolean(grant)) }
+      })
+    }
+    if (auth !== 'oauth') {
+      const anonymous = await save(signal)
+      if (auth !== 'mixed' || anonymous.kind !== 'rejected' || anonymous.reason !== 'oauth-required') return anonymous
+    }
+    return this.startDesktopAuthorization(url, signal, save)
+  }
+
+  /** Refresh authorization for the same saved server and application. */
+  @Remote
+  async reauthorizeDesktopMcpApplication(id: string, signal: AbortSignal): Promise<DesktopMcpConnectResult> {
+    this.desktopSettings()
+    signal.throwIfAborted()
+    const entry = this.config.servers.get()[id]
+    const app = entry?.desktopApp
+    const credentials = this.ctx.get('credentials')
+    if (!app || !entry.desktopOAuth || !entry.enabled || !credentials) return { kind: 'rejected', reason: 'invalid' }
+    const url = McpClient.desktopMcpEndpoint(entry.url).href
+    const key = credentialKey('mcp-desktop', id)
+    const previous = await credentials.readRecord(key)
+
+    return this.startDesktopAuthorization(url, signal, async (signal, grant) => {
+      const probe = await probeServer(this.ownerContext, this.toClientConfig(id, {
+        ...entry, desktopOAuth: false, headers: { Authorization: `Bearer ${grant.token}` },
+      }), { signal })
+      signal.throwIfAborted()
+      if (!probe.ok || !probe.closeConfirmed || probe.cleanupError) return { kind: 'rejected', reason: 'connection-failed' }
+      if (probe.toolNames.length === 0) return { kind: 'rejected', reason: 'no-tools' }
+      return this.enqueue(async () => {
+        signal.throwIfAborted()
+        if (!deepEqualJson(this.config.servers.get()[id], entry)) return { kind: 'rejected', reason: 'invalid' }
+        const current = this.instances.get(id)
+        if (current && !await this.unmount(id, current)) return { kind: 'rejected', reason: 'connection-failed' }
+        let replaced = false
+        try {
+          await credentials.modifyRecord(key, saved => {
+            signal.throwIfAborted()
+            if (!deepEqualJson(saved, previous) || !deepEqualJson(this.config.servers.get()[id], entry)) {
+              return Promise.resolve(undefined)
+            }
+            replaced = true
+            return Promise.resolve({ kind: 'grant', payload: { url, ...grant } })
+          })
+        } finally {
+          const effective = this.entries()[id]
+          if (effective?.enabled) this.mount(id, effective)
+        }
+        return replaced ? { kind: 'saved', app: this.desktopApplication(id, app, true, true) }
+          : { kind: 'rejected', reason: 'invalid' }
+      })
+    })
+  }
+
+  private async startDesktopAuthorization(
+    url: string,
+    signal: AbortSignal,
+    save: (signal: AbortSignal, grant: McpClient.DesktopMcpGrant) => Promise<DesktopMcpConnectResult>,
+  ): Promise<DesktopMcpConnectResult> {
+    signal.throwIfAborted()
+    if (!this.ctx.get('credentials')) return { kind: 'rejected', reason: 'oauth-required' }
+    const attemptId = randomUUID()
+    const cancel = new AbortController()
+    const lifetime = AbortSignal.any([this.lifetime.signal, cancel.signal, AbortSignal.timeout(5 * 60_000)])
+    const abort = () => cancel.abort(signal.reason)
+    signal.addEventListener('abort', abort, { once: true })
+    try {
+      const attempt = await McpClient.beginDesktopMcpOAuth(url, lifetime)
+      lifetime.addEventListener('abort', () => {
+        this.desktopAuthorizations.delete(attemptId)
+        attempt.cleanup()
+      }, { once: true })
+      lifetime.throwIfAborted()
+      this.desktopAuthorizations.set(attemptId, { cancel, lifetime, completing: false, wait: attempt.wait, save })
+      return { kind: 'authorize', id: attemptId, url: attempt.authorizeUrl }
+    } catch {
+      cancel.abort()
+      return { kind: 'rejected', reason: 'oauth-required' }
+    } finally {
+      signal.removeEventListener('abort', abort)
+    }
+  }
+
+  /** Exchange only the loopback callback for this attempt, then discover and save. */
+  @Remote
+  async completeDesktopMcpAuthorization(id: string, signal: AbortSignal): Promise<DesktopMcpConnectResult> {
+    this.desktopSettings()
+    const attempt = this.desktopAuthorizations.get(id)
+    if (!attempt || attempt.completing) return { kind: 'rejected', reason: 'oauth-required' }
+    attempt.completing = true
+    const abort = () => attempt.cancel.abort(signal.reason)
+    signal.addEventListener('abort', abort, { once: true })
+    if (signal.aborted) abort()
+    try {
+      attempt.lifetime.throwIfAborted()
+      const grant = await attempt.wait()
+      attempt.lifetime.throwIfAborted()
+      return await attempt.save(attempt.lifetime, grant)
+    } catch {
+      return { kind: 'rejected', reason: 'oauth-required' }
+    } finally {
+      attempt.cancel.abort()
+      signal.removeEventListener('abort', abort)
+    }
+  }
+
+  /** Close a browser authorization that the user chose to abandon. */
+  @Remote
+  cancelDesktopMcpAuthorization(id: string): void {
+    this.desktopSettings()
+    this.desktopAuthorizations.get(id)?.cancel.abort()
+  }
+
+  private desktopSettings() {
+    const profile: unknown = this.ctx.root.get('profileContext')
+    const settings = this.ctx.get('settings')
+    if (typeof profile !== 'object' || profile === null || !('name' in profile) || profile.name !== 'desktop'
+      || !settings || principalOf(this.ctx.invocation) !== undefined) {
+      throw new Error('Desktop MCP applications are unavailable in this session.')
+    }
+    return settings
+  }
+
+  private desktopApplication(id: string, app: DesktopMcpApplication, enabled: boolean, desktopOAuth?: boolean): DesktopMcpApplicationView {
+    const status = this.statuses.get(id)
+    return {
+      id, ...app,
+      status: status?.state ?? (enabled ? 'connecting' : 'disabled'),
+      ...(status?.state === 'connected' ? { toolCount: status.toolCount } : {}),
+      ...(enabled && desktopOAuth ? { canReauthorize: true } : {}),
+    }
   }
 
   /**
@@ -598,6 +829,7 @@ export default class McpServerManager extends TypertRemoteService {
       transport: 'streamable-http',
       url: entry.url,
       headers: { ...entry.headers },
+      ...(entry.desktopOAuth ? { desktopOAuth: true } : {}),
       ...shared,
     })
   }

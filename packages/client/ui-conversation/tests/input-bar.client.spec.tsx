@@ -2057,6 +2057,18 @@ describe('insertText (scoped event body)', () => {
 })
 
 describe('strips and variants', () => {
+  it('names an unavailable local attachment and keeps the text in the composer', () => {
+    const send = bench({
+      draft: '请整理我的材料',
+      promptError: { op: 'send', error: new RemoteError('session/attachment-invalid', 'internal diagnostic', {
+        reason: 'LOCAL_FILE_UNAVAILABLE', fileName: '报告.xlsx',
+      }) },
+      t: makeTranslate(zh, commonZh),
+    })
+    expect(send.view.getByRole('alert').textContent).toBe('无法读取「报告.xlsx」，请重新选择文件后再发送。')
+    expect(send.shell.snapshot.draft).toBe('请整理我的材料')
+  })
+
   it.each([zh, en])('shows localized guidance when another writer owns the Session', (dictionary) => {
     const send = bench({
       promptError: {

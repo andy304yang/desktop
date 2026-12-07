@@ -103,6 +103,10 @@ if (location.protocol === `${SCHEME}:` && location.hostname === 'app') {
   if (process.platform === 'win32') installMandatoryUpdateOverlay()
   contextBridge.exposeInMainWorld('__DSH_DIRECTORY_PICKER__', {
     pick: () => ipcRenderer.invoke(DESKTOP_IPC.directoryPick) as Promise<string | null>,
+    status: (path: string) => ipcRenderer.invoke(DESKTOP_IPC.directoryStatus, path),
+    planProjectFolder: (title: string) => ipcRenderer.invoke(DESKTOP_IPC.projectFolderPlan, title) as Promise<string>,
+    createProjectFolder: (title: string, path: string) =>
+      ipcRenderer.invoke(DESKTOP_IPC.projectFolderCreate, title, path) as Promise<string>,
   })
   // The composer cites dropped, picked, and pasted files and folders that
   // have a real path as `@path` references instead of uploading them; a
@@ -113,6 +117,13 @@ if (location.protocol === `${SCHEME}:` && location.hostname === 'app') {
   contextBridge.exposeInMainWorld('sprixSkills', { list: () => ipcRenderer.invoke('sprix:list-external-skills') })
   contextBridge.exposeInMainWorld('sprixTestMarket', {
     call: (action: string, input?: Record<string, string>) => ipcRenderer.invoke('sprix:market', action, input),
+    onSessionExpired(listener: (reason: 'signed-out' | 'expired' | 'phone-changed') => void) {
+      const handle = (_event: unknown, reason: unknown) => {
+        listener(reason === 'signed-out' || reason === 'phone-changed' ? reason : 'expired')
+      }
+      ipcRenderer.on('sprix:session-expired', handle)
+      return () => { ipcRenderer.off('sprix:session-expired', handle) }
+    },
   })
   contextBridge.exposeInMainWorld('dshDesktopBoot', {
     ready: () => ipcRenderer.invoke(DESKTOP_IPC.boot) as Promise<unknown>,

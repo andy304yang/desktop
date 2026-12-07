@@ -158,6 +158,30 @@ describe('TerminalSessionService backend registry', () => {
 })
 
 describe('TerminalSessionService ownership and lifecycle', () => {
+  it('closes PTYs only for a removed conversation and refuses its later spawns', async () => {
+    const ctx = await harness()
+    const removedSessionIds: SessionId[] = []
+    ctx.provide('workspaceRegistry', { removedSessionIds } as never)
+    const b = backend()
+    ctx.terminals.registerBackend(b.provider)
+    const owner = stubAgent(ctx, 'removed')
+    const other = stubAgent(ctx, 'other')
+    await ctx.agents.register(owner)
+    await ctx.agents.register(other)
+    await ctx.terminals.spawn(owner, { type: 'stub' })
+    await ctx.terminals.spawn(other, { type: 'stub' })
+
+    await ctx.parallel('workspace/session-stop', { sessionId: owner.id })
+    expect(b.sessions[0]?.closed).toEqual([])
+    removedSessionIds.push(owner.id)
+    await ctx.parallel('workspace/session-stop', { sessionId: owner.id })
+
+    expect(b.sessions[0]?.closed).toEqual(['PTY owner disposed'])
+    expect(b.sessions[1]?.closed).toEqual([])
+    expect(ctx.terminals.list(owner)).toEqual([])
+    await expect(ctx.terminals.spawn(owner, { type: 'stub' })).rejects.toMatchObject({ code: 'OWNER_NOT_LIVE' })
+  })
+
   it('publishes only after spawn and fences every operation to the exact owner', async () => {
     const ctx = await harness()
     const b = backend()

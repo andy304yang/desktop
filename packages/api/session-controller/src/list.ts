@@ -27,6 +27,9 @@ const MESSAGE_TYPES = new Set(['user/message', 'assistant/message'])
 const sessionListMetadataSchema: z.ZodType<SessionListMetadata> = z.object({
   blank: z.boolean(),
   lastPromptAt: z.number().nullable(),
+  lastReplyAt: z.number().optional(),
+  lastMarketSettlementAt: z.number().optional(),
+  marketSettlementSourceId: z.string().optional(),
 })
 
 const imageLimitsSchema = z.object({
@@ -48,13 +51,23 @@ export function applySessionListMetadata(
   state: SessionListMetadata,
   event: SessionEvent,
 ): SessionListMetadata {
+  if (event.type === 'sprix/getting-started') return state.blank ? { ...state, blank: false } : state
+  if (event.type === 'sprix/market-settlement' || event.type === 'sprix/market-publication' || event.type === 'sprix/market-execution') {
+    const source = event.data.followupSessionId ?? event.data.sourceSessionId
+    const previous = state.marketSettlementSourceId === source ? state.lastMarketSettlementAt ?? 0 : 0
+    return { ...state, blank: false, lastMarketSettlementAt: Math.max(previous, event.time), marketSettlementSourceId: source }
+  }
+  if (event.type === 'assistant/message' && event.surfaceOp === 'append') {
+    const lastReplyAt = Math.max(state.lastReplyAt ?? 0, event.time)
+    return state.lastReplyAt === lastReplyAt ? state : { ...state, lastReplyAt }
+  }
   const blank = state.blank && event.type !== 'turn/start'
   const lastPromptAt = event.type === 'user/message' && event.data.source.kind === 'user'
     ? event.time
     : state.lastPromptAt
   return blank === state.blank && lastPromptAt === state.lastPromptAt
     ? state
-    : { blank, lastPromptAt }
+    : { ...state, blank, lastPromptAt }
 }
 
 /**
@@ -366,7 +379,8 @@ function normalizeSearchQuery(query: string): string {
 }
 
 function updatedAt(header: SessionHeader, metadata: SessionListMetadata | undefined): number {
-  return Math.max(header.createdAt, metadata?.lastPromptAt ?? 0)
+  const settlement = metadata?.marketSettlementSourceId === header.id ? metadata.lastMarketSettlementAt ?? 0 : 0
+  return Math.max(header.createdAt, metadata?.lastPromptAt ?? 0, metadata?.lastReplyAt ?? 0, settlement)
 }
 
 function listFields(header: SessionHeader): {

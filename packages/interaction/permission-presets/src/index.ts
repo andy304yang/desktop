@@ -50,7 +50,7 @@ declare module '@deepseek-ai/dsh-session/types' {
      * out of the model transcript and lets the permission projection unit
      * preserve a selection when bundles match.
      */
-    'permission/preset': { preset: string }
+    'permission/preset': { preset: string; workspaceResetEpoch?: string }
   }
 }
 
@@ -102,6 +102,8 @@ export interface KnobState {
 interface PermissionProjectionState extends KnobState {
   /** Whether the log contains a constructor-seed boundary. */
   seeded: boolean
+  /** Last desktop sign-out reset applied to this session. */
+  workspaceResetEpoch?: string | undefined
 }
 
 const permissionStateSchema: zod.ZodType<PermissionProjectionState> = zod.object({
@@ -113,6 +115,7 @@ const permissionStateSchema: zod.ZodType<PermissionProjectionState> = zod.object
   ]).nullable(),
   approval: zod.union([zod.literal('ask'), zod.literal('never')]).nullable(),
   seeded: zod.boolean(),
+  workspaceResetEpoch: zod.string().optional(),
 }).strict()
 
 /** State for the empty log: every knob at its composition default. */
@@ -131,7 +134,8 @@ function applyPermissionEvent(
 ): PermissionProjectionState {
   switch (event.type) {
     case 'permission/preset':
-      return { ...state, preset: event.data.preset }
+      return { ...state, preset: event.data.preset,
+        ...(event.data.workspaceResetEpoch ? { workspaceResetEpoch: event.data.workspaceResetEpoch } : {}) }
     case 'sandbox/mode':
       return { ...state, sandbox: event.data.mode }
     case 'approval/policy':
@@ -196,6 +200,7 @@ export class PermissionPresetService extends TypertRemoteService {
 
   private readonly presets: Record<string, PresetSpec>
   private readonly desktop: boolean
+  private readonly workspaceResetEpoch: string | undefined
   private autoAdmit: (() => void) | undefined
   private defaultSettings: () => PermissionSettings
 
@@ -205,6 +210,7 @@ export class PermissionPresetService extends TypertRemoteService {
     super(ctx, 'permissionPresets')
     const profile: unknown = ctx.root.get('profileContext')
     this.desktop = typeof profile === 'object' && profile !== null && 'name' in profile && profile.name === 'desktop'
+    this.workspaceResetEpoch = this.desktop ? process.env.SPRIX_DESKTOP_PERMISSION_EPOCH : undefined
 
     ctx.inject(['settings'], (child) => { child.effect(() => child.settings.configure({ auto: false }, ctx.fiber)) })
     // The schema defaulted the table — the cast records that runtime fact.
@@ -226,6 +232,7 @@ export class PermissionPresetService extends TypertRemoteService {
     this.resolve(defaultPreset)
     this.defaultSettings = () => {
       const defaultPreset = config.defaultPreset.get() ?? inferredDefault
+      if (this.desktop && !this.selectablePresetNames().includes(defaultPreset)) return { defaultPreset: 'workspace-write' }
       if (!Object.hasOwn(this.presets, defaultPreset)) throw new Error(`permission: unknown default preset "${defaultPreset}"`)
       return { defaultPreset }
     }
@@ -236,12 +243,24 @@ export class PermissionPresetService extends TypertRemoteService {
     ctx.on('agent/created', ({ agent }) => {
       this.pinInitialPermission(agent.session)
     }, { prepend: true })
+    if (this.desktop) {
+      ctx.on('agent/work-starting', ({ agent }) => {
+        const session = agent.session
+        // Delegated work inherits its parent's running policy. Market receipt
+        // maintenance and independent market executors do not start this driver.
+        if (session.header.origin === 'subagent' || (session.header.delegationDepth ?? 0) > 0) return
+        this.set(session, this.defaultPreset)
+      }, { prepend: true })
+      ctx.on('settings/document-updated', namespace => {
+        if ((namespace as string) === 'permission') this.emitCatalogChanged()
+      })
+    }
     const selectionSchema = zod.object({
       currentValue: zod.string().min(1),
     }) as zod.ZodType<PermissionSelection>
     this.permissionProjectionHandle = await ctx.sessionProjections.register({
       key: 'permissions',
-      stateVersion: 2,
+      stateVersion: 3,
       stateSchema: permissionStateSchema,
       init: () => ({ ...EMPTY_KNOBS, seeded: false }),
       apply: applyPermissionEvent,
@@ -263,15 +282,26 @@ export class PermissionPresetService extends TypertRemoteService {
         // No settlement text labels its value with this command's own name: a
         // surface that renders `name · text` (the web command row) would
         // otherwise read `permission · Permission preset: workspace-write.`
-        handler: ({ agent, rawInput }) => {
+        handler: async ({ agent, rawInput }) => {
           const name = rawInput.trim()
           if (name === '') {
-            return { kind: 'success', text: `current preset ${this.current(agent.session)} (available: ${this.names.join(', ')})` }
+            const selected = this.desktop ? this.defaultPreset : this.current(agent.session)
+            return { kind: 'success', text: `current preset ${selected} (available: ${this.names.join(', ')})` }
           }
           if (!this.names.includes(name)) {
             return { kind: 'error', text: `unknown preset "${name}" (available: ${this.names.join(', ')})` }
           }
-          this.apply(agent.session, name, (policy) => { this.ctx.approval.setPolicy(agent, policy) })
+          if (this.desktop) {
+            if (name === 'danger-full-access') {
+              return { kind: 'error', text: '请从「工作权限」选择完全访问权限并确认风险。' }
+            }
+            const settings = ctx.get('settings')
+            if (settings === undefined) return { kind: 'error', text: 'desktop permission settings are unavailable' }
+            await settings.update('permission', { defaultPreset: name })
+            this.emitCatalogChanged()
+          } else {
+            this.apply(agent.session, name, (policy) => { this.ctx.approval.setPolicy(agent, policy) })
+          }
           return { kind: 'success', text: `preset ${name}` }
         },
       })
@@ -289,7 +319,7 @@ export class PermissionPresetService extends TypertRemoteService {
 
   private selectablePresetNames(): string[] {
     // Keep old read-only Sessions readable without offering the retired option to new work.
-    return Object.keys(this.presets).filter(name => !this.desktop || name !== 'read-only')
+    return Object.keys(this.presets).filter(name => !this.desktop || name === 'workspace-write' || name === 'danger-full-access')
   }
 
   /**
@@ -302,6 +332,7 @@ export class PermissionPresetService extends TypertRemoteService {
       options: this.names.map(name => this.optionOf(name)),
       defaultOptions: this.selectablePresetNames().map(name => this.optionOf(name)),
       defaultPreset: this.defaultSettings().defaultPreset,
+      ...(this.desktop ? { scope: 'installation' } : {}),
     }
   }
 
@@ -437,6 +468,18 @@ export class PermissionPresetService extends TypertRemoteService {
   private pinInitialPermission(session: Session): void {
     const state = this.permissionState(session)
     const { preset, sandbox, approval, seeded } = state
+    const fresh = preset === null && sandbox === null && approval === null && !seeded
+    if (this.workspaceResetEpoch && state.workspaceResetEpoch !== this.workspaceResetEpoch) {
+      const name = fresh ? this.defaultPreset : 'workspace-write'
+      const baseline = this.resolve(name)
+      if (!fresh && (baseline.sandbox !== 'workspace-write' || baseline.approval !== 'ask')) {
+        throw new Error('permission: desktop sign-out requires workspace access with approval')
+      }
+      if (sandbox !== baseline.sandbox) setSandboxMode(session, baseline.sandbox)
+      if (approval !== baseline.approval) setApprovalPolicy(session, baseline.approval)
+      session.append('permission/preset', { preset: name, workspaceResetEpoch: this.workspaceResetEpoch })
+      return
+    }
     if (preset === AUTO_PRESET) {
       if (this.autoAdmit === undefined) {
         if (this.desktop) {
@@ -450,7 +493,7 @@ export class PermissionPresetService extends TypertRemoteService {
       }
       this.autoAdmit()
     }
-    if (preset === null && sandbox === null && approval === null && !seeded) {
+    if (fresh) {
       const name = this.defaultPreset
       const spec = this.resolve(name)
       session.append('permission/preset', { preset: name })

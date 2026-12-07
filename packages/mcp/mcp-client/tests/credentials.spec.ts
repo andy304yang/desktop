@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Context, type Fiber } from '@deepseek-ai/cordis'
-import { credentialRef } from '@deepseek-ai/dsh-credentials'
+import { credentialKey, credentialRef } from '@deepseek-ai/dsh-credentials'
 import { Config, probeServer } from '@deepseek-ai/dsh-mcp-client'
 import { McpTemplateBinding } from '@deepseek-ai/dsh-mcp-client/src/credentials.ts'
 import { TestCredentials } from './credential-fixture.ts'
@@ -78,6 +78,20 @@ describe('McpTemplateBinding', () => {
   it('keeps literal diagnostics unprefixed and unredacted', () => {
     const binding = new McpTemplateBinding(ctx, Config({ ...httpConfig(), expandTemplates: false }))
     expect(binding.diagnostic(new Error('Bearer ${credential:MCP_TOKEN}'), 'startup')).toBe('Error: Bearer ${credential:MCP_TOKEN}')
+  })
+
+  it('loads saved desktop OAuth only for the endpoint that was authorized', async () => {
+    ctx.provide('profileContext', { name: 'desktop' } as never)
+    const key = credentialKey('mcp-desktop', 'binding')
+    const readRecord = vi.spyOn(provider, 'readRecord').mockResolvedValue({ kind: 'grant', payload: { url, token: 'saved-token' } })
+    const config = Config({ transport: 'streamable-http', serverName: 'binding', url, desktopOAuth: true, expandTemplates: true })
+    const signal = new AbortController().signal
+    const binding = new McpTemplateBinding(ctx, config)
+    expect(await binding.resolve(signal)).toMatchObject({ headers: { Authorization: 'Bearer saved-token' } })
+    expect(binding.redact('saved-token')).toBe('[redacted]')
+    expect(readRecord).toHaveBeenCalledWith(key)
+    await expect(new McpTemplateBinding(ctx, { ...config, url: 'https://different.invalid/mcp' } as Config).resolve(signal))
+      .rejects.toThrow('credentials are unavailable')
   })
 
   it('probes with expanded HTTP credentials without calling any tool', async () => {

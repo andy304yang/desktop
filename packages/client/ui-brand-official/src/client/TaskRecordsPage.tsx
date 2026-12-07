@@ -1,10 +1,12 @@
 import {
   IconChevronRightOutlineRegular, IconCloseOutlineRegular, IconCopyOutlineRegular,
-  IconDownloadOutlineRegular, IconListPenOutlineRegular, IconRefreshOutlineRegular, MarkdownText,
+  IconDownloadOutlineRegular, IconListPenOutlineRegular, IconPanelLeftOutlineRegular, IconRefreshOutlineRegular, MarkdownText,
 } from '@deepseek-ai/dsh-client-ui-primitives'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
+import type { UseSidebarRightTabInfo } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import { callMarket, marketError } from './MarketBridge.ts'
+import { MarketAccountPage, readMarketWorkspace, renderMarketRightPanel, useMarketRightPanel, writeMarketWorkspace, type RightWorkspace } from './MarketWorkspace.tsx'
 import css from './MarketPages.module.css'
 
 type Tab = 'published' | 'accepted'
@@ -19,17 +21,24 @@ type FileRecord = {
 type OpenFile = FileRecord & { path: string }
 type OpenPreview = (file: OpenFile) => void
 type TextAttachment = { name: string; content: string }
-type FileData = { dataBase64: string; mediaType: string }
+type OfficePage = { dataBase64: string; page?: number; sheet?: string }
+type FileData = { dataBase64: string; mediaType: string } | { images: OfficePage[] }
 type PreviewState = { kind: 'text'; text: string; markdown: boolean }
   | { kind: 'image'; url: string }
+  | { kind: 'office'; images: { url: string; label: string }[] }
 type Execution = {
+  status?: string
+  executionPhase?: string
+  finalSubmittedAt?: string
+  progress?: number
+  progressMessage?: string
   executorAgentId?: string
   executorAgentName?: string
   acceptedAt?: string
   failureReason?: string
   estimatedRewardCny?: number
-  finalRewardCny?: number
 }
+type ProgressReport = { id: number; createdAt: string; message: string; progress?: number }
 
 type RecordRow = {
   id: string
@@ -43,16 +52,24 @@ type RecordRow = {
   executorAgentId?: string
   executorAgentName?: string
   groupNo?: string
+  taskGroupNo?: string
+  taskGroupId?: string
   taskNo?: string
+  executionPhase?: string
+  finalSubmittedAt?: string
   completedCount?: number
   targetCount?: number
   refundedPoints?: number
+  refundPostedAt?: string
+  finalResult?: string
   endReason?: string
   progress?: number
   progressMessage?: string
+  progressHistory?: ProgressReport[] | null
   validationMessage?: string
   estimatedRewardCny?: number
-  finalRewardCny?: number
+  postedRewardCny?: number
+  publisherCancelled?: true
   resultText?: string
   deliveryFormat?: string
   publicExecutionFailureReason?: string
@@ -74,47 +91,113 @@ const statusNames: Record<string, string> = {
   COMPLETED: '已完成', STOPPED: '已停止', ENDED: '已结束', CANCELLED: '已取消',
   EXECUTION_FAILED: '执行异常', VALIDATION_FAILED: '验收未通过',
 }
+const acceptedStatusNames: Record<string, string> = {
+  ACCEPTED: '待处理', MATCHED: '待处理', PENDING: '待处理',
+  EXECUTING: '执行中', PENDING_REVIEW: '执行中',
+  COMPLETED: '已完成', CANCELLED: '已结束', EXPIRED: '已结束',
+  DECLINED: '已结束', EXECUTION_FAILED: '已结束', VALIDATION_FAILED: '已结束',
+}
 const endReasons: Record<string, string> = {
   USER_STOPPED: '委托已停止。', DEADLINE_EXPIRED: '任务已超过履约期限。',
   TASK_CANCELLED: '委托已取消。', TASK_FAILED: '任务未能完成。', TASK_EXPIRED: '任务已过期。',
 }
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
 const previewImageTypes = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp'])
+const taskUuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 const taskFileUrl = new RegExp(
   '^/api/(?:(?:task-groups|tasks)/[0-9a-f-]{36}/(?:attachments|artifacts)|tasks/accepted/[0-9a-f-]{36}/artifacts)/[0-9a-f-]{36}$', 'i',
 )
+export const chatTaskFile = 'sprix-chat-task-file'
+const chatTaskFilePrefix = 'dsh-resource://' + chatTaskFile + '/'
+
+declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
+  interface SidebarRightResourceParamsMap {
+    'sprix-chat-task-file': { taskFileName: string }
+  }
+}
+
+function chatFileReference(address: string) {
+  if (!address.startsWith(chatTaskFilePrefix)) return
+  const [encodedAccount, tab, rowId, encodedPath, ...rest] = address.slice(chatTaskFilePrefix.length).split('/')
+  if (!encodedAccount || (tab !== 'published' && tab !== 'accepted') || !rowId || !taskUuid.test(rowId)
+    || !encodedPath || rest.length) return
+  try {
+    const path = decodeURIComponent(encodedPath)
+    if (taskFileUrl.test(path)) return { accountId: decodeURIComponent(encodedAccount), tab, rowId, path } as const
+  } catch { /* A malformed resource address does not refer to a task file. */ }
+}
+
+export const chatTaskFileDefinition = {
+  id: chatTaskFile,
+  kind: chatTaskFile,
+  patterns: [chatTaskFilePrefix + '**'],
+  canOpen: (address: string) => chatFileReference(address) !== undefined,
+  title: () => '任务文件',
+}
+
 const markdownLabels = { code: { copyLabel: '复制', copiedLabel: '已复制' }, footnotes: '脚注' }
 const amountFormat = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' })
+const recordNavigationListeners = new Set<() => void>()
+let requestedRecord: { accountId: string; recordId: string; tab: Tab } | undefined
+
+export function requestWalletRecord(accountId: string, recordId: string, tab: Tab) {
+  requestedRecord = { accountId, recordId, tab }
+  for (const listener of recordNavigationListeners) listener()
+}
 
 function ownAttempt(row: RecordRow) {
-  if (!row.executorAgentId) return undefined
-  return row.attempts?.findLast(item => item.executorAgentId === row.executorAgentId)
+  // The accepted endpoint scopes attempts to the current user.
+  return row.attempts?.findLast(item => item.acceptedAt && Number.isFinite(Date.parse(item.acceptedAt))
+    && (!row.executorAgentId || item.executorAgentId === row.executorAgentId))
 }
 
 function statusOf(row: RecordRow, tab: Tab) {
-  return tab === 'published'
-    ? row.displayStatus || row.status
-    : row.executorRecordStatus || row.status
+  if (tab === 'published') return row.displayStatus || row.status
+  const attempt = ownAttempt(row)
+  const status = attempt?.status || row.executorRecordStatus || row.status
+  if (['ACCEPTED', 'MATCHED', 'EXECUTING'].includes(status)) {
+    const phase = attempt?.executionPhase ?? row.executionPhase
+    const submitted = attempt?.finalSubmittedAt ?? row.finalSubmittedAt
+    if (phase === 'CONFIRMING_RESULT' || (submitted && Number.isFinite(Date.parse(submitted)))
+      || row.executorRecordStatus === 'PENDING_REVIEW') return 'PENDING_REVIEW'
+  }
+  return status
 }
 
 function actorOf(row: RecordRow) {
   const attempt = ownAttempt(row)
   return {
-    id: row.executorAgentId,
-    label: row.executorAgentName || attempt?.executorAgentName || '历史执行者',
+    id: attempt?.executorAgentId || row.executorAgentId,
+    label: attempt?.executorAgentName || row.executorAgentName || '历史执行者',
   }
 }
 
 function rewardOf(row: RecordRow) {
   const status = statusOf(row, 'accepted')
   const attempt = ownAttempt(row)
-  const finalReward = attempt ? attempt.finalRewardCny : row.finalRewardCny
   const estimate = attempt ? attempt.estimatedRewardCny : row.estimatedRewardCny
-  if (status === 'COMPLETED' && finalReward != null) {
-    return '实际收益 ' + amountFormat.format(finalReward)
+  const posted = row.postedRewardCny
+  if (status === 'COMPLETED' && posted !== undefined && Number.isFinite(posted) && posted > 0) {
+    return '实际收益 ' + amountFormat.format(posted)
   }
-  if (['EXECUTING', 'PENDING_REVIEW', 'MATCHED'].includes(status) && estimate != null) {
+  if (['EXECUTION_FAILED', 'VALIDATION_FAILED'].includes(status)) return '本单收益 ' + amountFormat.format(0)
+  if (['ACCEPTED', 'EXECUTING', 'PENDING_REVIEW', 'MATCHED'].includes(status) && estimate != null) {
     return '预计报酬 ' + amountFormat.format(estimate)
+  }
+  return undefined
+}
+
+function acceptedListOutcome(row: RecordRow) {
+  return row.publisherCancelled ? '需求方已取消' : rewardOf(row)
+}
+
+function refundOf(row: RecordRow) {
+  const points = row.refundedPoints ?? 0
+  if (row.status === 'ENDED' && Number.isSafeInteger(points) && points > 0) {
+    return { text: '已退回 ' + points.toLocaleString('zh-CN') + ' 积分', postedAt: row.refundPostedAt }
+  }
+  if (row.status === 'FINALIZING') {
+    return { text: '正在确认履约结果及资金' }
   }
   return undefined
 }
@@ -127,7 +210,7 @@ function Time({ value }: { value?: string | undefined }) {
 function RecordStatus({ row, tab }: { row: RecordRow; tab: Tab }) {
   const status = statusOf(row, tab)
   return <span className={css.badge} data-tone={status === 'COMPLETED' ? 'success' : undefined}>
-    {statusNames[status] || '状态待核实'}
+    {(tab === 'accepted' ? acceptedStatusNames : statusNames)[status] || '状态待核实'}
   </span>
 }
 
@@ -165,7 +248,48 @@ function canPreview(file: FileRecord) {
   if (file.sizeBytes != null && file.sizeBytes > 8 * 1024 * 1024) return false
   const mime = file.mediaType?.split(';')[0]?.trim().toLowerCase()
   return (mime != null && (previewImageTypes.has(mime) || ['text/plain', 'text/markdown'].includes(mime))) ||
-    /\.(?:md|markdown|txt|png|jpe?g|gif|webp)$/i.test(file.fileName)
+    /\.(?:md|markdown|txt|png|jpe?g|gif|webp|docx?|xlsx?|pptx?)$/i.test(file.fileName)
+}
+
+class RecordUnavailableError extends Error {}
+
+async function readRecordDetail(accountId: string, tab: Tab, id: string) {
+  const row = await callMarket<RecordRow | null>(tab === 'published' ? 'publishedDetail' : 'acceptedDetail', { accountId, id })
+  if (row === null) throw new RecordUnavailableError('该任务详情当前不可查看。')
+  if (row?.id !== id) throw new Error('无法核对该任务的详情。')
+  if (tab === 'accepted' && !ownAttempt(row)) throw new RecordUnavailableError('该任务没有当前账户的正式承接记录。')
+  return row
+}
+
+function useVisibleRecordRefresh(refresh: () => void, enabled = true) {
+  useEffect(() => {
+    if (!enabled) return
+    function refreshVisible() {
+      if (document.visibilityState === 'visible') refresh()
+    }
+    const timer = window.setInterval(refreshVisible, 30_000)
+    window.addEventListener('focus', refreshVisible)
+    document.addEventListener('visibilitychange', refreshVisible)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('focus', refreshVisible)
+      document.removeEventListener('visibilitychange', refreshVisible)
+    }
+  }, [refresh, enabled])
+}
+
+function previewableFiles(row: RecordRow, tab: Tab): OpenFile[] {
+  const deliveries = statusOf(row, tab) === 'COMPLETED'
+  const files = tab === 'accepted'
+    ? [...(row.attachments ?? []), ...(deliveries ? row.artifacts ?? [] : [])]
+    : [
+      ...(row.sourceImages ?? []),
+      ...(row.deliveries ?? []).flatMap(delivery => delivery.screenshots ?? []),
+      ...(row.tasks ?? []).flatMap(task => [
+        ...(task.attachments ?? []), ...(task.status === 'COMPLETED' ? task.artifacts ?? [] : []),
+      ]),
+    ]
+  return files.map(authorizedFile).filter((file): file is OpenFile => !!file && canPreview(file))
 }
 
 function fileSize(size?: number) {
@@ -175,7 +299,7 @@ function fileSize(size?: number) {
   return (size / (1024 * 1024)).toFixed(1) + ' MB'
 }
 
-function DownloadFile({ file }: { file: OpenFile }) {
+function DownloadFile({ accountId, file, showLabel = false }: { accountId: string; file: OpenFile; showLabel?: boolean }) {
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
   const [failed, setFailed] = useState(false)
@@ -184,7 +308,7 @@ function DownloadFile({ file }: { file: OpenFile }) {
     setFailed(false)
     setSaving(true)
     try {
-      const saved = await callMarket<boolean>('taskFileDownload', { path: file.path, fileName: file.fileName })
+      const saved = await callMarket<boolean>('taskFileDownload', { accountId, path: file.path, fileName: file.fileName })
       if (saved) setNotice('已保存原文件。')
     } catch (error) {
       setFailed(true)
@@ -192,15 +316,16 @@ function DownloadFile({ file }: { file: OpenFile }) {
     } finally { setSaving(false) }
   }
   return <>
-    <button type="button" className={css.iconButton} disabled={saving} aria-label={'下载 ' + file.fileName}
+    <button type="button" className={showLabel ? css.button : css.iconButton} disabled={saving} aria-label={'下载 ' + file.fileName}
       title="下载原文件" onClick={() => void download()}>
       <IconDownloadOutlineRegular aria-hidden="true" />
+      {showLabel && (saving ? '正在保存…' : '下载原件')}
     </button>
     {notice && <span className={failed ? css.error : css.muted} role={failed ? 'alert' : 'status'}>{notice}</span>}
   </>
 }
 
-function FileList({ files, open }: { files: FileRecord[]; open: OpenPreview }) {
+function FileList({ accountId, files, open }: { accountId: string; files: FileRecord[]; open: OpenPreview }) {
   return <ul className={css.fileList}>
     {files.map(file => {
       const readable = authorizedFile(file)
@@ -214,7 +339,7 @@ function FileList({ files, open }: { files: FileRecord[]; open: OpenPreview }) {
             : <span>{file.fileName}</span>}
           {size && <small>{size}</small>}
         </div>
-        {readable && <DownloadFile file={readable} />}
+        {readable && <DownloadFile accountId={accountId} file={readable} />}
       </li>
     })}
   </ul>
@@ -239,21 +364,34 @@ function TextAttachments({ files }: { files: TextAttachment[] }) {
   </details>)}</>
 }
 
-function FilePreview({ file }: { file: OpenFile }) {
+function FilePreview({ accountId, file }: { accountId: string; file: OpenFile }) {
   const [data, setData] = useState<PreviewState>()
   const [error, setError] = useState('')
   const [revision, retry] = useState(0)
   useEffect(() => {
     let active = true
-    let objectUrl: string | undefined
+    const urls: string[] = []
     setData(undefined)
     setError('')
-    void callMarket<FileData>('taskFilePreview', { path: file.path }).then(({ dataBase64, mediaType }) => {
-      if (!active) return
+    const objectUrl = (dataBase64: string, mediaType: string) => {
       const bytes = Uint8Array.from(atob(dataBase64), char => char.charCodeAt(0))
+      const url = URL.createObjectURL(new Blob([bytes], { type: mediaType }))
+      urls.push(url)
+      return url
+    }
+    void callMarket<FileData>('taskFilePreview', { accountId, path: file.path, fileName: file.fileName }).then(result => {
+      if (!active) return
+      if ('images' in result) {
+        setData({ kind: 'office', images: result.images.map((image, index) => ({
+          url: objectUrl(image.dataBase64, 'image/png'),
+          label: image.sheet || '第 ' + (image.page ?? index + 1) + ' 页',
+        })) })
+        return
+      }
+      const { dataBase64, mediaType } = result
       if (mediaType === 'text/plain' || mediaType === 'text/markdown') {
         setData({
-          kind: 'text', text: new TextDecoder().decode(bytes),
+          kind: 'text', text: new TextDecoder().decode(Uint8Array.from(atob(dataBase64), char => char.charCodeAt(0))),
           markdown: mediaType === 'text/markdown' || /\.(?:md|markdown)$/i.test(file.fileName),
         })
         return
@@ -262,23 +400,29 @@ function FilePreview({ file }: { file: OpenFile }) {
       if (!previewImageTypes.has(mediaType)) {
         throw new Error('此文件格式请下载后打开。')
       }
-      objectUrl = URL.createObjectURL(new Blob([bytes], { type: mediaType }))
-      setData({ kind: 'image', url: objectUrl })
+      setData({ kind: 'image', url: objectUrl(dataBase64, mediaType) })
     }).catch(cause => { if (active) setError(marketError(cause)) })
     return () => {
       active = false
-      if (objectUrl) URL.revokeObjectURL(objectUrl)
+      urls.forEach(url => URL.revokeObjectURL(url))
     }
-  }, [file.fileName, file.path, revision])
+  }, [accountId, file.fileName, file.path, revision])
 
   return <>
-    <div className={css.previewHeading}><h3>{file.fileName}</h3><DownloadFile file={file} /></div>
+    <div className={css.previewHeading}><h3>{file.fileName}</h3><DownloadFile accountId={accountId} file={file} showLabel /></div>
     {!data && !error && <p className={css.muted} role="status">正在读取文件…</p>}
     {error && <div className={css.previewError}>
       <p className={css.error} role="alert">{error}</p>
       <button type="button" className={css.button} onClick={() => retry(value => value + 1)}>重新预览</button>
     </div>}
     {!error && data?.kind === 'text' && <DeliveryText text={data.text} format={data.markdown ? 'MARKDOWN' : undefined} />}
+    {!error && data?.kind === 'office' && <div className={css.officePages}>
+      {data.images.map(image => <figure key={image.url}>
+        <figcaption>{image.label}</figcaption>
+        <img className={css.previewImage} src={image.url} loading="lazy" alt={image.label}
+          onError={() => setError('无法显示此 Office 文件，可以下载原文件。')} />
+      </figure>)}
+    </div>}
     {!error && data?.kind === 'image' && <img className={css.previewImage} src={data.url} alt={file.fileName}
       onError={() => setError('无法预览此图片，可以下载原文件。')} />}
   </>
@@ -292,7 +436,8 @@ function safeDeliveryLink(value?: string) {
   } catch { return undefined }
 }
 
-function PublishedDetail({ row, open }: { row: RecordRow; open: OpenPreview }) {
+function PublishedDetail({ accountId, row, open }: { accountId: string; row: RecordRow; open: OpenPreview }) {
+  const refund = refundOf(row)
   const designation = row.designation?.matchingMode === 'DESIGNATED' ? row.designation.name : undefined
   const deliveries = row.deliveries?.map(delivery => ({ ...delivery, url: safeDeliveryLink(delivery.postUrl) }))
     .filter(delivery => delivery.url || delivery.screenshots?.length)
@@ -300,129 +445,325 @@ function PublishedDetail({ row, open }: { row: RecordRow; open: OpenPreview }) {
     {row.groupNo && <CopyNumber label="任务组编号" value={row.groupNo} />}
     {(row.description || !!row.sourceImages?.length) && <DetailSection title="需求背景">
       {row.description && <p>{row.description}</p>}
-      {!!row.sourceImages?.length && <FileList files={row.sourceImages} open={open} />}
+      {!!row.sourceImages?.length && <FileList accountId={accountId} files={row.sourceImages} open={open} />}
     </DetailSection>}
     <DetailSection title="委托任务">
       {designation && <p>指定 Bot · {designation}</p>}
       {row.targetCount != null && row.targetCount > 1 && row.completedCount != null &&
         <p>已完成 {row.completedCount} 项，共 {row.targetCount} 项</p>}
-      {row.endReason && endReasons[row.endReason] && <p>{endReasons[row.endReason]}</p>}
+      {row.status === 'ENDED' && row.endReason && endReasons[row.endReason] && <p>{endReasons[row.endReason]}</p>}
+      {row.finalResult === 'PARTIALLY_SUCCEEDED' && <p>部分任务已完成。</p>}
       {row.tasks?.map(task => <div key={task.id} className={css.progressCard}>
         <h4>{task.title}</h4>
         <RecordStatus row={task} tab="published" />
         {task.description && task.description !== row.description && <p>{task.description}</p>}
-        {!!task.attachments?.length && <FileList files={task.attachments} open={open} />}
+        {!!task.attachments?.length && <FileList accountId={accountId} files={task.attachments} open={open} />}
         {!!task.textAttachments?.length && <TextAttachments files={task.textAttachments} />}
         {task.progressMessage && <p>{task.progressMessage}</p>}
         {task.publicExecutionFailureReason && <p>{task.publicExecutionFailureReason}</p>}
         {task.status === 'COMPLETED' && (task.resultText || !!task.artifacts?.length) &&
           <DetailSection title="交付结果">
             {task.resultText && <DeliveryText text={task.resultText} format={task.deliveryFormat} />}
-            {!!task.artifacts?.length && <FileList files={task.artifacts} open={open} />}
+            {!!task.artifacts?.length && <FileList accountId={accountId} files={task.artifacts} open={open} />}
           </DetailSection>}
       </div>)}
     </DetailSection>
     {!!deliveries?.length && <DetailSection title="交付链接与截图">
       {deliveries.map((delivery, index) => <div key={index}>
           {delivery.url && <a href={delivery.url} target="_blank" rel="noreferrer">查看交付链接</a>}
-          {!!delivery.screenshots?.length && <FileList files={delivery.screenshots} open={open} />}
+          {!!delivery.screenshots?.length && <FileList accountId={accountId} files={delivery.screenshots} open={open} />}
         </div>)}
     </DetailSection>}
-    {row.status === 'ENDED' && row.refundedPoints != null && row.refundedPoints > 0 &&
-      <DetailSection title="退款信息"><p>已退回 {row.refundedPoints} 积分</p></DetailSection>}
+    {refund && <DetailSection title="退款信息">
+      <p>{refund.text}</p>
+      {refund.postedAt && <p>到账时间 <Time value={refund.postedAt} /></p>}
+    </DetailSection>}
   </>
 }
 
-function AcceptedDetail({ row, open }: { row: RecordRow; open: OpenPreview }) {
+function AcceptedDetail({ accountId, row, open }: { accountId: string; row: RecordRow; open: OpenPreview }) {
   const reward = rewardOf(row)
   const status = statusOf(row, 'accepted')
-  const failure = ownAttempt(row)?.failureReason || row.validationMessage
-  const hasDelivery = status === 'COMPLETED' || status === 'PENDING_REVIEW'
+  const attempt = ownAttempt(row)
+  const failure = attempt?.failureReason || row.validationMessage
+  const progress = attempt?.progress ?? row.progress
+  const history = row.progressHistory ?? []
+  const rawProgressMessage = attempt?.progressMessage ?? row.progressMessage
+  const waitingForReview = status === 'PENDING_REVIEW'
+  const currentMessage = rawProgressMessage?.trim()
+  const reviewMessage = waitingForReview &&
+    /^(?:交付已提交(?:[，,]\s*等待平台验收)?|等待平台验收)[。.]?$/.test(currentMessage ?? '')
+  const progressMessage = reviewMessage || history.at(-1)?.message === currentMessage ? undefined : currentMessage
+  const hasDelivery = status === 'COMPLETED'
+  const groupNumber = row.groupNo || row.taskGroupNo || (row.taskGroupId && taskUuid.test(row.taskGroupId) ? row.taskGroupId : undefined)
+  const taskNumber = row.taskNo || (taskUuid.test(row.id) ? row.id : undefined)
   const requirement = row.effectiveRequirements || row.description
   return <>
-    {row.groupNo && <CopyNumber label="任务组编号" value={row.groupNo} />}
-    {row.taskNo && <CopyNumber label="任务编号" value={row.taskNo} />}
+    {groupNumber && <CopyNumber label="任务组编号" value={groupNumber} />}
+    {taskNumber && <CopyNumber label="任务编号" value={taskNumber} />}
     {(requirement || !!row.attachments?.length || !!row.textAttachments?.length) &&
       <DetailSection title="任务要求">
         {requirement && <p>{requirement}</p>}
-        {!!row.attachments?.length && <FileList files={row.attachments} open={open} />}
+        {!!row.attachments?.length && <FileList accountId={accountId} files={row.attachments} open={open} />}
         {!!row.textAttachments?.length && <TextAttachments files={row.textAttachments} />}
       </DetailSection>}
-    <DetailSection title="收益信息"><p>{reward || '暂无结算记录。'}</p></DetailSection>
-    {(row.progressMessage || !!row.progress || status === 'PENDING_REVIEW') &&
+    <DetailSection title="收益信息"><p>{row.publisherCancelled ? '执行未消耗积分。' : reward || '暂无结算记录。'}</p></DetailSection>
+    {(progressMessage || !!progress || waitingForReview || history.length > 0 || row.progressHistory === null) &&
       <DetailSection title="执行进度">
-        {!!row.progress && <progress aria-label="任务进度" max={100} value={row.progress} />}
-        {row.progressMessage && <p>{row.progressMessage}</p>}
-        {status === 'PENDING_REVIEW' && <p>交付已提交，等待平台验收。</p>}
+        {!!progress && <progress aria-label="任务进度" max={100} value={progress} />}
+        {history.length > 0 && <ol className={css.progressHistory} aria-label="执行进度记录">
+          {history.map(report => <li key={report.id}>
+            <div className={css.progressReportHeader}>
+              <Time value={report.createdAt} />
+              {report.progress !== undefined && <span>{report.progress}%</span>}
+            </div>
+            <p>{report.message}</p>
+          </li>)}
+        </ol>}
+        {progressMessage && <p>{progressMessage}</p>}
+        {waitingForReview && <p>交付已提交，等待平台验收。</p>}
+        {row.progressHistory === null && <p role="status" className={css.muted}>暂时无法读取历次进度。</p>}
       </DetailSection>}
     {(['CANCELLED', 'EXECUTION_FAILED', 'VALIDATION_FAILED'].includes(status) || (hasDelivery && (row.resultText || row.artifacts?.length))) &&
       <DetailSection title="交付结果">
-        {status === 'CANCELLED' && <p>任务已取消。</p>}
+        {status === 'CANCELLED' && <p>{row.publisherCancelled ? '需求方已取消。' : '本次执行已结束。'}</p>}
         {status === 'EXECUTION_FAILED' && <p>{failure || '任务执行异常。'}</p>}
         {status === 'VALIDATION_FAILED' && <p>{failure || '验收未通过。'}</p>}
         {hasDelivery && row.resultText && <DeliveryText text={row.resultText} format={row.deliveryFormat} />}
-        {hasDelivery && !!row.artifacts?.length && <FileList files={row.artifacts} open={open} />}
+        {hasDelivery && !!row.artifacts?.length && <FileList accountId={accountId} files={row.artifacts} open={open} />}
       </DetailSection>}
   </>
 }
 
-function DetailPanel({ row, tab, open }: { row: RecordRow; tab: Tab; open: OpenPreview }) {
+function DetailPanel({ accountId, id, row, tab, open, listRevision, refreshInChat = false }: {
+  accountId: string; id: string; row: RecordRow | undefined; tab: Tab; open: OpenPreview; listRevision: number; refreshInChat?: boolean
+}) {
   const [detail, setDetail] = useState<RecordRow>()
   const [error, setError] = useState('')
+  const [unavailable, setUnavailable] = useState(false)
   const [revision, refresh] = useState(0)
+  const refreshDetail = useCallback(() => refresh(value => value + 1), [])
+  useVisibleRecordRefresh(refreshDetail, refreshInChat)
   const panel = useRef<HTMLDivElement>(null)
   useEffect(() => {
     let active = true
     setError('')
-    panel.current?.scrollTo(0, 0)
-    void callMarket<RecordRow>(tab === 'published' ? 'publishedDetail' : 'acceptedDetail', { id: row.id }).then(
-      value => { if (active) setDetail(value) },
-      cause => { if (active) setError(marketError(cause)) },
-    )
+    void readRecordDetail(accountId, tab, id).then(value => {
+      if (active) {
+        setDetail(value)
+        setUnavailable(false)
+      }
+    }).catch(cause => {
+      if (!active) return
+      if (cause instanceof RecordUnavailableError) {
+        setDetail(undefined)
+        setUnavailable(true)
+      }
+      setError(marketError(cause))
+    })
     return () => { active = false }
-  }, [row.id, tab, revision])
+  }, [accountId, id, tab, revision, listRevision])
 
-  const data = detail ? { ...row, ...detail, title: row.title } : row
+  const data = unavailable ? undefined : detail && row ? { ...row, ...detail, title: row.title } : detail ?? row
   return <div className={css.detailBody} ref={panel}>
-    <h3 className={css.detailTitle}>{data.title}</h3>
+    {data && <h3 className={css.detailTitle}>{data.title}</h3>}
     {!detail && !error && <p role="status" className={css.muted}>正在读取详情…</p>}
     {error && <div className={css.previewError}>
       <p role="alert" className={css.error}>{error}</p>
-      <button type="button" className={css.button} onClick={() => refresh(value => value + 1)}>重新读取详情</button>
+      <button type="button" className={css.button} onClick={refreshDetail}>重新读取详情</button>
     </div>}
-    {tab === 'published' ? <PublishedDetail row={data} open={open} /> : <AcceptedDetail row={data} open={open} />}
+    {data && (tab === 'published'
+      ? <PublishedDetail accountId={accountId} row={data} open={open} /> : <AcceptedDetail accountId={accountId} row={data} open={open} />)}
   </div>
 }
 
-export function TaskRecordsPage() {
-  const [tab, setTab] = useState<Tab>('published')
-  const [rows, setRows] = useState<RecordRow[]>([])
-  const [selection, select] = useState<string>()
-  const [openFiles, setOpenFiles] = useState<OpenFile[]>([])
-  const [activeFile, setActiveFile] = useState<string>()
-  const [actorFilter, setActorFilter] = useState('')
+export function ChatTaskDetail({ useTabInfo }: { useTabInfo: UseSidebarRightTabInfo }) {
+  const { tab } = useTabInfo()
+  const params = tab.navigation.params
+  if (!params || !('accountId' in params) || !('recordId' in params)) return null
+  const { accountId, recordId } = params
+  const recordType = params.recordType === 'accepted' ? 'accepted' : 'published'
+  const title = recordType === 'accepted' ? '接单详情' : '任务详情'
+  const open: OpenPreview = file => tab.actions.openResource(
+    chatTaskFilePrefix + [accountId, recordType, recordId, file.path].map(encodeURIComponent).join('/'),
+    { params: { taskFileName: file.fileName } },
+  )
+  return <MarketAccountPage title={title}>
+    {activeAccount => activeAccount === accountId
+      ? <section aria-label={title} className={css.detail} data-shell-workspace>
+        <DetailPanel key={accountId + ':' + recordType + ':' + recordId} accountId={accountId} id={recordId} row={undefined}
+          tab={recordType} open={open} listRevision={0} refreshInChat />
+      </section>
+      : <p role="status" className={css.detailBody}>当前账户无权查看此任务。</p>}
+  </MarketAccountPage>
+}
+
+export function ChatTaskFileTitle({ useTabInfo }: { useTabInfo: UseSidebarRightTabInfo }) {
+  const { params } = useTabInfo().tab.navigation
+  return params && 'taskFileName' in params ? params.taskFileName : '任务文件'
+}
+
+export function ChatTaskFile({ useTabInfo }: { useTabInfo: UseSidebarRightTabInfo }) {
+  const { address } = useTabInfo().tab.navigation
+  const reference = chatFileReference(address)
+  if (!reference) return null
+  return <MarketAccountPage title="任务文件">
+    {accountId => accountId === reference.accountId
+      ? <ChatTaskFileBody key={address} {...reference} />
+      : <p role="status" className={css.detailBody}>当前账户无权查看此文件。</p>}
+  </MarketAccountPage>
+}
+
+function ChatTaskFileBody({ accountId, tab, rowId, path }: FileTabReference & { accountId: string }) {
+  const [file, setFile] = useState<OpenFile>()
   const [error, setError] = useState('')
-  const [loading, setLoading] = useState(true)
+  const [revision, retry] = useState(0)
+  useEffect(() => {
+    let active = true
+    setError('')
+    void readRecordDetail(accountId, tab, rowId).then(row => {
+      const match = previewableFiles(row, tab).find(candidate => candidate.path === path)
+      if (!match) throw new Error('此文件已无法预览。')
+      if (active) setFile(match)
+    }).catch(cause => { if (active) setError(marketError(cause)) })
+    return () => { active = false }
+  }, [accountId, tab, rowId, path, revision])
+  return <section className={css.detail} data-shell-workspace aria-label="任务文件">
+    <div className={css.detailBody}>
+      {file ? <FilePreview accountId={accountId} file={file} /> : error ? <div className={css.previewError}>
+        <p className={css.error} role="alert">{error}</p>
+        <button type="button" className={css.button} onClick={() => retry(value => value + 1)}>重试</button>
+      </div> : <p className={css.muted} role="status">正在核对文件…</p>}
+    </div>
+  </section>
+}
+
+type FileTabReference = { path: string; tab: Tab; rowId: string }
+type FileTab = FileTabReference & { file?: OpenFile; restoreError?: string | undefined }
+type RecordsView = {
+  tab: Tab
+  selection?: string | undefined
+  openFiles: FileTab[]
+  activeFile?: string | undefined
+  actorFilter: string
+  expanded: boolean
+}
+function isFileTabReference(value: unknown): value is FileTabReference {
+  if (typeof value !== 'object' || value === null) return false
+  const { path, rowId, tab } = value as Partial<FileTabReference>
+  return typeof path === 'string' && taskFileUrl.test(path) && typeof rowId === 'string' && !!rowId
+    && (tab === 'published' || tab === 'accepted')
+}
+
+function restoreRecordsView(accountId: string): RecordsView {
+  const saved = readMarketWorkspace('task-records', accountId)
+  const files = Array.isArray(saved.openFiles) ? saved.openFiles.filter(isFileTabReference) : []
+  const openFiles = [...new Map(files.map(({ path, tab, rowId }) => [path, { path, tab, rowId }])).values()]
+  return {
+    tab: saved.tab === 'accepted' ? 'accepted' : 'published',
+    selection: typeof saved.selection === 'string' ? saved.selection : undefined,
+    openFiles,
+    activeFile: typeof saved.activeFile === 'string' && openFiles.some(file => file.path === saved.activeFile)
+      ? saved.activeFile : undefined,
+    actorFilter: typeof saved.actorFilter === 'string' ? saved.actorFilter : '',
+    expanded: saved.expanded === true,
+  }
+}
+
+export function TaskRecordsPage({ rightWorkspace }: { rightWorkspace?: RightWorkspace | undefined } = {}) {
+  return <MarketAccountPage title="任务记录">
+    {accountId => <TaskRecordsView key={accountId} accountId={accountId} rightWorkspace={rightWorkspace} />}
+  </MarketAccountPage>
+}
+
+function TaskRecordsView({ accountId, rightWorkspace }: {
+  accountId: string
+  rightWorkspace?: RightWorkspace | undefined
+}) {
+  const [view, setView] = useState(() => restoreRecordsView(accountId))
+  const { tab, selection, openFiles, activeFile, actorFilter, expanded } = view
+  const [restoreRevision, retryRestore] = useState(0)
+  const latestFiles = useRef(openFiles)
+  latestFiles.current = openFiles
+  function updateView(next: Partial<RecordsView>) {
+    setView(current => ({ ...current, ...next }))
+  }
+  useEffect(() => {
+    writeMarketWorkspace('task-records', accountId, {
+      ...view, openFiles: openFiles.map(({ path, tab, rowId }) => ({ path, tab, rowId })),
+    })
+  }, [accountId, openFiles, view])
+
+  useEffect(() => {
+    let active = true
+    const sources = new Map<string, Promise<OpenFile[]>>()
+    for (const reference of latestFiles.current) {
+      if (reference.file || reference.restoreError) continue
+      const key = `${reference.tab}:${reference.rowId}`
+      let source = sources.get(key)
+      if (!source) {
+        source = readRecordDetail(accountId, reference.tab, reference.rowId).then(row => previewableFiles(row, reference.tab))
+        sources.set(key, source)
+      }
+      function restore(result: Pick<FileTab, 'file' | 'restoreError'>) {
+        if (!active) return
+        setView(current => ({ ...current, openFiles: current.openFiles.map(tab => tab === reference ? { ...tab, ...result } : tab) }))
+      }
+      void source.then(files => {
+        const file = files.find(candidate => candidate.path === reference.path)
+        restore(file ? { file } : { restoreError: '此文件已无法预览。' })
+      }, () => restore({ restoreError: '无法重新核对文件的访问权限。' }))
+    }
+    return () => { active = false }
+  }, [accountId, restoreRevision])
+  const [records, setRecords] = useState<{ tab: Tab; revision: number; rows: RecordRow[]; error?: string }>()
   const [revision, refresh] = useState(0)
+  const rows = records?.tab === tab ? records.rows : []
+  const loading = records?.tab !== tab || records.revision !== revision
+  const error = loading ? undefined : records.error
   const route = useRef<HTMLDivElement>(null)
   const detailId = useId()
 
   useEffect(() => {
+    function openRequestedRecord() {
+      const request = requestedRecord
+      if (!request) return
+      requestedRecord = undefined
+      if (request.accountId !== accountId) return
+      setView(current => ({
+        ...current, tab: request.tab, selection: request.recordId, expanded: true, activeFile: undefined, actorFilter: '',
+      }))
+    }
+    recordNavigationListeners.add(openRequestedRecord)
+    openRequestedRecord()
+    return () => { recordNavigationListeners.delete(openRequestedRecord) }
+  }, [accountId])
+
+  useEffect(() => {
     let active = true
-    void callMarket<RecordRow[]>(tab).then(value => {
+    void callMarket<RecordRow[]>(tab, { accountId }).then(value => {
       if (!active) return
+      if (!Array.isArray(value) || value.some(row => !row || typeof row.id !== 'string' ||
+        typeof row.title !== 'string' || typeof row.status !== 'string')) {
+        throw new Error('任务记录返回异常，请刷新后重试。')
+      }
       const recordTime = (row: RecordRow) => Date.parse(tab === 'published'
         ? row.createdAt || '' : ownAttempt(row)?.acceptedAt || '') || 0
-      setRows([...value].sort((left, right) => recordTime(right) - recordTime(left)))
-      setError('')
-    }, cause => {
-      if (active) setError(marketError(cause))
-    }).finally(() => { if (active) setLoading(false) })
+      const records = tab === 'accepted' ? value.filter(row => ownAttempt(row)) : [...value]
+      setRecords({ tab, revision, rows: records.sort((left, right) => recordTime(right) - recordTime(left)) })
+    }).catch(cause => {
+      if (active) setRecords(current => ({
+        tab, revision, rows: current?.tab === tab ? current.rows : [], error: marketError(cause),
+      }))
+    })
     return () => { active = false }
-  }, [tab, revision])
+  }, [accountId, tab, revision])
+
+  const refreshList = useCallback(() => refresh(value => value + 1), [])
+  useVisibleRecordRefresh(refreshList)
 
   const selected = rows.find(row => row.id === selection)
-  const visibleFilePath = activeFile ?? (selected ? undefined : openFiles.at(-1)?.path)
+  const visibleFilePath = activeFile ?? (selection ? undefined : openFiles.at(-1)?.path)
   const actors = new Map<string, string>()
   if (tab === 'accepted') {
     for (const row of rows) {
@@ -435,38 +776,103 @@ export function TaskRecordsPage() {
 
   function switchTab(next: Tab) {
     if (next === tab) return
-    setTab(next)
-    setRows([])
-    setError('')
-    setLoading(true)
-    select(undefined)
+    updateView({ tab: next, selection: undefined })
   }
 
-  function open(file: OpenFile) {
-    setOpenFiles(files => files.some(current => current.path === file.path) ? files : [...files, file])
-    setActiveFile(file.path)
+  function open(file: OpenFile, rowId: string) {
+    const fileTab = { path: file.path, tab, rowId, file }
+    setView(current => {
+      const existing = current.openFiles.find(item => item.path === file.path)
+      const openFiles = existing === undefined ? [...current.openFiles, fileTab]
+        : existing.tab === tab && existing.rowId === rowId && !existing.file
+          ? current.openFiles.map(item => item === existing ? fileTab : item)
+          : current.openFiles
+      return { ...current, openFiles, activeFile: file.path, expanded: true }
+    })
   }
 
-  function closeFile(file: OpenFile) {
+  function closeFile(file: FileTab) {
     const remaining = openFiles.filter(current => current.path !== file.path)
-    setOpenFiles(remaining)
-    if (visibleFilePath === file.path) setActiveFile(selected ? undefined : remaining.at(-1)?.path)
+    updateView({
+      openFiles: remaining,
+      activeFile: visibleFilePath === file.path ? (selection ? undefined : remaining.at(-1)?.path) : activeFile,
+      expanded: expanded && Boolean(selection || remaining.length),
+    })
+    if (visibleFilePath === file.path) requestAnimationFrame(() => {
+      if (!selection && !remaining.length) route.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus()
+      else document.getElementById(detailId)?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus()
+    })
   }
 
   function closeDetail() {
-    const active = route.current?.querySelector<HTMLButtonElement>('[aria-expanded="true"]')
-    select(undefined)
-    active?.focus()
+    updateView({ selection: undefined, expanded: expanded && openFiles.length > 0 })
+    if (openFiles.length > 0) {
+      requestAnimationFrame(() => {
+        document.getElementById(detailId)?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus()
+      })
+      return
+    }
+    const list = route.current
+    const opener = Array.from(list?.querySelectorAll<HTMLButtonElement>('[data-record-id]') ?? [])
+      .find(row => row.dataset.recordId === selection)
+    const focusTarget = opener ?? list?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')
+    focusTarget?.focus()
   }
 
   const detailName = tab === 'published' ? '任务详情' : '接单详情'
-  return <div className={css.splitPage} data-detail={Boolean(selected || openFiles.length)}>
+  const hasTabs = Boolean(selection || openFiles.length)
+  const rightTarget = useMarketRightPanel(rightWorkspace, expanded && hasTabs)
+
+  const detailPanel = hasTabs ? <aside id={detailId} className={css.detail} data-shell-workspace={rightTarget ? true : undefined} hidden={!expanded}
+      aria-label={visibleFilePath ? '任务文件' : detailName}>
+      <header className={css.detailTabs} aria-label="右侧工作区">
+        {selection && <div className={css.detailTab} data-active={!visibleFilePath}>
+          <button type="button" className={css.detailTabButton} aria-pressed={!visibleFilePath}
+            onClick={() => updateView({ activeFile: undefined })}>{detailName}</button>
+          <button type="button" className={css.iconButton} aria-label="关闭详情" onClick={closeDetail}>
+            <IconCloseOutlineRegular aria-hidden="true" />
+          </button>
+        </div>}
+        {openFiles.map(file => <div key={file.path} className={css.detailTab} data-active={file.path === visibleFilePath}>
+          <button type="button" className={css.detailTabButton} title={file.file?.fileName}
+            aria-pressed={file.path === visibleFilePath} onClick={() => updateView({ activeFile: file.path })}>{file.file?.fileName ?? '任务文件'}</button>
+          <button type="button" className={css.iconButton} aria-label={'关闭 ' + (file.file?.fileName ?? '任务文件')} onClick={() => closeFile(file)}>
+            <IconCloseOutlineRegular aria-hidden="true" />
+          </button>
+        </div>)}
+      </header>
+      {selection && <div className={css.detailTabContent} hidden={!!visibleFilePath}>
+        <DetailPanel key={tab + selection} accountId={accountId} id={selection} row={selected} tab={tab}
+          open={file => open(file, selection)} listRevision={revision} />
+      </div>}
+      {openFiles.map(file => <div className={css.detailTabContent} key={file.path} hidden={file.path !== visibleFilePath}>
+        <div className={css.detailBody}>{file.file ? <FilePreview accountId={accountId} file={file.file} />
+          : file.restoreError ? <>
+            <p role="status">{file.restoreError}</p>
+            <button type="button" className={css.button} onClick={() => {
+              updateView({ openFiles: openFiles.map(tab => tab === file ? { ...tab, restoreError: undefined } : tab) })
+              retryRestore(value => value + 1)
+            }}>重新核对文件</button>
+          </> : <p role="status">正在核对文件权限…</p>}</div>
+      </div>)}
+    </aside> : null
+
+  return <div className={css.splitPage} data-detail={!rightTarget && expanded && hasTabs}>
     <main className={css.content} ref={route}>
       <header className={css.pageHeading}>
         <div><h1>任务记录</h1><p>查看此账户发布及承接的市场任务、状态与结算。</p></div>
-        <button type="button" className={css.button} disabled={loading} onClick={() => { setLoading(true); refresh(value => value + 1) }}>
-          <IconRefreshOutlineRegular aria-hidden="true" />刷新
-        </button>
+        <div className={css.actions}>
+          <button type="button" className={css.button} disabled={loading} onClick={() => refresh(value => value + 1)}>
+            <IconRefreshOutlineRegular aria-hidden="true" />刷新
+          </button>
+          {hasTabs && <button type="button" className={css.iconButton}
+            aria-label={expanded ? '收起右侧工作区' : '展开右侧工作区'}
+            title={expanded ? '收起右侧工作区' : '展开右侧工作区'}
+            aria-expanded={expanded} aria-controls={detailId}
+            onClick={() => updateView({ expanded: !expanded })}>
+            <IconPanelLeftOutlineRegular aria-hidden="true" />
+          </button>}
+        </div>
       </header>
       <div className={css.tabs} aria-label="任务记录分类">
         {(Object.keys(tabLabels) as Tab[]).map(key =>
@@ -474,28 +880,34 @@ export function TaskRecordsPage() {
       </div>
       {tab === 'accepted' &&
         <label className={css.filter}>执行 Bot
-          <select aria-label="筛选执行 Bot" value={actorFilter} onChange={event => { setActorFilter(event.target.value); select(undefined) }}>
+          <select aria-label="筛选执行 Bot" value={actorFilter} onChange={event => { updateView({ actorFilter: event.target.value, selection: undefined }) }}>
             <option value="">全部 Bot</option>
             {[...actors].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
           </select>
         </label>}
       {loading && <p className={css.muted} role="status">正在读取{tabLabels[tab]}…</p>}
-      {error && <p className={css.error} role="alert">{error}</p>}
+      {error && <p className={css.error} role="alert">
+        {error}{rows.length > 0 && ' 下方显示上次读取的记录。'}
+      </p>}
       {!!visibleRows.length && <div className={css.recordList} aria-label={tabLabels[tab]}>
         {visibleRows.map(row => {
           const placing = tab === 'published'
           const acceptedAt = ownAttempt(row)?.acceptedAt
           const actor = !placing && actorOf(row).label
-          const reward = !placing && rewardOf(row)
+          const refund = placing ? refundOf(row) : undefined
+          const outcome = placing ? refund?.text : acceptedListOutcome(row)
           return <button key={row.id} type="button" className={css.recordRow}
-            aria-expanded={selection === row.id} aria-controls={selection === row.id ? detailId : undefined}
-            onClick={() => { select(row.id); setActiveFile(undefined) }}>
+            data-record-id={row.id}
+            aria-expanded={expanded && selection === row.id} aria-controls={selection === row.id ? detailId : undefined}
+            onClick={() => updateView({ selection: row.id, activeFile: undefined, expanded: true })}>
             <span className={css.iconTile}><IconListPenOutlineRegular aria-hidden="true" /></span>
             <span className={css.rowHeading}>
               <strong>{row.title}</strong>
               <small><Time value={placing ? row.createdAt : acceptedAt} />{actor && acceptedAt && ' · '}{actor}</small>
             </span>
-            <span className={css.rowOutcome}><RecordStatus row={row} tab={tab} />{reward && <small>{reward}</small>}</span>
+            <span className={css.rowOutcome}><RecordStatus row={row} tab={tab} />{outcome && <small>
+              {outcome}{refund?.postedAt && <Time value={refund.postedAt} />}
+            </small>}</span>
             <IconChevronRightOutlineRegular className={css.arrow} aria-hidden="true" />
           </button>
         })}
@@ -506,30 +918,6 @@ export function TaskRecordsPage() {
           <p>{tab === 'published' ? '正式发起外部委托后，可在这里查看任务和进展。' : '正式承接市场任务后，可在这里查看执行与验收状态。'}</p>
         </div>}
     </main>
-    {(selected || !!openFiles.length) && <aside id={detailId} className={css.detail}
-      aria-label={visibleFilePath ? '任务文件' : detailName}>
-      <header className={css.detailTabs} aria-label="右侧工作区">
-        {selected && <div className={css.detailTab} data-active={!visibleFilePath}>
-          <button type="button" className={css.detailTabButton} aria-pressed={!visibleFilePath}
-            onClick={() => setActiveFile(undefined)}>{detailName}</button>
-          <button type="button" className={css.iconButton} aria-label="关闭详情" onClick={closeDetail}>
-            <IconCloseOutlineRegular aria-hidden="true" />
-          </button>
-        </div>}
-        {openFiles.map(file => <div key={file.path} className={css.detailTab} data-active={file.path === visibleFilePath}>
-          <button type="button" className={css.detailTabButton} title={file.fileName}
-            aria-pressed={file.path === visibleFilePath} onClick={() => setActiveFile(file.path)}>{file.fileName}</button>
-          <button type="button" className={css.iconButton} aria-label={'关闭 ' + file.fileName} onClick={() => closeFile(file)}>
-            <IconCloseOutlineRegular aria-hidden="true" />
-          </button>
-        </div>)}
-      </header>
-      {selected && <div className={css.detailTabContent} hidden={!!visibleFilePath}>
-        <DetailPanel key={tab + selected.id} row={selected} tab={tab} open={open} />
-      </div>}
-      {openFiles.map(file => <div className={css.detailTabContent} key={file.path} hidden={file.path !== visibleFilePath}>
-        <div className={css.detailBody}><FilePreview file={file} /></div>
-      </div>)}
-    </aside>}
+    {renderMarketRightPanel(detailPanel, rightTarget)}
   </div>
 }

@@ -1,5 +1,5 @@
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
-import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
@@ -13,9 +13,10 @@ import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { renderContextSnapshot, renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import * as WorkingDirectoryTool from '@deepseek-ai/dsh-tool-working-directory'
 
-async function fixture(config?: (root: string) => WorkingDirectoryConfig) {
+async function fixture(config?: (root: string) => WorkingDirectoryConfig, desktop = false) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'dsh-working-directory-')))
   const ctx = new Context()
+  if (desktop) ctx.provide('profileContext', { name: 'desktop' } as never)
   try {
     await mountAgentLoopTestDependencies(ctx, { systemPrompt: { includeRuntimeContext: false } })
     await ctx.plugin(LocalFileSystem, { cwd: root })
@@ -121,6 +122,45 @@ describe('Session working directories', () => {
       message: expect.stringContaining('is also unavailable') as string,
     })
     await expect(f.ctx.workingDirectory.set(agent, f.root)).resolves.toBe(f.root)
+  })
+
+  it('blocks desktop work when the bound path disappears or points at a different folder', async () => {
+    await using f = await fixture(undefined, true)
+    const bound = join(f.root, 'project')
+    const moved = join(f.root, 'moved')
+    const outside = join(f.root, 'outside')
+    await mkdir(bound)
+    await mkdir(outside)
+    const agent = await f.harness.create(SessionId('desktop-project'), {}, { cwd: bound })
+    await expect(f.ctx.workingDirectory.ensure(agent)).resolves.toBe(bound)
+    await f.ctx.workingDirectory.set(agent, outside)
+
+    await rename(bound, moved)
+    await expect(f.ctx.workingDirectory.ensure(agent)).rejects.toMatchObject({ code: 'WORKING_DIRECTORY_UNAVAILABLE' })
+    await symlink(outside, bound, process.platform === 'win32' ? 'junction' : 'dir')
+    await expect(f.ctx.workingDirectory.ensure(agent)).rejects.toThrow('原工作目录已失效')
+    await expect(f.ctx.systemPrompt.assemble({ agent, scope: agent })).rejects
+      .toMatchObject({ code: 'WORKING_DIRECTORY_UNAVAILABLE' })
+    await expect(f.ctx.workingDirectory.set(agent, outside)).rejects.toMatchObject({ code: 'WORKING_DIRECTORY_UNAVAILABLE' })
+    expect(agent.session.header.cwd).toBe(bound)
+
+    await rm(bound)
+    await rename(moved, bound)
+    await expect(f.ctx.workingDirectory.set(agent, bound)).resolves.toBe(bound)
+    await expect(f.ctx.workingDirectory.ensure(agent)).resolves.toBe(bound)
+  })
+
+  it('recovers to the bound project when the active subdirectory is redirected', async () => {
+    await using f = await fixture(undefined, true)
+    const subdirectory = join(f.root, 'nested')
+    const other = join(f.root, 'other')
+    await mkdir(subdirectory)
+    await mkdir(other)
+    await f.ctx.workingDirectory.set(f.agent, subdirectory)
+    await rm(subdirectory, { recursive: true })
+    await symlink(other, subdirectory, process.platform === 'win32' ? 'junction' : 'dir')
+    await expect(f.ctx.workingDirectory.set(f.agent, '.')).rejects.toThrow('当前工作目录已失效')
+    await expect(f.ctx.workingDirectory.ensure(f.agent)).resolves.toBe(f.root)
   })
 
   it('rejects files, empty paths, and cancelled changes without changing state', async () => {

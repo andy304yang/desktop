@@ -1,18 +1,28 @@
+import type {} from '@deepseek-ai/dsh-api-remotes/client'
 /** Sprix brand occupants for the workbench sidebar and blank home. */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import { createElement } from 'react'
 import { DesktopLogin } from './DesktopMarket.tsx'
 import { WorkspacePage, workspacePages } from './WorkspacePages.tsx'
+import { ChatTaskDetail, ChatTaskFile, ChatTaskFileTitle, chatTaskFile, chatTaskFileDefinition, requestWalletRecord } from './TaskRecordsPage.tsx'
 import { OfficialBrandMark } from './Brand.tsx'
 import {
   productDesktop, WorkspaceHeroActions, WorkspaceNavIcon, WorkspaceQuickActions, WorkspaceReceivingStatus,
 } from './HomeWorkspace.tsx'
 
-/** Required service: the UI slot registry. */
 export const inject = ['slots']
+
+const chatTaskDetail = 'sprix-chat-task-detail'
+
+declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
+  interface SidebarRightTabParamsMap {
+    'sprix-chat-task-detail': { accountId: string; recordId: string; recordType?: 'accepted' }
+  }
+}
 
 /**
  * Register the product mark in both build profiles. Local builds render the
@@ -26,12 +36,58 @@ export function apply(ctx: ClientContext): void {
   for (const [order, page] of workspacePages.entries()) {
     ctx.slots.inject('main', () => ctx.slots.register({
       name: 'main', key: page.id,
-    }, () => createElement(WorkspacePage, { page })))
+    }, ({ rightWorkspace }) => {
+      // Read the optional namespace directly so profiles without MCP still render.
+      const mcp = page.id === 'sprix-bots' ? ctx.get('remote.mcpManager') : undefined
+      const skills = page.id === 'sprix-bots' && productDesktop() ? ctx.get('remote.skills') : undefined
+      return createElement(WorkspacePage, { page, rightWorkspace, mcp, skills })
+    }))
     ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
       name: 'sidebar.panellist', id: page.id, order: order - workspacePages.length, label: () => page.label,
     }, ({ size }) => createElement(WorkspaceNavIcon, { id: page.id, size })))
   }
   if (productDesktop()) {
+    ctx.inject(['sidebarRight', 'sidebarRightTabs'], scope => {
+      scope.effect(() => scope.sidebarRightTabs.register({ id: chatTaskDetail, kind: chatTaskDetail, title: () => '任务详情' }))
+      scope.effect(() => scope.sidebarRightTabs.register(chatTaskFileDefinition))
+      scope.slots.inject('sidebar.right.pane.tab', () => scope.slots.register({
+        name: 'sidebar.right.pane.tab', key: chatTaskDetail,
+      }, ChatTaskDetail))
+      scope.slots.inject('sidebar.right.pane.tab', () => scope.slots.register({
+        name: 'sidebar.right.pane.tab', key: chatTaskFile,
+      }, ChatTaskFile))
+      scope.slots.inject('sidebar.right.pane.tab.title', () => scope.slots.register({
+        name: 'sidebar.right.pane.tab.title', key: chatTaskFile,
+      }, ChatTaskFileTitle))
+      scope.effect(() => {
+        function openChatTask(event: Event) {
+          if (!(event instanceof CustomEvent)) return
+          const { accountId, recordId, sessionId, recordType } = event.detail ?? {}
+          const active = scope.sidebarRight.mounted.getSnapshot()
+          if (!active || active !== sessionId || typeof accountId !== 'string' || !accountId
+            || typeof recordId !== 'string' || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(recordId)) return
+          scope.sidebarRight.openTab(chatTaskDetail, { params: {
+            accountId, recordId, ...(recordType === 'accepted' ? { recordType } : {}),
+          } })
+        }
+        window.addEventListener('sprix:open-chat-task', openChatTask)
+        return () => window.removeEventListener('sprix:open-chat-task', openChatTask)
+      })
+    })
+    ctx.inject(['layout'], scope => scope.effect(() => {
+      function openWalletTask(event: Event) {
+        if (!(event instanceof CustomEvent) || !event.cancelable) return
+        const { accountId, recordId, recordType } = event.detail ?? {}
+        if (typeof accountId !== 'string' || typeof recordId !== 'string'
+          || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(recordId)
+          || (recordType !== 'published' && recordType !== 'accepted')) return
+        scope.layout.selectPanel('sprix-records' as Parameters<typeof scope.layout.selectPanel>[0])
+        requestWalletRecord(accountId, recordId, recordType)
+        event.preventDefault()
+      }
+      window.addEventListener('sprix:open-wallet-task', openWalletTask)
+      return () => window.removeEventListener('sprix:open-wallet-task', openWalletTask)
+    }, 'Sprix wallet task navigation'))
     ctx.slots.inject('sidebar.brand.name', () =>
       ctx.slots.register({ name: 'sidebar.brand.name' }, () => createElement('span', null, 'Sprix AI')))
     ctx.slots.inject('sidebar.footer.action', () =>

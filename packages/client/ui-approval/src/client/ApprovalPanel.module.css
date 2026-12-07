@@ -43,6 +43,8 @@
   font-size: 15px;
   font-weight: 500;
   line-height: 24px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .heading {
@@ -157,6 +159,7 @@
   font-family: var(--ds-font-family-code);
   font-size: 13px;
   line-height: 20px;
+  white-space: pre-wrap;
   word-break: break-all;
 }
 

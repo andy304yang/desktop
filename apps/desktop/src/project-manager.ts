@@ -22,7 +22,7 @@ import {
 import type { DesktopPaths } from './paths.ts'
 import type { DesktopRelease } from './release.ts'
 import { readDesktopRuntime } from './runtime-tree.ts'
-import { initProfile, removeLinkProjections, sanitizeProfile } from '@deepseek-ai/dsh-app-boot'
+import { initProfile, PROFILE_PATCH_FILENAME, removeLinkProjections, sanitizeProfile } from '@deepseek-ai/dsh-app-boot'
 import { PROFILE_TEMPLATES, type ProfileTemplate } from '@deepseek-ai/dsh-official-bundles'
 
 const PROJECT_NAME = '@deepseek-ai/dsh-desktop-runtime'
@@ -30,6 +30,15 @@ const DSH_PACKAGE = '@deepseek-ai/dsh'
 const CORE_BUILD_PACKAGE = '@deepseek-ai/dsh-subprocess-local'
 const WEB_PROFILE = PROFILE_TEMPLATES.web as ProfileTemplate
 const WORKSPACE_SETTINGS = 'nodeLinker: hoisted\nautoInstallPeers: false\n'
+const SPRIX_MAC_PROFILE_PATCH = `# Sprix desktop defaults for the local Codex subscription.
+- insert:
+    - id: sprix-codex
+      name: '@deepseek-ai/dsh-base/sprix-codex'
+- id: agent-default-model
+  config:
+    provider: sprix-codex
+    model: gpt-6.2-sol
+`
 function writeJson(path: string, value: unknown): void {
   writeFileSync(path, `${JSON.stringify(value, undefined, 2)}\n`, { mode: 0o600 })
 }
@@ -171,5 +180,13 @@ export function createDevelopmentProjectMetadata(projectDir: string, release: De
 
 /** Create the first external plugin profile without running a package manager. */
 export function createPluginProfile(projectDir: string): void {
+  const patch = join(projectDir, PROFILE_PATCH_FILENAME)
+  // Seed only new macOS installations. An existing manifest also covers recovery
+  // runs that deliberately moved the user's patch aside.
+  if (process.platform === 'darwin' && !lstatSync(join(projectDir, 'package.json'), { throwIfNoEntry: false })
+    && !lstatSync(patch, { throwIfNoEntry: false })) {
+    mkdirSync(projectDir, { recursive: true, mode: 0o700 })
+    writeFileSync(patch, SPRIX_MAC_PROFILE_PATCH, { flag: 'wx', mode: 0o600 })
+  }
   initProfile(projectDir, WEB_PROFILE.bundles)
 }

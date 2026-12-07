@@ -51,7 +51,7 @@ import { GUIDE_ID, guideDefinition } from './tabs/guide/definition.ts'
 import { createGuidePins } from './tabs/guide/guide-pins.ts'
 import { guideTabInfoFactory, tabInfoFactory } from './tab-info.ts'
 import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
-import { defaultSeed } from './contract/seed.ts'
+import { defaultSeed, GUIDE_KIND, preferredNewTab } from './contract/seed.ts'
 
 export type { SidebarRightTarget } from './focus.ts'
 export type { RightbarSeatProps, SidebarRightInjected, SidebarRightPresentation } from './shell/SidebarRight.tsx'
@@ -142,17 +142,19 @@ export function apply(ctx: ClientContext): void {
     id: 'sidebar.close', target: 'tab', order: 100,
     resolve: ({ sessionId, paneId, tab }) => {
       const tabId = tab.id
-      const tabs = controller.menuTabs(sessionId, paneId, tabId)
-      if (!tabs.close && tabs.all.length === 0) return []
+      const menuTabs = controller.menuTabs(sessionId, paneId, tabId)
+      const showGuide = tab.kind !== GUIDE_KIND && preferredNewTab(tabs.entries()) !== undefined
+      if (!menuTabs.close && menuTabs.all.length === 0 && !showGuide) return []
       const closeMany = (ids: readonly TabId[]) => {
         for (const id of ids) {
           if (controller.menuTabs(sessionId, paneId, tabId).all.includes(id)) controller.closeIn(sessionId, id)
         }
       }
       return [
-        { id: 'close', commandId: 'page.close' as ShortcutCommandId, icon: { key: 'sidebar.close' }, label: t('menu.close'), disabled: !tabs.close, run: () => { if (controller.menuTabs(sessionId, paneId, tabId).close) controller.closeIn(sessionId, tabId) } },
-        { id: 'others', label: t('menu.closeOthers'), disabled: tabs.all.length === 0, run: () => { closeMany(tabs.all) } },
-        ...tabs.right.length === 0 ? [] : [{ id: 'right', label: t('menu.closeRight'), run: () => { closeMany(tabs.right) } }],
+        ...showGuide ? [{ id: 'guide', label: t('menu.openGuide'), run: () => { controller.openTabIn(sessionId, GUIDE_KIND) } }] : [],
+        { id: 'close', commandId: 'page.close' as ShortcutCommandId, icon: { key: 'sidebar.close' }, label: t('menu.close'), disabled: !menuTabs.close, run: () => { if (controller.menuTabs(sessionId, paneId, tabId).close) controller.closeIn(sessionId, tabId) } },
+        { id: 'others', label: t('menu.closeOthers'), disabled: menuTabs.all.length === 0, run: () => { closeMany(menuTabs.all) } },
+        ...menuTabs.right.length === 0 ? [] : [{ id: 'right', label: t('menu.closeRight'), run: () => { closeMany(menuTabs.right) } }],
       ]
     },
   }), 'sidebar: menu actions')

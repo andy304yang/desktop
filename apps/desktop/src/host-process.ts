@@ -10,7 +10,6 @@ import { parsePluginOperationRecord, type PluginOperationRecord, type PluginOper
 interface ReadyEvent {
   readonly type: 'ready'
   readonly url: string
-  readonly injections?: readonly unknown[] | undefined
 }
 
 interface FatalEvent {
@@ -29,6 +28,11 @@ type DesktopHostEvent = ReadyEvent | FatalEvent | PlatformSessionEvent | {
   readonly type: 'starting'
   readonly runId: PluginOperationRunId
 } | { readonly type: 'shutdown-complete' } | {
+  readonly type: 'boot-injections'
+  readonly requestId: number
+  readonly injections: readonly unknown[]
+  readonly error?: string
+} | {
   readonly type: 'file-drag-resource'
   readonly requestId: number
   readonly resource: { readonly path: string; readonly sha256: string; readonly size: number } | null
@@ -39,10 +43,15 @@ type DesktopHostEvent = ReadyEvent | FatalEvent | PlatformSessionEvent | {
   readonly active: boolean
   readonly error?: string
 } | {
+  readonly type: 'quit-finalize' | 'getting-started'
+  readonly requestId: number
+  readonly error?: string
+} | {
   readonly type: 'quit-inspection'
   readonly requestId: number
   readonly activeTasks: boolean
   readonly scheduledTasks: boolean
+  readonly sprixWork?: DesktopQuitInspection['sprixWork']
   readonly error?: string
 }
 
@@ -53,6 +62,7 @@ type DesktopHostControlResponse = Extract<DesktopHostEvent, { readonly requestId
 export interface DesktopQuitInspection {
   readonly activeTasks: boolean
   readonly scheduledTasks: boolean
+  readonly sprixWork?: { readonly localTasks: number; readonly marketExecutions: number }
 }
 
 /** Quit inspection deadline; a slower Host counts as unknown work and the shell asks before quitting. */
@@ -95,6 +105,12 @@ function isDesktopHostEvent(message: unknown): message is DesktopHostEvent {
     case 'update-tasks':
       return Number.isSafeInteger(candidate.requestId) && typeof candidate.active === 'boolean'
         && (candidate.error === undefined || typeof candidate.error === 'string')
+    case 'boot-injections':
+      return Number.isSafeInteger(candidate.requestId) && Array.isArray(candidate.injections)
+        && (candidate.error === undefined || typeof candidate.error === 'string')
+    case 'quit-finalize':
+    case 'getting-started':
+      return Number.isSafeInteger(candidate.requestId) && (candidate.error === undefined || typeof candidate.error === 'string')
     case 'file-drag-resource': {
       const resource = candidate.resource
       return Number.isSafeInteger(candidate.requestId) && (candidate.error === undefined || typeof candidate.error === 'string')
@@ -102,9 +118,14 @@ function isDesktopHostEvent(message: unknown): message is DesktopHostEvent {
           && 'sha256' in resource && typeof resource.sha256 === 'string' && /^[a-f0-9]{64}$/u.test(resource.sha256)
           && 'size' in resource && typeof resource.size === 'number' && Number.isSafeInteger(resource.size) && resource.size >= 0))
     }
-    case 'quit-inspection':
+    case 'quit-inspection': {
+      const work = candidate.sprixWork
       return Number.isSafeInteger(candidate.requestId) && typeof candidate.activeTasks === 'boolean'
         && typeof candidate.scheduledTasks === 'boolean' && (candidate.error === undefined || typeof candidate.error === 'string')
+        && (work === undefined || (typeof work === 'object' && work !== null && 'localTasks' in work && 'marketExecutions' in work
+          && typeof work.localTasks === 'number' && Number.isSafeInteger(work.localTasks) && work.localTasks >= 0
+          && typeof work.marketExecutions === 'number' && Number.isSafeInteger(work.marketExecutions) && work.marketExecutions >= 0))
+    }
     default:
       return false
   }
@@ -126,7 +147,6 @@ async function exitsWithin(exit: Promise<void>, milliseconds: number): Promise<b
 /** Browser authentication URL reported by the running Web application. */
 export interface DesktopHostReady {
   readonly url: string
-  readonly injections?: readonly unknown[] | undefined
 }
 
 /** The child has exited, but task teardown did not finish successfully. */
@@ -244,7 +264,7 @@ export class DesktopHostProcess {
         return
       }
       if (message.type === 'starting') this.runId = message.runId
-      else if (message.type === 'ready') this.readyResolve({ url: message.url, injections: message.injections })
+      else if (message.type === 'ready') this.readyResolve({ url: message.url })
       else if (message.type === 'platform-session') this.onPlatformSession?.(message.session)
       else if (message.type === 'shutdown-complete') {
         if (this.stopping) this.shutdownCompleted = true
@@ -289,7 +309,28 @@ export class DesktopHostProcess {
   async inspectQuit(): Promise<DesktopQuitInspection> {
     const response = await this.control({ type: 'quit-inspection' }, QUIT_INSPECTION_DEADLINE_MS, 'desktop quit: inspection timed out', 'desktop quit')
     if (response.type !== 'quit-inspection') throw new Error('desktop quit: Host answered with a different control response')
-    return { activeTasks: response.activeTasks, scheduledTasks: response.scheduledTasks }
+    return { activeTasks: response.activeTasks, scheduledTasks: response.scheduledTasks,
+      ...(response.sprixWork === undefined ? {} : { sprixWork: response.sprixWork }) }
+  }
+
+  async finalizeQuit(accountId?: string): Promise<void> {
+    const response = await this.control({ type: 'quit-finalize', ...(accountId === undefined ? {} : { accountId }) }, 8_000,
+      'desktop quit: Sprix settlement timed out', 'desktop quit')
+    if (response.type !== 'quit-finalize') throw new Error('desktop quit: Host answered with a different control response')
+  }
+
+  async createGettingStarted(sessionId: string): Promise<void> {
+    const response = await this.control({ type: 'getting-started', sessionId }, 12_000,
+      'desktop: welcome conversation creation timed out', 'desktop welcome')
+    if (response.type !== 'getting-started') throw new Error('Host returned a different control response')
+  }
+
+  /** Read the current plugin revisions for a newly opened or reloaded document. */
+  async collectBootInjections(): Promise<readonly unknown[]> {
+    const response = await this.control({ type: 'boot-injections' }, 10_000,
+      'Desktop Host timed out collecting boot injections', 'desktop boot')
+    if (response.type !== 'boot-injections') throw new Error('Host returned a different boot response')
+    return response.injections
   }
 
   /**
@@ -307,6 +348,9 @@ export class DesktopHostProcess {
 
   private async control(
     request: { readonly type: 'update-tasks'; readonly action: 'inspect' | 'lock' | 'unlock' } | { readonly type: 'quit-inspection' }
+      | { readonly type: 'quit-finalize'; readonly accountId?: string }
+      | { readonly type: 'getting-started'; readonly sessionId: string }
+      | { readonly type: 'boot-injections' }
       | { readonly type: 'file-drag-resource'; readonly address: string },
     deadlineMs: number, deadlineMessage: string, operation: string, signal?: AbortSignal,
   ): Promise<DesktopHostControlResponse> {

@@ -1,8 +1,13 @@
+import type { DesktopMcpRemote } from './DesktopMcpApps.tsx'
+import type { DesktopSkillsRemote } from './DesktopBotSkills.tsx'
 import { useEffect, useState } from 'react'
 import styles from './WorkspacePages.module.css'
 
 import { MyBotsPage } from './MyBotsPage.tsx'
 import { TaskRecordsPage } from './TaskRecordsPage.tsx'
+import type { RightWorkspace } from './MarketWorkspace.tsx'
+import { OfficialBrandMark } from './Brand.tsx'
+import marketCss from './MarketPages.module.css'
 
 type SkillGroup = { source: string; names: string[] }
 
@@ -24,17 +29,42 @@ function ExternalSkills() {
     </section>)}</section>
 }
 
+function DiscoverBots() {
+  return <div className={marketCss.splitPage}>
+    <main className={marketCss.content}>
+      <header className={marketCss.pageHeading}><h1>发现 Bot</h1></header>
+      <section className={styles.discoverBanner} aria-labelledby="discover-banner-title">
+        <OfficialBrandMark size={52} />
+        <div>
+          <h2 id="discover-banner-title">Sprix AI 专业 Bot 服务网络</h2>
+          <p>寻找能处理具体任务的合作专业服务。</p>
+        </div>
+      </section>
+      <section aria-labelledby="discover-directory-title">
+        <h2 id="discover-directory-title">专业 Bot</h2>
+        <p className={marketCss.muted}>公开服务目录暂未开放，当前无法浏览或搜索专业 Bot。</p>
+      </section>
+    </main>
+  </div>
+}
+
 export const workspacePages = [
   { id: 'sprix-bots', label: '我的 Bot', icon: '◈', content: MyBotsPage },
-  { id: 'sprix-skills', label: '外部技能', icon: '✧', content: ExternalSkills },
-  { id: 'sprix-discovery', label: '发现 Bot', icon: '⌕', content: () =>
-    <p>服务目录尚未接入。</p> },
+  { id: 'sprix-discovery', label: '发现 Bot', icon: '⌕', content: DiscoverBots },
   { id: 'sprix-market', label: '任务大厅', icon: '▦', content: () => <p>任务大厅暂未开放。</p> },
   { id: 'sprix-records', label: '任务记录', icon: '☷', content: TaskRecordsPage },
+  { id: 'sprix-skills', label: '外部技能', icon: '✧', content: ExternalSkills },
 ] as const
 
-export function WorkspacePage({ page }: { page: typeof workspacePages[number] }) {
+export function WorkspacePage({ page, rightWorkspace, mcp, skills }: {
+  page: typeof workspacePages[number]
+  rightWorkspace?: RightWorkspace | undefined
+  mcp?: DesktopMcpRemote | undefined
+  skills?: DesktopSkillsRemote | undefined
+}) {
   const Content = page.content
-  if (page.id === 'sprix-bots' || page.id === 'sprix-records') return <Content />
+  if (page.id === 'sprix-records') return <TaskRecordsPage rightWorkspace={rightWorkspace} />
+  if (page.id === 'sprix-bots') return <MyBotsPage rightWorkspace={rightWorkspace} mcp={mcp} skills={skills} />
+  if (page.id === 'sprix-discovery') return <DiscoverBots />
   return <main className={styles.page}><h1>{page.label}</h1><Content /></main>
 }

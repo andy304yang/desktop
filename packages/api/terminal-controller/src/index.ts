@@ -4,9 +4,11 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
+import { terminalSandboxPolicy, usesDesktopTerminalPolicy } from '@deepseek-ai/dsh-sandbox'
 import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type {} from '@deepseek-ai/dsh-working-directory'
+import type {} from '@deepseek-ai/dsh-workspace'
 import { Remote, RemoteError, TypertRemoteService, type RemoteStream } from '@deepseek-ai/dsh-typert-protocol'
 import { AgentTerminalHandle, type AgentTerminal, type AgentTerminalRequest } from './agent.ts'
 import { discoverShells, findShell, resolveShell } from './shells.ts'
@@ -135,6 +137,11 @@ export class TerminalController extends TypertRemoteService {
    */
   constructor(ctx: Context, private readonly config: Config) {
     super(ctx, 'terminalController', { namespace: 'terminal' })
+    ctx.on('workspace/session-stop', async ({ sessionId }) => {
+      if (!this.isRemoved(sessionId)) return
+      const owner = this.owners.get(sessionId)
+      if (owner !== undefined) await this.disposeOwner(sessionId, owner)
+    })
     ctx.effect(() => async () => {
       this.lifetime.abort(new Error('Terminal controller disposed'))
       const results = await Promise.allSettled([...this.owners].map(([id, owner]) => this.disposeOwner(id, owner)))
@@ -192,6 +199,7 @@ export class TerminalController extends TypertRemoteService {
   @Remote
   async create(agent: Agent, request: TerminalCreateRequest, signal: AbortSignal): Promise<WebTerminalInfo> {
     this.lifetime.signal.throwIfAborted()
+    this.requireConversation(agent.id)
     if (!/^[\w-]{1,128}$/u.test(request.id)) throw new Error('Invalid terminal identity')
     this.dimensions(request.cols, request.rows)
     const owner = this.owner(agent)
@@ -221,6 +229,7 @@ export class TerminalController extends TypertRemoteService {
    */
   async openForAgent(agent: Agent, request: AgentTerminalRequest, signal: AbortSignal): Promise<AgentTerminal> {
     this.lifetime.signal.throwIfAborted()
+    this.requireConversation(agent.id)
     const title = terminalTitle(request.title)
     this.dimensions(request.cols, request.rows)
     const owner = this.owner(agent)
@@ -383,6 +392,14 @@ export class TerminalController extends TypertRemoteService {
     return owner
   }
 
+  private isRemoved(sessionId: SessionId): boolean {
+    return this.ctx.get('workspaceRegistry')?.removedSessionIds?.includes(sessionId) === true
+  }
+
+  private requireConversation(sessionId: SessionId): void {
+    if (this.isRemoved(sessionId)) throw new RemoteError('terminal/unavailable', '此对话已移除', {})
+  }
+
   private disposeOwner(id: SessionId, owner: OwnedSession): Promise<void> {
     if (owner.cleanup !== undefined) return owner.cleanup
     owner.lifetime.abort(new Error('Terminal Session owner disposed'))
@@ -451,10 +468,11 @@ export class TerminalController extends TypertRemoteService {
     const shell = await this.agentShell(agent, request.preferredShells, signal)
     const argv = await this.confine(agent, [shell.path, ...shell.args], request.policy, signal)
     const { platform } = await subprocess.terminalEnvironment(signal)
-    // Confined shells cannot write the person's history file and must not load it. Only workspace-write grants /tmp,
-    // so a read-only shell gets an empty HISTFILE and keeps no history file.
+    // The macOS desktop's scratch grant excludes the shared /tmp history path.
+    // Start confined shells with history disabled unless that path is granted.
     const historyFile = `/tmp/dsh-agent-history-${id}`
     const keepsHistory = platform === 'posix' && request.policy.mode === 'workspace-write'
+      && !usesDesktopTerminalPolicy(agent.ctx)
     const confined = platform === 'posix' && request.policy.mode !== 'danger-full-access'
     const history = confined ? { HISTFILE: keepsHistory ? historyFile : '' } : {}
     return {
@@ -504,7 +522,7 @@ export class TerminalController extends TypertRemoteService {
     const sandbox = agent.ctx.get('sandbox')
     if (sandbox === undefined) throw new Error(`Agent terminals in sandbox mode "${policy.mode}" require a sandbox provider in the execution environment`)
     // Re-state the discriminant because object spread does not preserve its narrowed type.
-    return (await sandbox.confine(argv, { ...policy, mode: policy.mode }, signal)).argv
+    return (await sandbox.confine(argv, terminalSandboxPolicy(agent.ctx, { ...policy, mode: policy.mode }), signal)).argv
   }
 
   private terminal(agent: Agent, id: WebTerminalId): BrowserTerminal {

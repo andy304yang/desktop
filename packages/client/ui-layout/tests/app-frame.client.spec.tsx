@@ -287,7 +287,15 @@ describe('AppFrame', () => {
     for (const panelId of ['panel-a' as MainPanelId, 'panel-b' as MainPanelId, null]) {
       slotCalls.length = 0
       act(() => { instance.actions.selectPanel(panelId) })
-      expect(slotCalls).toEqual([{ key: 'main', props: {}, options: { entryKey: panelId ?? 'conversation' } }])
+      expect(slotCalls).toEqual([{
+        key: 'main',
+        props: panelId === null ? {} : { rightWorkspace: {
+          target: frame.querySelector('[data-panel-right-workspace]'),
+          canShow: true,
+          setOpen: expect.any(Function),
+        } },
+        options: { entryKey: panelId ?? 'conversation' },
+      }])
       expect(getByTestId('main-content').getAttribute('data-entry-key')).toBe(panelId ?? 'conversation')
       expect(instance.getSnapshot().panelInfo).toEqual({ activePanelId: panelId })
       expect(instance.getSnapshot().layoutInfo).toBe(layoutInfo)

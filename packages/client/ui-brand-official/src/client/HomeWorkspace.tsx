@@ -1,16 +1,19 @@
-import { useEffect, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import {
   IconAgentPresetOutlineRegular, IconBrowseOutlineRegular, IconChecklistOutlineRegular,
-  IconListPenOutlineRegular, IconSendOutlineRegular, IconSparkleRegular,
+  IconListPenOutlineRegular, IconSendOutlineRegular, IconSparkleRegular, Modal,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import css from './HomeWorkspace.module.css'
+import { marketSessionChanged } from './MarketBridge.ts'
 
 type TestMarketApi = { call<T>(action: string): Promise<T> }
 interface Participation {
   acceptingEnabled: boolean
+  points?: number
 }
+type ReceivingState = 'disabled' | 'accepting' | 'insufficient' | 'balance-unverified' | undefined
 export function productDesktop(): boolean {
   return marketApi() !== undefined
 }
@@ -23,14 +26,21 @@ function marketApi(): TestMarketApi | undefined {
 const participationEvent = 'sprix:participation-changed'
 const refreshIntervalMs = 6_000
 const participationListeners = new Set<() => void>()
-let enabledSnapshot: boolean | undefined
+let receivingSnapshot: ReceivingState
 let pendingRefresh = false
 let refreshInFlight: Promise<void> | undefined
 let stopWatching: (() => void) | undefined
 
-function publishParticipation(enabled: boolean | undefined) {
-  if (enabled === enabledSnapshot || participationListeners.size === 0) return
-  enabledSnapshot = enabled
+function receivingState(status?: Participation): ReceivingState {
+  if (status?.acceptingEnabled === false) return 'disabled'
+  if (status?.acceptingEnabled !== true) return undefined
+  if (typeof status.points !== 'number' || !Number.isSafeInteger(status.points)) return 'balance-unverified'
+  return status.points > 0 ? 'accepting' : 'insufficient'
+}
+
+function publishParticipation(state: ReceivingState) {
+  if (state === receivingSnapshot || participationListeners.size === 0) return
+  receivingSnapshot = state
   for (const listener of participationListeners) listener()
 }
 
@@ -42,22 +52,41 @@ function refreshParticipation(whenInFlight = false) {
     return
   }
 
-  refreshInFlight = api.call<Participation>('agentParticipation')
+  const request = api.call<Participation>('agentParticipation')
     .then(
-      status => { publishParticipation(status.acceptingEnabled) },
-      () => { publishParticipation(undefined) },
+      status => {
+        if (refreshInFlight === request) {
+          publishParticipation(receivingState(status))
+        }
+      },
+      () => {
+        if (refreshInFlight === request) publishParticipation(undefined)
+      },
     )
     .finally(() => {
+      if (refreshInFlight !== request) return
       refreshInFlight = undefined
       if (pendingRefresh) {
         pendingRefresh = false
         refreshParticipation()
       }
     })
+  refreshInFlight = request
 }
 
 function refreshParticipationAfterChange() {
   refreshParticipation(true)
+}
+
+function invalidateParticipation() {
+  refreshInFlight = undefined
+  pendingRefresh = false
+  publishParticipation(undefined)
+}
+
+function refreshParticipationForAccount() {
+  invalidateParticipation()
+  refreshParticipation()
 }
 
 function subscribeToParticipation(listener: () => void) {
@@ -66,11 +95,13 @@ function subscribeToParticipation(listener: () => void) {
   if (!stopWatching) {
     window.addEventListener('focus', refreshParticipationAfterChange)
     window.addEventListener(participationEvent, refreshParticipationAfterChange)
+    window.addEventListener(marketSessionChanged, refreshParticipationForAccount)
     document.addEventListener('visibilitychange', refreshParticipationAfterChange)
     const timer = window.setInterval(refreshParticipation, refreshIntervalMs)
     stopWatching = () => {
       window.removeEventListener('focus', refreshParticipationAfterChange)
       window.removeEventListener(participationEvent, refreshParticipationAfterChange)
+      window.removeEventListener(marketSessionChanged, refreshParticipationForAccount)
       document.removeEventListener('visibilitychange', refreshParticipationAfterChange)
       window.clearInterval(timer)
     }
@@ -82,35 +113,77 @@ function subscribeToParticipation(listener: () => void) {
     if (participationListeners.size > 0) return
     stopWatching?.()
     stopWatching = undefined
-    enabledSnapshot = undefined
-    pendingRefresh = false
+    receivingSnapshot = undefined
+    invalidateParticipation()
   }
 }
 
-/** Read the one live acceptance switch shared by shortcuts and the sidebar. */
-function useParticipation(): boolean | undefined {
-  return useSyncExternalStore(subscribeToParticipation, () => enabledSnapshot, () => undefined)
+/** Read the one live acceptance state shared by shortcuts and the sidebar. */
+function useParticipation(): ReceivingState {
+  return useSyncExternalStore(subscribeToParticipation, () => receivingSnapshot, () => undefined)
 }
 
-function WorkspaceActions({ inputActions, useInput, compact }: Pick<PropsRuntime<'conversation.hero.actions'>, 'inputActions' | 'useInput'> & { compact: boolean }) {
-  const enabled = useParticipation()
-  const frozen = useInput(state => state.phase === 'adjudicating' || state.phase === 'submitting' || state.phase === 'sending')
-  return (
+const delegationPrefix = '请委托其他 Bot 执行：'
+
+function WorkspaceActions({ inputActions, useInput, compact }:
+Pick<PropsRuntime<'conversation.hero.actions'>, 'inputActions' | 'useInput'> & { compact: boolean }) {
+  const participation = useParticipation()
+  const enabled = participation === undefined ? undefined : participation !== 'disabled'
+  const input = useInput(state => state)
+  const blocked = input.phase !== 'plain'
+  const [replace, setReplace] = useState<{ input: typeof input; enabled: typeof enabled }>()
+  const receivingLabel = enabled === undefined ? '查询接单状态' : enabled ? '关闭接单' : '开启接单'
+  const receivingPrompt = enabled === undefined ? '帮我查询自动接单' : enabled ? '帮我关闭自动接单' : '帮我开启自动接单'
+
+  function prefillDelegation() {
+    if (blocked || /^(?:请)?委托其他\s*(?:Agent|Bot)\s*执行[：:]/i.test(input.draft)) return
+    const span = inputActions.captureInsertion()
+    if (span.draftRev !== input.draftRev) return
+    inputActions.insertText(delegationPrefix, { ...span, start: 0, end: 0 })
+  }
+
+  function prefillReceiving() {
+    if (blocked || inputActions.captureInsertion().draftRev !== input.draftRev) return
+    if (input.draft || input.attachmentIds.length) {
+      if (input.draft !== receivingPrompt || input.attachmentIds.length) {
+        setReplace({ input, enabled })
+      }
+      return
+    }
+    inputActions.setDraft(receivingPrompt)
+  }
+
+  const canReplace = replace !== undefined && !blocked && replace.enabled === enabled
+    && replace.input.draftRev === input.draftRev && replace.input.attachmentIds === input.attachmentIds
+  return <>
     <div className={compact ? css.quickActions : css.heroActions} data-sprix-hero-actions={!compact || undefined}
       role="group" aria-label="对话快捷操作">
-      <button type="button" disabled={frozen} aria-label={compact ? '发布任务' : undefined} onClick={() => inputActions.setDraft('请委托其他 Agent 执行：')}>
+      <button type="button" disabled={blocked} aria-label={compact ? '发布任务' : undefined} onClick={prefillDelegation}>
         <IconSendOutlineRegular size={compact ? 15 : 18} />
         <span><strong>{compact ? '发布任务' : '发布任务，委托其他 Bot 执行'}</strong></span>
       </button>
-      <button type="button" disabled={frozen} aria-label={compact ? (enabled ? '关闭接单' : '开启接单') : undefined} onClick={() => inputActions.setDraft(enabled ? '帮我关闭自动接单' : '帮我开启自动接单')}>
+      <button type="button" disabled={blocked} aria-label={compact ? receivingLabel : undefined} onClick={prefillReceiving}>
         <IconSparkleRegular size={compact ? 15 : 18} />
         <span>
-          <strong>{compact ? (enabled ? '关闭接单' : '开启接单') : '让我的 Bot 接单赚钱'}</strong>
-          {!compact && enabled !== undefined && <small>{enabled ? '自动接单已开启，可随时关闭' : '开启接单，后台执行，获得收益'}</small>}
+          <strong>{compact ? receivingLabel : '让我的 Bot 接单赚钱'}</strong>
+          {!compact && <small>{enabled === undefined ? '接单状态待确认，可先查询'
+            : enabled ? '自动接单已开启，可随时关闭' : '开启接单，后台执行，获得收益'}</small>}
         </span>
       </button>
     </div>
-  )
+    {replace && <Modal open title="替换当前草稿？" closeLabel="关闭草稿提示" onClose={() => setReplace(undefined)}
+      description={canReplace ? '接单指令需要单独发送。继续会移除当前未发送的文字、引用和附件。'
+        : '当前草稿或接单状态已变化，请关闭提示后再试。'}
+      footer={<div className={css.draftActions}>
+        <button type="button" onClick={() => setReplace(undefined)}>继续编辑原草稿</button>
+        <button type="button" data-primary disabled={!canReplace} onClick={() => {
+          if (!canReplace || inputActions.captureInsertion().draftRev !== replace.input.draftRev) return
+          for (const id of input.attachmentIds) inputActions.removeAttachment(id)
+          inputActions.setDraft(receivingPrompt)
+          setReplace(undefined)
+        }}>替换草稿</button>
+      </div>}/>}
+  </>
 }
 
 export function WorkspaceHeroActions(props: PropsRuntime<'conversation.hero.actions'>) {
@@ -132,10 +205,15 @@ export function WorkspaceQuickActions(props: PropsRuntime<'conversation.input.ri
 }
 
 export function WorkspaceReceivingStatus({ wide }: { wide: boolean }) {
-  const enabled = useParticipation()
-  const label = enabled === undefined ? '接单状态待确认' : enabled ? '接单已开启' : '未开启接单'
+  const state = useParticipation()
+  const label = state === undefined ? '接单状态待确认' : {
+    disabled: '未开启接单',
+    accepting: '接单中',
+    insufficient: '余额不足无法正常接单',
+    'balance-unverified': '接单已开启，余额待核实',
+  }[state]
   return <div className={css.receivingStatus} data-wide={wide} title={label} aria-label={label} role="status">
-    <span className={css.dot} data-enabled={enabled === true} aria-hidden="true" />
+    <span className={css.dot} data-state={state} aria-hidden="true" />
     {wide && <span>{label}</span>}
   </div>
 }

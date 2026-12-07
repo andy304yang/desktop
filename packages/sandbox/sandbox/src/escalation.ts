@@ -18,7 +18,7 @@
 
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
-import { escalationDisplayReason } from './locales.ts'
+import { escalationDisplayReason, renderEscalationTargets } from './locales.ts'
 import type { SandboxMode } from './index.ts'
 
 /**
@@ -183,6 +183,11 @@ export interface EscalationApproval<A = object, C = string> {
   signal?: AbortSignal
 }
 
+/** The exact file effect displayed before a widened filesystem operation. */
+export type EscalationTarget =
+  | { readonly kind: 'write' | 'edit' | 'add' | 'update' | 'delete'; readonly path: string }
+  | { readonly kind: 'move'; readonly path: string; readonly destination: string }
+
 /** One escalation request, as {@link approveEscalation} judges it. */
 export interface EscalationRequest {
   /** The requested target mode (schema-pinned to {@link ESCALATION_TARGETS} when advertised). */
@@ -193,6 +198,10 @@ export interface EscalationRequest {
   effectiveMode: SandboxMode
   /** The family's noun for the escalated action in user-facing texts (`command` for bash, `operation` for fs). */
   subject: string
+  /** Resolve the full list of file effects when this call needs an approval. */
+  resolveTargets?: () => Promise<readonly EscalationTarget[]>
+  /** Exact desktop terminal command presented before one-shot execution. */
+  desktopCommand?: string
 }
 
 /**
@@ -232,18 +241,33 @@ export async function approveEscalation<A, C>(request: EscalationRequest, approv
   }
   // Self-contained for the audit trail: approval/asked stores this reason,
   // and the target mode is part of the grant's identity.
+  const targets = request.resolveTargets === undefined ? undefined : await request.resolveTargets()
+  approval.signal?.throwIfAborted()
+  if (targets?.length === 0) return effectiveMode
+  const displayReason = escalationDisplayReason(mode, justification, targets)
+  const command = request.desktopCommand
+  if (command !== undefined) {
+    for (const locale of Object.keys(displayReason) as (keyof typeof displayReason)[]) {
+      displayReason[locale] += locale === 'zh' ? `\n终端命令\n${command}` : `\nTerminal command\n${command}`
+      if (mode === 'danger-full-access') displayReason[locale] += locale === 'zh'
+        ? '\n批准后，这条命令及其子进程可在 macOS 允许的范围内读取或修改其他文件，并访问公网、本机和局域网。'
+        : '\nThis command and its children may access other files and public, local, or LAN networks as permitted by macOS.'
+    }
+  }
   const outcome = await approval.approver.request({
     agent: approval.agent,
     toolName: approval.toolName,
     callId: approval.callId,
-    reason: `escalate sandbox to ${mode}: ${justification}`,
-    displayReason: escalationDisplayReason(mode, justification),
+    reason: `escalate sandbox to ${mode}: ${justification}${renderEscalationTargets(targets, 'en')}${command === undefined ? '' : `\nTerminal command\n${command}`}`,
+    displayReason,
     ...approval.signal ? { signal: approval.signal } : {},
   })
   switch (outcome) {
     // The schema enum already pinned `mode` to the closed target vocabulary;
     // the check above proved it is strictly wider.
-    case 'allowed-once': return mode as SandboxMode
+    case 'allowed-once':
+      approval.signal?.throwIfAborted()
+      return mode as SandboxMode
     case 'rejected':
       throw new SandboxEscalationError(
         `the user rejected escalating this ${subject} to "${mode}"; it stays denied, so stop and explain instead of working around it`,

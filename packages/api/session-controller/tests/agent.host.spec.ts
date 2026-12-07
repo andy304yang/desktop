@@ -1,5 +1,5 @@
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -232,6 +232,25 @@ describe('ApiSession Agent lookup and recovery', () => {
 })
 
 describe('ApiSession creation', () => {
+  it('creates a settlement conversation at the reserved identity without recreating its project directory', async () => {
+    const { ctx, agents } = await harness()
+    const parent = mkdtempSync(join(tmpdir(), 'sprix-settlement-project-'))
+    tempDirs.push(parent)
+    const cwd = join(parent, 'unavailable-project')
+    const id = SessionId('session-market-settlement')
+    providePersistence(ctx, { list: async () => [] })
+    const createAgent = vi.fn(async () => ({
+      agent: agent(ctx, header(id, cwd)),
+      dispose: async () => {},
+    }))
+    ctx.agents.setFactory({ createAgent, resume: vi.fn() })
+    await expect(agents.createMarketSettlementSession(id, cwd)).resolves.toMatchObject({
+      id, session: { header: { cwd } },
+    })
+    expect(createAgent).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ sessionId: id, meta: { cwd } }))
+    expect(existsSync(cwd)).toBe(false)
+  })
+
   it('rejects a resume that subagent routing adopts before publication', async () => {
     const child = await harness()
     const childMeta = header('resume-child-race')

@@ -6,6 +6,7 @@ export const NS = 'deliverables'
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
   'presented.nativeUnavailable': '此文件没有可用的主机路径，请在侧边栏预览',
+  'presented.fileUnavailable': "无法读取原文件。请确认文件仍在原位置，再重试。",
   'presented.revealError': '无法在文件管理器中显示，请重试',
   'presented.directoryError': '无法打开所在文件夹，请重试',
   'presented.directoryOpening': '正在打开所在文件夹…',
@@ -67,6 +68,7 @@ export const zh = {
 /** English dictionary (same key set). */
 export const en: Record<DeliverablesKey, string> = {
   'presented.nativeUnavailable': 'This file has no available Host path. Preview it in the sidebar.',
+  'presented.fileUnavailable': "The original file is unavailable. Check its location and try again.",
   'presented.revealError': 'Could not show in file manager. Try again.',
   'presented.directoryError': 'Could not open containing folder. Try again.',
   'presented.directoryOpening': 'Opening containing folder…',
@@ -131,6 +133,7 @@ export type DeliverablesKey = keyof typeof zh
 /** Japanese copy, checked against the English keys. */
 export const ja = {
   'presented.nativeUnavailable': 'このファイルには利用可能なHostパスがありません。サイドバーでプレビューしてください。',
+  'presented.fileUnavailable': "元のファイルを読み取れません。ファイルの場所を確認して、もう一度お試しください。",
   'presented.revealError': 'ファイルマネージャーで表示できませんでした。再試行してください。',
   'presented.directoryError': '含まれるフォルダーを開けませんでした。再試行してください。',
   'presented.directoryOpening': '含まれるフォルダーを開いています…',
@@ -192,6 +195,7 @@ export const ja = {
 /** Spanish dictionary, checked against the English keys. */
 export const es = {
   'presented.nativeUnavailable': 'Este archivo no tiene una ruta de host disponible. Vista previa en la barra lateral.',
+  'presented.fileUnavailable': "El archivo original no está disponible. Comprueba su ubicación y vuelve a intentarlo.",
   'presented.revealError': 'No se pudo mostrar en el administrador de archivos. Intentar otra vez.',
   'presented.directoryError': 'No se pudo abrir la carpeta que lo contiene. Intentar otra vez.',
   'presented.directoryOpening': 'Abriendo la carpeta que contiene...',
@@ -253,6 +257,7 @@ export const es = {
 /** French dictionary, checked against the English keys. */
 export const fr = {
   'presented.nativeUnavailable': "Ce fichier n'a pas de chemin d'hôte disponible. Prévisualisez-le dans la barre latérale.",
+  'presented.fileUnavailable': "Le fichier d’origine est indisponible. Vérifiez son emplacement, puis réessayez.",
   'presented.revealError': "Impossible d'afficher dans le gestionnaire de fichiers. Essayer à nouveau.",
   'presented.directoryError': "Impossible d'ouvrir le dossier contenant. Essayer à nouveau.",
   'presented.directoryOpening': 'Ouverture du dossier contenant…',
@@ -314,6 +319,7 @@ export const fr = {
 /** German dictionary, checked against the English keys. */
 export const de = {
   'presented.nativeUnavailable': 'Für diese Datei ist kein Hostpfad verfügbar. Sehen Sie sich die Vorschau in der Seitenleiste an.',
+  'presented.fileUnavailable': "Die ursprüngliche Datei ist nicht verfügbar. Prüfen Sie den Speicherort und versuchen Sie es erneut.",
   'presented.revealError': 'Konnte im Dateimanager nicht angezeigt werden. Versuchen Sie es erneut.',
   'presented.directoryError': 'Der enthaltende Ordner konnte nicht geöffnet werden. Versuchen Sie es erneut.',
   'presented.directoryOpening': 'Öffnen des enthaltenden Ordners…',
@@ -375,6 +381,7 @@ export const de = {
 /** Russian dictionary, checked against the English keys. */
 export const ru = {
   'presented.nativeUnavailable': 'У этого файла нет доступного пути к хосту. Предварительный просмотр на боковой панели.',
+  'presented.fileUnavailable': "Исходный файл недоступен. Проверьте его расположение и повторите попытку.",
   'presented.revealError': 'Не удалось отобразить в файловом менеджере. Попробуйте еще раз.',
   'presented.directoryError': 'Не удалось открыть содержащую папку. Попробуйте еще раз.',
   'presented.directoryOpening': 'Открытие папки, содержащей…',
@@ -436,6 +443,7 @@ export const ru = {
 /** Portuguese dictionary, checked against the English keys. */
 export const pt = {
   'presented.nativeUnavailable': 'Este arquivo não possui caminho de host disponível. Visualize-o na barra lateral.',
+  'presented.fileUnavailable': "O arquivo original não está disponível. Verifique o local e tente novamente.",
   'presented.revealError': 'Não foi possível mostrar no gerenciador de arquivos. Tente novamente.',
   'presented.directoryError': 'Não foi possível abrir a pasta que contém. Tente novamente.',
   'presented.directoryOpening': 'Abrindo a pasta que contém…',

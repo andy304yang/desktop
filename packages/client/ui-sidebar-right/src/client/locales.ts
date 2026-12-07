@@ -8,6 +8,7 @@
 
 /** Simplified Chinese dictionary and key-set source of truth. */
 export const zh = {
+  'menu.openGuide': '打开工具页',
   'menu.close': '关闭',
   'menu.closeOthers': '关闭其他标签页',
   'menu.closeRight': '关闭右侧标签页',
@@ -53,6 +54,7 @@ export type SidebarRightKey = keyof typeof zh
 
 /** English dictionary, checked against the Chinese key set. */
 export const en = {
+  'menu.openGuide': 'Open tools',
   'menu.close': 'Close',
   'menu.closeOthers': 'Close Other Tabs',
   'menu.closeRight': 'Close Tabs to the Right',
@@ -95,6 +97,7 @@ export const en = {
 
 /** Japanese copy, checked against the English keys. */
 export const ja = {
+  'menu.openGuide': 'ツールページを開く',
   'menu.close': '閉じる',
   'menu.closeOthers': '他のタブを閉じる',
   'menu.closeRight': '右側のタブを閉じる',
@@ -137,6 +140,7 @@ export const ja = {
 
 /** Spanish dictionary, checked against the English keys. */
 export const es = {
+  'menu.openGuide': 'Abrir herramientas',
   'menu.close': 'Cerrar',
   'menu.closeOthers': 'Cerrar otras pestañas',
   'menu.closeRight': 'Cerrar pestañas a la derecha',
@@ -179,6 +183,7 @@ export const es = {
 
 /** French dictionary, checked against the English keys. */
 export const fr = {
+  'menu.openGuide': 'Ouvrir les outils',
   'menu.close': 'Fermer',
   'menu.closeOthers': 'Fermer les autres onglets',
   'menu.closeRight': 'Fermer les onglets à droite',
@@ -221,6 +226,7 @@ export const fr = {
 
 /** German dictionary, checked against the English keys. */
 export const de = {
+  'menu.openGuide': 'Werkzeuge öffnen',
   'menu.close': 'Schließen',
   'menu.closeOthers': 'Andere Tabs schließen',
   'menu.closeRight': 'Tabs rechts schließen',
@@ -263,6 +269,7 @@ export const de = {
 
 /** Russian dictionary, checked against the English keys. */
 export const ru = {
+  'menu.openGuide': 'Открыть инструменты',
   'menu.close': 'Закрыть',
   'menu.closeOthers': 'Закрыть другие вкладки',
   'menu.closeRight': 'Закрыть вкладки справа',
@@ -305,6 +312,7 @@ export const ru = {
 
 /** Portuguese dictionary, checked against the English keys. */
 export const pt = {
+  'menu.openGuide': 'Abrir ferramentas',
   'menu.close': 'Fechar',
   'menu.closeOthers': 'Fechar outras abas',
   'menu.closeRight': 'Fechar abas à direita',

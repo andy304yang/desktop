@@ -49,6 +49,40 @@ async function context(): Promise<Context> {
 }
 
 describe('SessionSkillCatalog', () => {
+  it('serves the non-project desktop skills without starting an Agent or exposing file paths', async () => {
+    const ctx = await context()
+    try {
+      const scope = {}
+      const release = vi.fn()
+      const acquireScope = vi.fn(async () => ({ key: scope, [Symbol.asyncDispose]: release }))
+      ctx.provide('agentPresets', { acquireScope } as never)
+      const resume = vi.spyOn(ctx.agents, 'resume')
+      const installSkill = {
+        name: 'write-plan', description: '整理计划', path: '/account/skills/write-plan/SKILL.md',
+        invocation: { userInvocable: true, modelInvocable: true },
+      }
+      const list = vi.fn(async () => [installSkill, {
+        ...installSkill, name: 'model-only', invocation: { userInvocable: false, modelInvocable: true },
+      }])
+      const get = vi.fn(async () => ({ ...installSkill, content: '## 步骤\n\n先确认目标。' }))
+      ctx.provide('skills', { list, get } as never)
+      const catalog = new SessionSkillCatalog(ctx)
+      const signal = new AbortController().signal
+      await expect(catalog.desktopSkillList(signal)).rejects.toThrow('Desktop skills are unavailable')
+      ctx.provide('profileContext', { name: 'desktop' } as never)
+      await expect(catalog.desktopSkillList(signal)).resolves.toEqual([{ name: 'write-plan', description: '整理计划' }])
+      await expect(catalog.desktopSkillDetail('model-only', signal)).resolves.toBeNull()
+      expect(get).not.toHaveBeenCalled()
+      await expect(catalog.desktopSkillDetail('write-plan', signal)).resolves.toEqual({ content: '## 步骤\n\n先确认目标。' })
+      expect(list).toHaveBeenCalledWith({ signal, scope })
+      expect(get).toHaveBeenCalledWith('write-plan', { signal, scope })
+      expect(release).toHaveBeenCalledTimes(3)
+      expect(resume).not.toHaveBeenCalled()
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('reads a moved cold Session catalog from its recorded current directory without resuming an Agent', async () => {
     const ctx = await context()
     const sessionId = SessionId('cold-skills')

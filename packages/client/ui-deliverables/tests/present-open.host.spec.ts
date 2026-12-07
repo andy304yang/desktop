@@ -1,5 +1,5 @@
 /** Native delivery actions resolve the viewed Session's current workspace files. */
-import { mkdtemp, rm, readFile, writeFile, mkdir, realpath, symlink, unlink } from 'node:fs/promises'
+import { mkdtemp, rm, readFile, writeFile, mkdir, realpath, rename, symlink, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local'
@@ -22,14 +22,15 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
-async function fixture() {
-  const root = await mkdtemp(join(tmpdir(), 'dsh-present-open-'))
+async function fixture(desktop = false) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'dsh-present-open-')))
   cleanups.push(() => rm(root, { recursive: true, force: true }))
   const cwd = join(root, 'workspace')
   await mkdir(cwd)
   const file = { path: '日记模板.docx' }
   await writeFile(join(cwd, file.path), Uint8Array.of(80, 75, 0, 255))
   const ctx = new Context()
+  if (desktop) ctx.provide('profileContext', { name: 'desktop' } as never)
   cleanups.push(() => ctx.fiber.dispose())
   const session: { cwd?: string } = { cwd }
   await ctx.plugin(LocalFileSystem, { cwd })
@@ -137,6 +138,37 @@ describe('Presented workspace file native open route', () => {
     file.path = '.'
     expect((await open()).status).toBe(404)
     expect(opener).not.toHaveBeenCalled()
+  })
+
+  it('refuses redirected desktop attachment previews and delivery opens until the original location returns', async () => {
+    const { ctx, root, cwd, file, open, opener } = await fixture(true)
+    const original = join(cwd, 'reports')
+    const moved = join(cwd, 'reports-moved')
+    const other = join(root, 'other')
+    await mkdir(original)
+    await mkdir(other)
+    const name = 'report.txt'
+    file.path = join('reports', name)
+    await writeFile(join(original, name), 'original report')
+    await writeFile(join(other, name), 'different report')
+    const preview = (path: string) => ctx.workspaceFiles.read(
+      { sessionId: SessionId('owner'), workspaceRoot: cwd }, path, {}, new AbortController().signal,
+    )
+    expect((await preview(file.path)).text).toContain('original report')
+    await rename(original, moved)
+    await symlink(other, original, process.platform === 'win32' ? 'junction' : 'dir')
+
+    for (const path of [file.path, join(cwd, file.path)]) {
+      await expect(preview(path)).rejects.toMatchObject({ code: 'workspace-file/path-changed' })
+    }
+    expect((await open()).status).toBe(404)
+    expect(opener).not.toHaveBeenCalled()
+    expect((await preview(join(other, name))).text).toContain('different report')
+
+    await unlink(original)
+    await rename(moved, original)
+    expect((await open()).status).toBe(204)
+    expect(opener.mock.lastCall?.[0].path).toBe(join(original, name))
   })
 
   it('opens external regular files through absolute and relative paths but refuses final symlinks', async () => {

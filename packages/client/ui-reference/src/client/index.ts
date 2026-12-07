@@ -45,7 +45,7 @@ declare module '@deepseek-ai/dsh-api-session-controller/client' {
 /** Required services: the trigger registry, the Remote namespaces, and the copy. */
 export const inject = [
   'inputTriggers', 'locale', 'sessions', 'remote', 'remote.fileReferences',
-  'remote.sessionReferenceResolver', 'sidebarRight', 'slots', 'uiConversation',
+  'remote.sessionReferenceResolver', 'remote.workspaceFiles', 'sidebarRight', 'slots', 'uiConversation',
 ]
 
 /**
@@ -63,6 +63,15 @@ export function apply(ctx: ClientContext): void {
       name: 'conversation.user.text.node', key: 'file', priority: 100, locale: NS,
       inject: (sessionId: UserTextNodeProps<'file'>['sessionId']): FileReferenceInjected => ({
         resolveFilePath: path => resolveWorkspacePath(sessions.list.getSnapshot().byId[sessionId]?.cwd, path),
+        ...('__DSH_HOST_PATHS__' in globalThis ? {
+          async checkFile(path: string, signal: AbortSignal) {
+            const result = await ctx.remote.workspaceFiles.stat(sessionId, path, signal)
+            if (result.ok) return 'available' as const
+            const code = result.error.code
+            return code === 'workspace-file/not-found' || code === 'workspace-file/path-changed'
+              ? 'missing' as const : 'unavailable' as const
+          },
+        } : {}),
         openFile: (path) => {
           const cwd = sessions.list.getSnapshot().byId[sessionId]?.cwd
           ctx.sidebarRight.openResource(fileAddressFor(sessionId, cwd, path))

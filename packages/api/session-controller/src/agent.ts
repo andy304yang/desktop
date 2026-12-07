@@ -58,6 +58,13 @@ export interface ApiSessionCreateRequest {
   readonly sessionId?: SessionId
   /** Directory the Session owns. */
   readonly cwd: string
+  /** Registered desktop workspace roots must be restored by the user if they disappear. */
+  readonly verifyWorkspaceDirectory?: () => Promise<void>
+  /** Optional directory owned exclusively by an ordinary desktop Session. */
+  readonly desktopChatDirectory?: {
+    path(sessionId: SessionId): string | undefined
+    prepare(sessionId: SessionId): Promise<string | undefined>
+  }
   /** Preset the Session runs; the configured default when omitted. */
   readonly agentPreset?: string
   /**
@@ -228,8 +235,18 @@ export class ApiSessionAgentController {
    */
   async createSession(request: ApiSessionCreateRequest): Promise<ApiSessionCreated> {
     const named = request.sessionId
-    if (named === undefined) return this.created(await this.createMinted(request.cwd, await this.composeAgent(request.agentPreset)))
+    if (named === undefined) return this.created(await this.createMinted(request, await this.composeAgent(request.agentPreset)))
     return this.inOrder(named, async () => this.created(await this.claim(named, request)))
+  }
+
+  /** Create a background result conversation without creating its working directory. */
+  async createMarketSettlementSession(sessionId: SessionId, cwd: string): Promise<Agent> {
+    return this.inOrder(sessionId, async () => {
+      const restored = await this.resolveAgent(sessionId)
+      if (!('error' in restored)) return restored.agent
+      if (restored.error.code !== 'session/not-found') throw restored.error
+      return this.createAgent(sessionId, cwd, await this.composeAgent(undefined), false)
+    })
   }
 
   /**
@@ -336,18 +353,18 @@ export class ApiSessionAgentController {
       throw new ApiSessionSubagentOwnership(sessionId)
     }
     if (live !== undefined) {
-      if (live.session.header.cwd !== request.cwd) {
+      if (!this.matchesRequestedCwd(request, sessionId, live.session.header.cwd)) {
         throw new ApiSessionCwdConflict(live.id, request.cwd, live.session.header.cwd)
       }
       const composition = await this.composeAgent(request.agentPreset)
-      return await this.reuseLive(live, request, composition) ?? this.createMinted(request.cwd, composition)
+      return await this.reuseLive(live, request, composition) ?? this.createMinted(request, composition)
     }
     let observation: SessionObservation
     try {
       observation = await this.ctx.sessionQuery.observeSession(sessionId)
     } catch (error: unknown) {
       if (!(error instanceof SessionQueryError) || error.code !== 'SESSION_QUERY_SESSION_NOT_FOUND') throw error
-      return this.createAgent(sessionId, request.cwd, await this.composeAgent(request.agentPreset))
+      return this.createRequested(sessionId, request, await this.composeAgent(request.agentPreset))
     }
     let reusable: boolean
     {
@@ -355,13 +372,13 @@ export class ApiSessionAgentController {
       if (hasApiSessionSubagentOwner({ header: observed.header })) {
         throw new ApiSessionSubagentOwnership(sessionId)
       }
-      if (observed.header.cwd !== request.cwd) {
+      if (!this.matchesRequestedCwd(request, sessionId, observed.header.cwd)) {
         throw new ApiSessionCwdConflict(sessionId, request.cwd, observed.header.cwd)
       }
       reusable = request.reusable(sessionId) && !observed.events.some(event => event.type === 'turn/start')
     }
     const composition = await this.composeAgent(request.agentPreset)
-    if (!reusable) return this.createMinted(request.cwd, composition)
+    if (!reusable) return this.createMinted(request, composition)
     this.assertPresetApplicable(sessionId, request.agentPreset)
     try {
       return (await this.ctx.agents.resume({
@@ -370,11 +387,11 @@ export class ApiSessionAgentController {
         setup: this.reuseSetup(composition),
       })).agent
     } catch (error: unknown) {
-      if (error instanceof ApiSessionStartedSinceObserved) return this.createMinted(request.cwd, composition)
+      if (error instanceof ApiSessionStartedSinceObserved) return this.createMinted(request, composition)
       if (!(error instanceof Error) || error.name !== 'SessionAlreadyOwnedError') throw error
       // Another resume in this process may hold the writer for the Agent it published.
       return this.ctx.agents.get(sessionId) === undefined
-        ? this.createMinted(request.cwd, composition)
+        ? this.createMinted(request, composition)
         : this.claim(sessionId, request)
     }
   }
@@ -429,15 +446,28 @@ export class ApiSessionAgentController {
     return { agent, agentPreset: this.presetForSession(agent.session) }
   }
 
-  private createMinted(cwd: string, composition: ApiSessionComposition): Promise<Agent> {
-    return this.createAgent(brandString<SessionId>(`session-${randomUUID()}`), cwd, composition)
+  private matchesRequestedCwd(request: ApiSessionCreateRequest, id: SessionId, cwd: string | undefined): boolean {
+    return cwd !== undefined && (cwd === request.cwd || cwd === request.desktopChatDirectory?.path(id))
   }
 
-  private async createAgent(sessionId: SessionId, cwd: string, composition: ApiSessionComposition): Promise<Agent> {
-    try {
-      await mkdir(cwd, { recursive: true })
-    } catch (error: unknown) {
-      throw new Error(`failed to ensure project directory "${cwd}": ${String(error)}`, { cause: error })
+  private createMinted(request: ApiSessionCreateRequest, composition: ApiSessionComposition): Promise<Agent> {
+    return this.createRequested(brandString<SessionId>(`session-${randomUUID()}`), request, composition)
+  }
+
+  private async createRequested(id: SessionId, request: ApiSessionCreateRequest, composition: ApiSessionComposition): Promise<Agent> {
+    const isolated = request.desktopChatDirectory === undefined ? undefined : await request.desktopChatDirectory.prepare(id)
+    if (isolated === undefined && request.verifyWorkspaceDirectory !== undefined) await request.verifyWorkspaceDirectory()
+    return this.createAgent(id, isolated ?? request.cwd, composition,
+      isolated === undefined && request.verifyWorkspaceDirectory === undefined)
+  }
+
+  private async createAgent(sessionId: SessionId, cwd: string, composition: ApiSessionComposition, ensureDirectory = true): Promise<Agent> {
+    if (ensureDirectory) {
+      try {
+        await mkdir(cwd, { recursive: true })
+      } catch (error: unknown) {
+        throw new Error(`failed to ensure project directory "${cwd}": ${String(error)}`, { cause: error })
+      }
     }
     return (await this.ctx.agents.create({
       sessionId,

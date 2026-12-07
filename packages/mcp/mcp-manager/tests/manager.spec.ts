@@ -8,17 +8,19 @@
  */
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Context, FiberState, type Fiber } from '@deepseek-ai/cordis'
-import type { Transport } from '@modelcontextprotocol/client'
+import { UnauthorizedError, type OAuthClientProvider, type OAuthTokens, type Transport } from '@modelcontextprotocol/client'
 import type Settings from '@deepseek-ai/dsh-settings'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
-import { CredentialProvider, credentialRef } from '@deepseek-ai/dsh-credentials'
+import { CredentialProvider, credentialKey, credentialRef } from '@deepseek-ai/dsh-credentials'
 import type {
   CredentialInfo, CredentialKey, CredentialRecord, CredentialRecordEntry, CredentialRecordInfo,
   CredentialRef, ResolvedCredential,
 } from '@deepseek-ai/dsh-credentials'
 
-const { mockConnect, mockClose, mockListTools, MockClient, MockTransport, instances, transportConfigs } = vi.hoisted(() => {
+const { mockAuth, mockRefresh, mockConnect, mockClose, mockListTools, MockClient, MockTransport, instances, transportConfigs } = vi.hoisted(() => {
+  const mockAuth = vi.fn<(provider: OAuthClientProvider) => Promise<'REDIRECT' | 'AUTHORIZED'>>()
+  const mockRefresh = vi.fn<() => Promise<OAuthTokens>>()
   const mockConnect = vi.fn<() => Promise<void>>()
   const mockClose = vi.fn<() => Promise<void>>()
   const mockListTools = vi.fn<(_params?: Record<string, unknown>) => Promise<unknown>>()
@@ -56,7 +58,7 @@ const { mockConnect, mockClose, mockListTools, MockClient, MockTransport, instan
   }
   const instances: MockClient[] = []
   const transportConfigs: Array<Record<string, unknown>> = []
-  return { mockConnect, mockClose, mockListTools, MockClient, MockTransport, instances, transportConfigs }
+  return { mockAuth, mockRefresh, mockConnect, mockClose, mockListTools, MockClient, MockTransport, instances, transportConfigs }
 })
 
 vi.mock('@modelcontextprotocol/client/stdio', () => ({
@@ -69,6 +71,9 @@ vi.mock('@modelcontextprotocol/client/stdio', () => ({
 vi.mock('@modelcontextprotocol/client', async importOriginal => ({
   ...await importOriginal<typeof import('@modelcontextprotocol/client')>(),
   Client: MockClient,
+  auth: mockAuth,
+  discoverOAuthServerInfo: vi.fn().mockResolvedValue({ authorizationServerUrl: 'https://oauth.test/' }),
+  refreshAuthorization: mockRefresh,
   StreamableHTTPClientTransport: vi.fn(function (url: URL, options: Record<string, unknown>) {
     transportConfigs.push({ url: url.href, ...options })
     return new MockTransport()
@@ -110,7 +115,7 @@ class MemoryCredentials extends CredentialProvider {
     return Promise.resolve()
   }
 
-  readRecord(): Promise<CredentialRecord | undefined> { return Promise.resolve(undefined) }
+  readRecord(_key: CredentialKey): Promise<CredentialRecord | undefined> { return Promise.resolve(undefined) }
   describeRecord(): Promise<CredentialRecordInfo> { return Promise.resolve({ configured: false, writable: false } as CredentialRecordInfo) }
   listRecords(): Promise<readonly CredentialRecordEntry[]> { return Promise.resolve([]) }
   modifyRecord(
@@ -139,6 +144,7 @@ async function mountWorld(options?: {
   managerConfig?: unknown
   settingsDoc?: Record<string, unknown>
   withSettings?: boolean
+  desktop?: boolean
   withCredentials?: boolean
 }): Promise<{
   ctx: Context
@@ -164,7 +170,10 @@ async function mountWorld(options?: {
     managerFiber = ctx.plugin(McpServerManager, options.managerConfig ?? {})
     await managerFiber.await()
   } else {
-    const { entry } = await managerProfile(ctx, { base: options?.managerConfig, user: options?.settingsDoc?.mcp })
+    const { entry } = await managerProfile(ctx, {
+      base: options?.managerConfig, user: options?.settingsDoc?.mcp,
+      ...(options?.desktop ? { desktop: true, id: 'mcp-manager' } : {}),
+    })
     managerFiber = entry.fiber!
   }
   const settings = ctx.get('settings')
@@ -190,6 +199,158 @@ describe('mcp-manager', () => {
       await this.transport?.close()
     })
     mockListTools.mockResolvedValue(listing('remote'))
+  })
+
+  it('replaces an expired desktop grant only after reauthorization and a successful probe', async () => {
+    mockListTools.mockResolvedValue(listing('search'))
+    const world = await mountWorld({ desktop: true, withCredentials: true })
+    const { manager, settings, credentials } = world
+    const stored = new Map<CredentialKey, CredentialRecord>()
+    vi.spyOn(credentials!, 'modifyRecord').mockImplementation(async (key, modify) => {
+      const next = await modify(stored.get(key))
+      if (next) stored.set(key, next)
+      return stored.get(key)
+    })
+    vi.spyOn(credentials!, 'readRecord').mockImplementation(async key => stored.get(key))
+    let callback: URL | undefined
+    function prepareBrowser(accessToken: string, refreshToken?: string) {
+      callback = undefined
+      mockAuth.mockImplementationOnce(async provider => {
+        callback = new URL(provider.redirectUrl!)
+        callback.searchParams.set('state', await provider.state!())
+        callback.searchParams.set('code', 'fixture-code')
+        await provider.redirectToAuthorization(new URL('https://oauth.test/authorize'))
+        return 'REDIRECT'
+      }).mockImplementationOnce(async provider => {
+        if (refreshToken) {
+          await provider.saveDiscoveryState?.({ authorizationServerUrl: 'https://oauth.test/' })
+          await provider.saveClientInformation?.({ client_id: 'fixture-client' })
+        }
+        await provider.saveTokens({
+          access_token: accessToken, token_type: 'Bearer', ...(refreshToken ? { refresh_token: refreshToken } : {}),
+        })
+        return 'AUTHORIZED'
+      })
+    }
+    prepareBrowser('fixture-access-token')
+    const request = {
+      name: '团队资料', description: '授权后查询团队资料', url: 'https://fixture.test/mcp',
+      auth: 'oauth' as const, riskConfirmed: true,
+    }
+    const signal = new AbortController().signal
+    const launch = await manager.connectDesktopApplication(request, signal)
+    expect(launch).toMatchObject({ kind: 'authorize', url: 'https://oauth.test/authorize' })
+    if (launch.kind !== 'authorize' || !callback) throw new Error('Expected a loopback authorization')
+    expect(manager.desktopApplications()).toEqual([])
+    expect(stored.size).toBe(0)
+    await (await fetch(callback)).text()
+    const saved = await manager.completeDesktopMcpAuthorization(launch.id, signal)
+    if (saved.kind !== 'saved') throw new Error('Expected a verified OAuth application')
+    const appId = saved.app.id
+    await waitForState(manager, appId, 'connected')
+    expect(stored.get(credentialKey('mcp-desktop', saved.app.id))).toEqual({
+      kind: 'grant', payload: { url: request.url, token: 'fixture-access-token' },
+    })
+    const persisted = settings?.describe().find(item => item.ns === 'mcp-manager')?.user
+    expect(JSON.stringify(persisted)).not.toContain('fixture-access-token')
+    expect(persisted).toMatchObject({ servers: { [saved.app.id]: { desktopOAuth: true } } })
+    expect(transportConfigs.at(-1)).toMatchObject({ requestInit: { headers: { Authorization: 'Bearer fixture-access-token' } } })
+
+    const key = credentialKey('mcp-desktop', saved.app.id)
+    const oldGrant = stored.get(key)
+    mockConnect.mockRejectedValueOnce(new UnauthorizedError())
+    await manager.restart(saved.app.id)
+    await waitForState(manager, saved.app.id, 'waiting-credentials')
+    expect(manager.desktopApplications()).toMatchObject([{ id: saved.app.id, status: 'waiting-credentials', canReauthorize: true }])
+    expect(await manager.connectDesktopApplication(request, signal)).toMatchObject({
+      kind: 'existing', app: { id: appId, status: 'waiting-credentials', canReauthorize: true },
+    })
+
+    async function reauthorize(nextToken: string, refreshToken?: string) {
+      prepareBrowser(nextToken, refreshToken)
+      const attempt = await manager.reauthorizeDesktopMcpApplication(appId, signal)
+      if (attempt.kind !== 'authorize' || !callback) throw new Error('Expected a reauthorization callback')
+      await (await fetch(callback)).text()
+      return manager.completeDesktopMcpAuthorization(attempt.id, signal)
+    }
+
+    prepareBrowser('cancelled-new-token')
+    const cancelled = await manager.reauthorizeDesktopMcpApplication(appId, signal)
+    if (cancelled.kind !== 'authorize' || !callback) throw new Error('Expected a reauthorization callback')
+    const probeStarted = Promise.withResolvers<void>()
+    const releaseProbe = Promise.withResolvers<ReturnType<typeof listing>>()
+    mockListTools.mockImplementationOnce(async () => {
+      probeStarted.resolve()
+      return releaseProbe.promise
+    })
+    await (await fetch(callback)).text()
+    const completing = manager.completeDesktopMcpAuthorization(cancelled.id, signal)
+    await probeStarted.promise
+    await expect(manager.completeDesktopMcpAuthorization(cancelled.id, signal))
+      .resolves.toEqual({ kind: 'rejected', reason: 'oauth-required' })
+    manager.cancelDesktopMcpAuthorization(cancelled.id)
+    releaseProbe.resolve(listing('search'))
+    await expect(completing).resolves.toEqual({ kind: 'rejected', reason: 'oauth-required' })
+    expect(stored.get(key)).toEqual(oldGrant)
+
+    mockConnect.mockRejectedValueOnce(new Error('temporary endpoint failure'))
+    expect(await reauthorize('rejected-new-token')).toEqual({ kind: 'rejected', reason: 'connection-failed' })
+    expect(stored.get(key)).toEqual(oldGrant)
+
+    expect(await reauthorize('replacement-token', 'first-refresh')).toMatchObject({ kind: 'saved', app: { id: saved.app.id } })
+    await waitForState(manager, saved.app.id, 'connected')
+    expect(stored.get(key)).toMatchObject({ payload: { url: request.url, token: 'replacement-token' } })
+    expect(settings?.describe().find(item => item.ns === 'mcp-manager')?.user).toEqual(persisted)
+    expect(manager.desktopApplications()).toHaveLength(1)
+
+    mockRefresh.mockResolvedValueOnce({ access_token: 'refreshed-token', token_type: 'Bearer', refresh_token: 'rotated-refresh' })
+    mockConnect.mockRejectedValueOnce(new UnauthorizedError())
+    await manager.restart(saved.app.id)
+    await waitForState(manager, saved.app.id, 'connected')
+    expect(mockRefresh).toHaveBeenCalledOnce()
+    expect(stored.get(key)).toMatchObject({ payload: { token: 'refreshed-token', refresh: { token: 'rotated-refresh' } } })
+    expect(transportConfigs.at(-1)).toMatchObject({ requestInit: { headers: { Authorization: 'Bearer refreshed-token' } } })
+    expect(settings?.describe().find(item => item.ns === 'mcp-manager')?.user).toEqual(persisted)
+
+    const rotated = stored.get(key)
+    if (rotated?.kind !== 'grant') throw new Error('Expected a rotated OAuth grant')
+    stored.set(key, { kind: 'grant', payload: { ...(rotated.payload as object), expiresAt: Date.now() - 1 } })
+    mockRefresh.mockResolvedValueOnce({ access_token: 'fresh-on-startup', token_type: 'Bearer' })
+    const connectionCount = mockConnect.mock.calls.length
+    await manager.restart(saved.app.id)
+    await waitForState(manager, saved.app.id, 'connected')
+    expect(mockRefresh).toHaveBeenCalledTimes(2)
+    expect(mockConnect.mock.calls.length).toBe(connectionCount + 1)
+    expect(stored.get(key)).toMatchObject({ payload: { token: 'fresh-on-startup', refresh: { token: 'rotated-refresh' } } })
+  })
+
+  it('probes a confirmed desktop application before saving and reuses the same connection', async () => {
+    mockListTools.mockResolvedValue(listing('search'))
+    const { manager, settings } = await mountWorld({ desktop: true })
+    const request = {
+      name: '资料搜索', description: '查询资料库', url: 'https://example.test/mcp',
+      auth: 'none' as const, riskConfirmed: true,
+    }
+    const signal = new AbortController().signal
+    await expect(manager.connectDesktopApplication({ ...request, riskConfirmed: false }, signal))
+      .resolves.toEqual({ kind: 'rejected', reason: 'invalid' })
+    expect(mockConnect).not.toHaveBeenCalled()
+    mockConnect.mockRejectedValueOnce(new Error('endpoint unavailable'))
+    await expect(manager.connectDesktopApplication(request, signal))
+      .resolves.toEqual({ kind: 'rejected', reason: 'connection-failed' })
+    expect(manager.desktopApplications()).toEqual([])
+    const added = await manager.connectDesktopApplication(request, signal)
+    expect(added).toMatchObject({ kind: 'saved', app: { name: request.name, description: request.description } })
+    if (added.kind !== 'saved') throw new Error('Expected a saved application')
+    await waitForState(manager, added.app.id, 'connected')
+    expect(manager.desktopApplications()).toMatchObject([{ id: added.app.id, status: 'connected', toolCount: 1 }])
+    expect(settings?.describe().find(entry => entry.ns === 'mcp-manager')?.user).toMatchObject({
+      servers: { [added.app.id]: { transport: 'streamable-http', url: request.url, desktopApp: { name: request.name } } },
+    })
+    const previousCalls = mockConnect.mock.calls.length
+    expect(await manager.connectDesktopApplication({ ...request, name: '另一个名称' }, signal))
+      .toMatchObject({ kind: 'existing', app: { id: added.app.id, name: request.name } })
+    expect(mockConnect.mock.calls).toHaveLength(previousCalls)
   })
 
   it('mounts composition-base servers without any settings provider', async () => {

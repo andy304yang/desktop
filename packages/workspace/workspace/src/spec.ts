@@ -25,6 +25,8 @@ export const workspaceRecord = z.object({
   path: z.string(),
   title: z.string(),
   sessionIds: z.array(sessionId),
+  /** Background result conversations may remain members while their directory cannot be read. */
+  marketSettlementSessionIds: z.array(sessionId).optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 })
@@ -60,6 +62,8 @@ export const workspaceDomainState = z.object({
   defaultWorkspaceId: workspaceId.optional(),
   workspaceIds: z.array(workspaceId),
   archivedSessionIds: z.array(sessionId).default([]),
+  /** Sessions removed from Sprix desktop are hidden and cannot be restored as archives. */
+  removedSessionIds: z.array(sessionId).optional(),
   pinnedSessionIds: z.array(sessionId).default([]),
   pendingMutation: workspacePendingMutation.optional(),
 })

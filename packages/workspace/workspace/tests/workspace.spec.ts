@@ -1,6 +1,6 @@
 import type { z } from 'zod'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, relative } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -39,12 +39,14 @@ interface HarnessOptions {
   liveSessions?: SessionHeader[]
   sessionStore?: boolean
   backend?: StorageBackend
+  desktop?: boolean
 }
 
 /** Boot the real storage/domain/registry composition over controllable header-only peers. */
 async function harness(options: HarnessOptions = {}) {
   const pool = options.pool ?? new MemoryMediaPool()
   const ctx = new Context()
+  if (options.desktop) ctx.provide('profileContext', { name: 'desktop' } as never)
   await ctx.plugin(Storage)
   ctx.storage.backend.register('memory', options.backend ?? new MemoryStorageBackend(pool))
   const facility = new DomainFacility(ctx, { backend: 'memory', routes: {} })
@@ -535,6 +537,41 @@ describe('WorkspaceRegistry create and lookup', () => {
     expect(reregistered.sessionIds).toEqual([])
   })
 
+  it('removes only the project chats, stops their work and preserves their files across restart', async () => {
+    const dir = await makeDir('remove-sprix-project')
+    const otherDir = await makeDir('keep-other-project')
+    const output = join(dir, 'output.txt')
+    await writeFile(output, 'kept')
+    const owned = SessionId('removed-project-chat')
+    const unrelated = SessionId('independent-chat')
+    const sessions = [header(owned, dir), header(unrelated, otherDir)]
+    const result = await harness({ sessions })
+    const workspace = await result.registry.create(dir)
+    const other = await result.registry.create(otherDir)
+    await workspace.attachSession(owned)
+    await other.attachSession(unrelated)
+    await result.registry.pinSession(owned)
+    const stopped: SessionId[] = []
+    result.ctx.on('workspace/session-stop', ({ sessionId }) => {
+      expect(result.registry.archivedSessionIds).toContain(sessionId)
+      stopped.push(sessionId)
+    })
+    await expect(result.registry.delete(workspace.id, { removeConversations: true })).resolves.toBe(true)
+    expect(result.registry.removedSessionIds).toEqual([owned])
+    expect(result.registry.pinnedSessionIds).toEqual([])
+    expect(stopped).toEqual([owned])
+    expect(other.sessionIds).toEqual([unrelated])
+    await result.registry.unarchiveSession(owned)
+    expect(result.registry.archivedSessionIds).toContain(owned)
+    await expect(readFile(output, 'utf8')).resolves.toBe('kept')
+    await result.ctx.fiber.dispose()
+
+    const restored = await harness({ pool: result.pool, sessions })
+    onTestFinished(() => restored.ctx.fiber.dispose())
+    expect(restored.registry.removedSessionIds).toEqual([owned])
+    expect(restored.registry.list().map(row => row.id)).toEqual([other.id])
+  })
+
   it('rolls registry order and cache back when record deletion fails', async () => {
     const dir = await makeDir('delete-rollback')
     const pool = new MemoryMediaPool()
@@ -766,6 +803,32 @@ describe('Workspace session ordering', () => {
 })
 
 describe('header-validated membership projection', () => {
+  it('attaches a settlement conversation to an unavailable project without creating its directory', async () => {
+    const dir = await makeDir('settlement-project-unavailable')
+    const result = await harness()
+    onTestFinished(() => result.ctx.fiber.dispose())
+    const workspace = await result.registry.create(dir)
+    const sessions = [header('market-followup', dir), header('elsewhere', base)]
+    result.setSessions(sessions)
+    await rm(dir, { recursive: true })
+    await expect(workspace.attachMarketSettlementConversation(SessionId('elsewhere'))).rejects.toThrow(/does not belong/)
+    await workspace.attachMarketSettlementConversation(SessionId('market-followup'))
+    expect(workspace.sessionIds).toEqual(['market-followup'])
+    expect(await workspace.status()).toBe('missing-dir')
+    await result.ctx.fiber.dispose()
+
+    const restarted = await harness({ pool: result.pool, sessions })
+    onTestFinished(() => restarted.ctx.fiber.dispose())
+    expect(restarted.registry.get(workspace.id)?.sessionIds).toEqual(['market-followup'])
+    await restarted.ctx.fiber.dispose()
+
+    const deny = vi.spyOn(workspacePaths, 'realpathNormalize').mockRejectedValue(Object.assign(new Error('denied'), { code: 'EACCES' }))
+    onTestFinished(() => deny.mockRestore())
+    const unreadable = await harness({ pool: result.pool, sessions })
+    onTestFinished(() => unreadable.ctx.fiber.dispose())
+    expect(unreadable.registry.get(workspace.id)?.sessionIds).toEqual(['market-followup'])
+  })
+
   it('preserves owned sessions and manual order after directory removal and restart', async () => {
     const dir = await makeDir('removed-owned')
     const sessions = [header('first', dir), header('second', dir)]
@@ -832,7 +895,22 @@ describe('header-validated membership projection', () => {
     expect(result.registry.get(id)!.sessionIds).toEqual(['kept'])
   })
 
-  it.each(['EACCES', 'ELOOP', 'ENOTDIR'])('does not preserve candidates after a %s path failure', async (code) => {
+  it('preserves matching project history through denied access and project edits', async () => {
+    const dir = await makeDir('path-access-denied')
+    const other = await makeDir('other-denied')
+    const id = WorkspaceId('path-access-denied')
+    const pool = storedPool([[id, record(dir, ['owned', 'elsewhere'])]], { initialized: true, workspaceIds: [id] })
+    const spy = vi.spyOn(workspacePaths, 'realpathNormalize').mockRejectedValue(Object.assign(new Error('denied'), { code: 'EACCES' }))
+    onTestFinished(() => { spy.mockRestore() })
+    const result = await harness({ pool, sessions: [header('owned', dir), header('elsewhere', other)] })
+    onTestFinished(() => result.ctx.fiber.dispose())
+    const workspace = result.registry.get(id)!
+    expect(workspace.sessionIds).toEqual(['owned'])
+    await workspace.setTitle('Retained')
+    expect(storedRecord(pool, id).sessionIds).toEqual(['owned'])
+  })
+
+  it.each(['ELOOP', 'ENOTDIR'])('does not preserve candidates after a %s path failure', async (code) => {
     const dir = await makeDir(`path-error-${code}`)
     const id = WorkspaceId(`path-error-${code}`)
     const pool = storedPool([[id, record(dir, ['invalid'])]], { initialized: true, workspaceIds: [id] })
@@ -1396,6 +1474,62 @@ describe('first-use Workspace preparation', () => {
     const resolveDirectory = vi.fn(async () => join(directoryRoot, 'nested', 'Workspace'))
     return { ...result, directoryRoot, resolveDirectory }
   }
+
+  it('checks parent and child bindings again for each desktop project and protects ordinary chat storage', async () => {
+    const h = await firstUse({ desktop: true })
+    const ordinary = (await h.registry.initializeDefault(h.resolveDirectory))!
+    const { registry } = h
+    const parent = join(h.directoryRoot, 'project')
+    const child = join(parent, 'reports')
+    const adjacent = join(h.directoryRoot, 'project-backup')
+    await mkdir(child, { recursive: true })
+    await mkdir(adjacent)
+    const project = await registry.create(parent, 'Main Project', true)
+    await expect(registry.create(adjacent, 'Backup Project', true)).resolves.toMatchObject({ path: adjacent })
+    await expect(registry.create(child, 'Reports', true)).rejects.toMatchObject({
+      name: 'WorkspaceDirectoryOverlapError',
+      workspaces: [{ workspaceId: project.id, path: parent, title: 'Main Project' }],
+    })
+    const nested = await registry.create(child, 'Reports', true, [project.id])
+    await expect(registry.create(parent, 'Duplicate', true, [nested.id])).rejects.toThrow('已绑定')
+    await registry.delete(project.id)
+    await expect(registry.create(parent, 'Parent', true, [project.id])).rejects.toMatchObject({
+      workspaces: [{ workspaceId: nested.id, path: child, title: 'Reports' }],
+    })
+    await expect(registry.create(h.directoryRoot, 'Too broad', true, [ordinary.id, nested.id]))
+      .rejects.toThrow('普通聊天的本地存储目录')
+  })
+
+  it('keeps ordinary desktop conversations in separate directories across rename and restart', async () => {
+    const h = await firstUse({ desktop: true, sessionStore: true })
+    const workspace = (await h.registry.initializeDefault(h.resolveDirectory))!
+    const first = SessionId('ordinary-one')
+    const second = SessionId('ordinary-two')
+    const [firstPath, secondPath] = (await Promise.all([first, second].map(id =>
+      h.registry.prepareDesktopChatDirectory(workspace.id, id)))) as [string, string]
+    expect(firstPath).not.toBe(secondPath)
+    for (const path of [firstPath, secondPath]) {
+      expect((await stat(join(path, 'work'))).isDirectory()).toBe(true)
+      expect((await stat(join(path, 'outputs'))).isDirectory()).toBe(true)
+    }
+    h.ctx.sessions.create(first, { meta: { cwd: firstPath } })
+    h.ctx.sessions.create(second, { meta: { cwd: secondPath } })
+    await workspace.attachSession(first)
+    await workspace.attachSession(second)
+    await workspace.setTitle('普通聊天')
+    expect(workspace.sessionIds).toEqual([second, first])
+    const projectPath = await makeDir('ordinary-chat-near-project')
+    const project = await h.registry.create(projectPath)
+    await expect(h.registry.prepareDesktopChatDirectory(project.id, first)).resolves.toBeUndefined()
+    await expect(project.attachSession(first)).rejects.toThrow('cwd resolves')
+    await rename(firstPath, firstPath + '-moved')
+    await h.ctx.fiber.dispose()
+    const restarted = await firstUse({
+      desktop: true, pool: h.pool, sessions: [header(first, firstPath), header(second, secondPath)],
+    })
+    expect(restarted.registry.get(workspace.id)?.sessionIds).toEqual([second, first])
+    expect(restarted.registry.desktopChatDirectory(workspace.id, first)).toBe(firstPath)
+  })
 
   it('creates parent directories and resolves only one directory for concurrent initialization', async () => {
     const h = await firstUse()

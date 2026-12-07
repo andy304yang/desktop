@@ -188,7 +188,13 @@ export class SessionController extends TypertRemoteService {
 
   protected async [Service.init](): Promise<void> {
     const ctx = this.ctx
-    ctx.typert.resources.register('session', { resolve: resolveSessionResource })
+    ctx.typert.resources.register('session', { resolve: input => {
+      const id = resolveSessionResource(input)
+      if (id !== undefined && this.isRemoved(id)) {
+        throw new RemoteError('session/not-found', 'This conversation has been removed', { sessionId: id })
+      }
+      return id
+    } })
     this.agents = new ApiSessionAgentController(ctx)
     this.agents.initialize()
     this.commands = new SessionCommandController(ctx, this.agents, process.cwd())
@@ -222,13 +228,16 @@ export class SessionController extends TypertRemoteService {
     ctx.plugin(ArchivedSessionGate)
 
     ctx.on('session/created', (session) => {
-      ctx.emit('api-session/added', this.listState.summaryFor(session))
+      if (!this.isRemoved(session.id)) ctx.emit('api-session/added', this.listState.summaryFor(session))
     })
     ctx.on('session/disposed', (session) => {
       ctx.emit('api-session/removed', session.id)
     })
+    ctx.on('workspace/session-archived', ({ sessionId }) => {
+      if (this.isRemoved(sessionId)) ctx.emit('api-session/removed', sessionId)
+    })
     const publishAgentAvailability = ({ agent }: { agent: Agent }): undefined => {
-      if (ctx.sessions.get(agent.id) === agent.session) {
+      if (!this.isRemoved(agent.id) && ctx.sessions.get(agent.id) === agent.session) {
         ctx.emit('api-session/added', this.listState.summaryFor(agent.session))
       }
     }
@@ -241,9 +250,23 @@ export class SessionController extends TypertRemoteService {
       ctx.emit('api-session/error', agent.id, errorChain(error))
     })
     ctx.on('session/event', (session, event) => {
+      if (event.type === 'sprix/getting-started') {
+        if (!this.isRemoved(session.id)) ctx.emit('api-session/added', this.listState.summaryFor(session))
+        return
+      }
+      if (event.type === 'sprix/market-settlement' || event.type === 'sprix/market-publication' || event.type === 'sprix/market-execution') {
+        if ((event.data.followupSessionId ?? event.data.sourceSessionId) === session.id) {
+          ctx.emit('api-session/activity', session.id, event.time, 'market-settlement')
+        }
+        return
+      }
       if (event.type !== 'user/message' || event.data.source.kind !== 'user') return
       ctx.emit('api-session/activity', session.id, event.time)
     })
+  }
+
+  private isRemoved(sessionId: SessionId): boolean {
+    return this.ctx.workspaceRegistry?.removedSessionIds?.includes(sessionId) === true
   }
 
   /**
@@ -269,6 +292,9 @@ export class SessionController extends TypertRemoteService {
    * @returns the live Agent or the stable Session-domain failure.
    */
   resolveAgent(sessionId: SessionId): Promise<ApiSessionAgentResult> {
+    if (this.isRemoved(sessionId)) {
+      return Promise.resolve({ error: new RemoteError('session/not-found', 'This conversation has been removed', { sessionId }) })
+    }
     return this.agents.resolveAgent(sessionId)
   }
 
@@ -281,7 +307,8 @@ export class SessionController extends TypertRemoteService {
   @Remote('list')
   async list(_request: SessionListRequest, signal: AbortSignal): Promise<SessionListValue> {
     const items = await this.listState.list(signal)
-    return { items: items.filter(item => this.ctx.remoteAccess.allows({ kind: 'session', id: item.sessionId })) }
+    return { items: items.filter(item => !this.isRemoved(item.sessionId)
+      && this.ctx.remoteAccess.allows({ kind: 'session', id: item.sessionId })) }
   }
 
   /**
@@ -295,7 +322,8 @@ export class SessionController extends TypertRemoteService {
   @Remote('search')
   async search(request: SessionSearchRequest, signal: AbortSignal): Promise<SessionSearchValue> {
     const result = await this.listState.search(request.query, signal)
-    return { ...result, items: result.items.filter(item => this.ctx.remoteAccess.allows({ kind: 'session', id: item.sessionId })) }
+    return { ...result, items: result.items.filter(item => !this.isRemoved(item.sessionId)
+      && this.ctx.remoteAccess.allows({ kind: 'session', id: item.sessionId })) }
   }
 
   /**
@@ -306,6 +334,33 @@ export class SessionController extends TypertRemoteService {
   @Remote('create')
   create(request: SessionCreateRequest): Promise<SessionCreateValue> {
     return this.commands.create(request)
+  }
+
+  /** Reserve or reopen an exact local identity for an asynchronous market result. */
+  async createMarketSettlementConversation(request: SessionCreateRequest): Promise<SessionCreateValue> {
+    const { sessionId, workspaceId } = request
+    if (sessionId === undefined) throw new Error('A market settlement conversation requires a reserved identity')
+    const registry = this.ctx.workspaceRegistry
+    const workspace = workspaceId === undefined ? undefined : registry.get(workspaceId)
+    if (workspaceId !== undefined && workspace === undefined) throw new Error('The original project has been removed')
+    if (registry.archivedSessionIds.includes(sessionId)) throw new Error('The reserved conversation has been removed')
+    const agent = await this.agents.createMarketSettlementSession(sessionId, workspace?.path ?? process.cwd())
+    if (workspace !== undefined) await workspace.attachMarketSettlementConversation(agent.id)
+    return { sessionId: agent.id }
+  }
+
+  /** Open the reserved local identity and persist the welcome without running the model. */
+  async createGettingStartedConversation(sessionId: SessionId, directory: string): Promise<void> {
+    if (this.isRemoved(sessionId)) throw new Error('The welcome conversation has been removed')
+    const agent = await this.agents.createMarketSettlementSession(sessionId, directory)
+    const saved = await agent.runMaintenance(async () => {
+      const session = agent.session
+      if (!session.snapshotEvents().some(event => event.type === 'sprix/getting-started')) {
+        session.append('sprix/getting-started', {})
+      }
+      return this.ctx.sessions.flush(session)
+    })
+    if (!saved) throw new Error('The welcome conversation could not be saved')
   }
 
   /**

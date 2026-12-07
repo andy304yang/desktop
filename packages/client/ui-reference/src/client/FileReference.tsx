@@ -1,5 +1,5 @@
 /** File navigation feedback belongs to the individual inline reference that requested it. */
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { UserTextNodeProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import { Button, Modal, ReferenceChip } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -16,6 +16,8 @@ export interface FileReferenceInjected {
   readonly openFile: (path: string) => void
   /** Resolve a reference from the live workspace root. @param path - Reference path. @returns Host path. */
   readonly resolveFilePath: (path: string) => string
+  /** Check the current desktop file before opening a saved reference. */
+  readonly checkFile?: (path: string, signal: AbortSignal) => Promise<'available' | 'missing' | 'unavailable'>
 }
 
 type FileReferenceProps = UserTextNodeProps<'file'> & InjectFace<FileReferenceInjected> & PropsLocale<typeof NS>
@@ -25,39 +27,72 @@ type FileReferenceProps = UserTextNodeProps<'file'> & InjectFace<FileReferenceIn
  * @param props - JSON node, interaction policy, Session-authorized navigation, and locale seat.
  * @returns an inline chip and, after a navigation failure, its body-portaled dialog.
  */
-export function FileReference({ node, raw, interactive, openFile, resolveFilePath, sessionId, useContextMenu, t }: FileReferenceProps) {
+export function FileReference({ node, raw, interactive, openFile, resolveFilePath, checkFile, inputActions, sessionId, useContextMenu, t }: FileReferenceProps) {
   const { getTriggerProps } = useContextMenu()
-  const [failedPath, setFailedPath] = useState<string | null>(null)
+  const [failure, setFailure] = useState<{
+    sessionId: string, path: string, reason: 'missing' | 'unavailable', pickerBlocked?: true
+  } | null>(null)
+  const pending = useRef<AbortController>()
   const { path, label } = node.data
-  const close = () => { setFailedPath(null) }
-  const open = () => {
+  const pickFiles = failure?.reason === 'missing' ? inputActions?.pickFiles : undefined
+  useEffect(() => () => pending.current?.abort(), [sessionId, path, interactive])
+  const close = () => {
+    pending.current?.abort()
+    setFailure(null)
+  }
+  const fail = (reason: 'missing' | 'unavailable') => { setFailure({ sessionId, path, reason }) }
+  const navigate = (target: string) => {
     try {
-      openFile(path)
+      openFile(target)
     } catch {
-      setFailedPath(path)
+      fail('unavailable')
       return
     }
-    setFailedPath(null)
+    setFailure(null)
+  }
+  const open = () => {
+    if (checkFile === undefined) return navigate(path)
+    pending.current?.abort()
+    const controller = new AbortController()
+    pending.current = controller
+    const target = resolveFilePath(path)
+    void checkFile(target, controller.signal).then(status => {
+      if (controller.signal.aborted) return
+      if (status === 'available') navigate(target)
+      else fail(status)
+    }).catch(() => {
+      if (!controller.signal.aborted) fail('unavailable')
+    })
   }
   return <>
     <ReferenceChip
       appearance="file"
       label={label}
-      title={raw}
+      title={checkFile === undefined ? raw : resolveFilePath(path)}
       contextMenuProps={getTriggerProps(interactive ? () => ({ kind: 'file', value: { sessionId, path: resolveFilePath(path) } }) : undefined)}
       {...interactive ? { onActivate: open } : {}}
     />
-    {interactive && failedPath === path && <Modal
+    {interactive && failure !== null && failure.sessionId === sessionId && failure.path === path && <Modal
       open
       onClose={close}
       closeLabel={t('fileOpen.close')}
       title={t('fileOpen.title')}
-      description={t('fileOpen.failed', { path })}
+      description={t(failure.reason === 'missing' ? 'fileOpen.missing' : 'fileOpen.failed', {
+        path: checkFile === undefined ? path : resolveFilePath(path),
+      })}
       footer={<>
         <Button variant="outline" onClick={close}>{t('fileOpen.close')}</Button>
-        <Button variant="primary" onClick={open}>{t('fileOpen.retry')}</Button>
+        <Button variant={pickFiles ? 'outline' : 'primary'} onClick={open}>
+          {t('fileOpen.retry')}
+        </Button>
+        {pickFiles && <Button variant="primary" onClick={() => {
+          if (pickFiles()) close()
+          else setFailure({ ...failure, pickerBlocked: true })
+        }}>{t('fileOpen.addAgain')}</Button>}
       </>}
-    />}
+    >
+      {failure.pickerBlocked && <p role="status">{t('fileOpen.pickerBlocked')}</p>}
+    </Modal>}
   </>
 }
 

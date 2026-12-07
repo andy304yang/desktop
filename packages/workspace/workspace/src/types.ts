@@ -93,9 +93,10 @@ export interface Workspace {
    * account is filtered synchronously: missing headers, invalid cwd values,
    * and canonical cwd mismatches are never returned. A fully qualified cwd
    * whose realpath or directory stat fails with ENOENT preserves an existing
-   * candidate, including a dangling symlink; other filesystem failures do not.
-   * A subsequent mutation prunes filtered candidates, not missing-directory
-   * candidates. This does not admit new sessions or recreate directories.
+   * candidate, including a dangling symlink. A permission failure preserves
+   * existing membership when the header names the same recorded path.
+   * A subsequent mutation prunes filtered candidates. This does not admit
+   * new sessions or recreate directories.
    */
   readonly sessionIds: readonly SessionId[]
 
@@ -118,6 +119,9 @@ export interface Workspace {
    * @returns resolution after durability.
    */
   attachSession(sessionId: SessionId): Promise<void>
+
+  /** Record a market settlement conversation even while the original project directory is unavailable. */
+  attachMarketSettlementConversation(sessionId: SessionId): Promise<void>
 
   /**
    * Move an accounted session within the manual order, DOM-insertBefore-like:

@@ -11,6 +11,8 @@ import { LogoutIcon } from './LogoutIcon.tsx'
 import { AccountAvatar } from './AccountAvatar.tsx'
 import type {} from './account-ui.ts'
 import css from './AccountMenu.module.css'
+import { SprixHelp } from './SprixHelp.tsx'
+import { SprixAvatar } from './SprixAccountSection.tsx'
 import { formatAsset, SprixWallet, sprixMarket, yuan } from './SprixWallet.tsx'
 import type { SprixProfile, SprixWalletOverview } from './SprixWallet.tsx'
 
@@ -39,6 +41,7 @@ export function AccountMenu({
   const [sprixProfile, setSprixProfile] = useState<SprixProfile | null>()
   const [withdrawable, setWithdrawable] = useState<number>()
   const [walletOpen, setWalletOpen] = useState(false)
+  const [helpOpen, setHelpOpen] = useState(false)
   const signedIn = market ? Boolean(sprixProfile) : account.view?.status === 'credential-stored'
   const [signInNotice, setSignInNotice] = useState(0)
   useEffect(() => subscribeModelSignInRequired?.(() => { setSignInNotice(value => value + 1) }), [subscribeModelSignInRequired])
@@ -54,18 +57,17 @@ export function AccountMenu({
     let revision = 0
     function refresh() {
       const current = ++revision
+      setWithdrawable(undefined)
       void market?.call<SprixProfile | null>('accountProfile').then(value => {
-        if (current === revision) setSprixProfile(value)
-      }).catch(() => {
-        if (current === revision) setSprixProfile(undefined)
-      })
-      if (open) {
-        void market?.call<SprixWalletOverview>('walletOverview').then(value => {
-          if (current === revision) setWithdrawable(value.earnings.availableEarnings)
-        }).catch(() => {
-          if (current === revision) setWithdrawable(undefined)
-        })
-      }
+        if (current !== revision) return
+        setSprixProfile(value)
+        if (value === null) setWalletOpen(false)
+        if (value && open) {
+          return market?.call<SprixWalletOverview>('walletOverview', { accountId: value.id }).then(wallet => {
+            if (current === revision) setWithdrawable(wallet.earnings.availableEarnings)
+          })
+        }
+      }).catch(() => { /* A failed profile or wallet check does not confirm logout. */ })
     }
     refresh()
     window.addEventListener('focus', refresh)
@@ -77,6 +79,7 @@ export function AccountMenu({
     }
   }, [market, open])
   const [busy, setBusy] = useState(false)
+  const [logoutError, setLogoutError] = useState('')
   const [signOutImpact, setSignOutImpact] = useState<boolean | 'unknown'>()
   const requestSignOut = async () => {
     setBusy(true)
@@ -84,12 +87,27 @@ export function AccountMenu({
     catch (_error) { setSignOutImpact('unknown'); setOpen(false) }
     finally { setBusy(false) }
   }
+  async function requestSprixSignOut() {
+    if (!market || !sprixProfile || busy) return
+    setBusy(true)
+    setOpen(false)
+    setLogoutError('')
+    try {
+      const completed = await market.call<boolean>('logout', { accountId: sprixProfile.id })
+      if (!completed) trigger.current?.focus()
+    } catch (error) {
+      setLogoutError(error instanceof Error
+        ? error.message.replace(/^Error invoking remote method 'sprix:market': (?:Error: )?/, '')
+        : '退出登录未完成，请重试。')
+    } finally { setBusy(false) }
+  }
   // The plugin's start publishes `loginFailed` before it rejects, so the dialog owns the report.
   const beginSignIn = (): void => { setOpen(false); void start().catch(() => undefined) }
   const openAccount = useCallback(() => { openSettings('account') }, [openSettings])
   return <div className={css.root} data-inset={signedIn && wide}>
     {signInNotice > 0 && <Toast key={signInNotice} text={t('modelSignInRequired')} onDone={() => { setSignInNotice(0) }} />}
     {expiryNotice && <Toast text={t('sessionExpired')} onDone={() => { setExpiryNotice(false) }} />}
+    {logoutError && <Toast text={logoutError} onDone={() => setLogoutError('')} />}
     <div className={css.notifications} hidden={!wide}>{renderSlot('settings.launcher.notifications', {
       active: signedIn && !account.desktopOnboardingVisible && !account.onboarding, openAccount,
     })}</div>
@@ -98,7 +116,7 @@ export function AccountMenu({
         aria-haspopup="menu" aria-expanded={open} onClick={() => { setOpen(value => !value) }}>
         {signedIn
           ? <span className={css.avatar} data-avatar-status={account.avatar?.status}>
-            {market ? <IconUserOutlineMedium size={16} /> : <AccountAvatar avatar={account.avatar} avatarFailed={avatarFailed} />}
+            {market ? <SprixAvatar url={sprixProfile?.avatarUrl} /> : <AccountAvatar avatar={account.avatar} avatarFailed={avatarFailed} />}
           </span>
           : <IconEllipsisOutlineMedium size={14} />}
         {wide && <span className={css.label}>{signedIn ? label : t('more')}</span>}
@@ -111,20 +129,26 @@ export function AccountMenu({
         ] : []),
         { id: 'settings', label: market ? '账户与设置' : t('settings'), icon: <IconSettingsOutlineMedium size={16} />,
           ...(settingsShortcut === undefined ? {} : { shortcut: settingsShortcut }) },
+        ...(market ? [{ id: 'help', label: '帮助与说明' }] : []),
         ...('dshDesktop' in globalThis ? []
           : [{ id: 'contact', label: t('contactUs'), icon: <IconPaperPlaneOutlineMedium size={16} /> }]),
-        ...(market ? [] : signedIn ? [{ id: 'signout', label: t('signOut'), icon: <LogoutIcon />, disabled: busy }]
+        ...(market ? (sprixProfile ? [{ id: 'sprix-signout', label: '退出登录', icon: <LogoutIcon />, disabled: busy }] : [])
+          : signedIn ? [{ id: 'signout', label: t('signOut'), icon: <LogoutIcon />, disabled: busy }]
           : [{ id: 'signin', label: t('signIn'), icon: <IconUserOutlineMedium size={16} /> }]),
       ]}
       onClose={() => { setOpen(false) }}
       onSelect={(id) => {
-        if (id === 'settings') { setOpen(false); trigger.current?.focus(); openSettings() }
+        if (id === 'settings') { setOpen(false); trigger.current?.focus(); if (market) openAccount(); else openSettings() }
+        else if (id === 'help') { setOpen(false); setHelpOpen(true) }
         else if (id === 'wallet') { setOpen(false); setWalletOpen(true) }
         else if (id === 'contact') { setOpen(false); contactUs() }
+        else if (id === 'sprix-signout') void requestSprixSignOut()
         else if (id === 'signin') beginSignIn()
         else void requestSignOut()
       }} />
-    {walletOpen && <SprixWallet close={() => { setWalletOpen(false); trigger.current?.focus() }} />}
+    {helpOpen && <SprixHelp close={() => { setHelpOpen(false); trigger.current?.focus() }} />}
+    {walletOpen && sprixProfile && <SprixWallet key={sprixProfile.id} accountId={sprixProfile.id} onTaskOpened={() => setWalletOpen(false)}
+      close={() => { setWalletOpen(false); trigger.current?.focus() }} />}
     {!market && account.loginVisible && !account.onboarding && <SignInDialog account={account} colorScheme={colorScheme}
       start={start} cancel={cancel} t={t}
       close={() => { showLogin(false) }} />}

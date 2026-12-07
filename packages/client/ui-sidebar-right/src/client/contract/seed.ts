@@ -10,20 +10,27 @@
  * type would use — the guide is not special in the machinery, only in being
  * always available.
  */
-import type { SidebarRightTabRegistry } from '../tab-registry.ts'
+import type { SidebarRightTabDefinition, SidebarRightTabRegistry } from '../tab-registry.ts'
 
 /** One pane's initial page, resolved from the current registered guide entries. */
 export interface SidebarRightSeed {
   readonly kind: string
   readonly title: string
+  readonly multiple?: boolean
+}
+
+export function preferredNewTab(definitions: readonly SidebarRightTabDefinition[]): SidebarRightTabDefinition | undefined {
+  return definitions.find(definition => definition.defaultNewTab === true && definition.multiple === true)
 }
 
 /**
- * Resolve the default page from the registered entry count.
+ * Resolve the preferred standalone tab or the legacy guide default.
  * @param tabs - current tab registry.
- * @returns the sole entry, or the guide when there are zero or multiple entries.
+ * @returns the preferred tab, the sole guide entry, or the guide itself.
  */
 export function defaultSeed(tabs: SidebarRightTabRegistry): SidebarRightSeed {
+  const preferred = preferredNewTab(tabs.entries())
+  if (preferred !== undefined) return { kind: preferred.kind, title: preferred.title(pageAddress(preferred.kind)), multiple: true }
   const [only, ...others] = tabs.guide()
   const single = only !== undefined && others.length === 0
   const kind = single ? only.kind : GUIDE_KIND

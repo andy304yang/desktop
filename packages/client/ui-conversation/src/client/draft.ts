@@ -1,8 +1,46 @@
 /** Semantic draft snapshots shared by storage, programmatic input, and editor restoration. */
 import { z } from 'zod'
+import { formatFileMention } from '@deepseek-ai/dsh-file-reference/grammar'
+import { isAbsoluteWorkspacePath, resolveWorkspacePath } from '@deepseek-ai/dsh-util-workspace-path'
 import { formatQuoteText } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { QuoteSummary } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { DraftInput, DraftQuote, DraftReference, DraftSnapshot, Occurrence } from './contract/draft-editor.ts'
+
+/** Preserve the original files when moving a draft to a different workspace. */
+export function rebaseDraftFileReferences(draft: DraftSnapshot, workspace: string | undefined): DraftSnapshot | undefined {
+  const references: DraftReference[] = []
+  let text = ''
+  let cursor = 0
+  const shifts: { end: number; delta: number }[] = []
+  for (const reference of draft.references) {
+    text += draft.text.slice(cursor, reference.offset)
+    cursor = reference.offset + reference.length
+    let { ref, clipboardText } = reference
+    if (reference.source === 'reference' && (reference.appearance === 'file' || reference.appearance === 'folder')) {
+      const quoted = ref.startsWith('@"')
+      const path = quoted ? ref.slice(2, ref.endsWith('"') ? -1 : undefined) : ref.slice(1)
+      if (!isAbsoluteWorkspacePath(path)) {
+        if (!workspace) return undefined
+        const rebased = formatFileMention({ path: resolveWorkspacePath(workspace, path), kind: 'file' }, quoted)
+        if (rebased === undefined) return undefined
+        ref = clipboardText = rebased
+      }
+    }
+    references.push({ ...reference, ref, clipboardText, offset: text.length, length: clipboardText.length })
+    text += clipboardText
+    shifts.push({ end: cursor, delta: text.length - cursor })
+  }
+  return {
+    ...draft,
+    text: text + draft.text.slice(cursor),
+    references,
+    ...(draft.quotes === undefined ? {} : {
+      quotes: draft.quotes.map(quote => ({
+        ...quote, offset: quote.offset + (shifts.findLast(shift => shift.end <= quote.offset)?.delta ?? 0),
+      })),
+    }),
+  }
+}
 
 const referenceSchema = z.object({
   source: z.string(),

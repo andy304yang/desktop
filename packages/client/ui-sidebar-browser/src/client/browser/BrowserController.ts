@@ -124,6 +124,10 @@ export class BrowserController implements HostObservable<BrowserControllerState>
     else this.command(() => { this.page.frame.reload() })
   }
 
+  cancelDownload(): void { this.page.frame.cancelDownload?.() }
+  resumeDownload(): Promise<boolean> { return this.page.frame.resumeDownload?.() ?? Promise.resolve(false) }
+  revealDownload(): Promise<boolean> { return this.page.frame.revealDownload?.() ?? Promise.resolve(false) }
+
   /**
    * Apply the optional embedding-sandbox control; unsupported providers remain unchanged.
    * @param enabled - whether to enforce the provider's embedding sandbox.
@@ -181,6 +185,7 @@ export interface BrowserMountRequest {
 
 /** Plain Slot callbacks and a framework-bound state source, not a desktop protocol. */
 export interface BrowserInjected {
+  readonly addressSearch: boolean
   readonly keyedHooks: {
     readonly browserState: (key: string) => HostObservable<BrowserControllerState> | undefined
   }
@@ -200,6 +205,9 @@ export interface BrowserInjected {
   goForward(tabId: TabId): void
   /** Restore a saved address or reload its page. @param tabId - owning tab. */
   reload(tabId: TabId): void
+  cancelDownload?(tabId: TabId): void
+  resumeDownload?(tabId: TabId): Promise<boolean>
+  revealDownload?(tabId: TabId): Promise<boolean>
   /** @param tabId - owning tab. @param enabled - provider's optional sandbox control. */
   setSandbox(tabId: TabId, enabled: boolean): void
 }
@@ -212,7 +220,7 @@ export interface BrowserInjected {
  * @returns tab callbacks.
  */
 export function createBrowserControllers(actions: BoundActions<BrowserStore>, createPage: BrowserPageFactory,
-  isTabOpen: (tabId: TabId) => boolean): BrowserInjected {
+  isTabOpen: (tabId: TabId) => boolean, addressSearch = false): BrowserInjected {
   let currentActions = actions
   const controllers = new Map<TabId, {
     readonly signal: AbortSignal
@@ -221,6 +229,7 @@ export function createBrowserControllers(actions: BoundActions<BrowserStore>, cr
   }>()
   const controller = (id: TabId): BrowserController | undefined => controllers.get(id)?.controller
   return {
+    addressSearch,
     keyedHooks: { browserState: key => controller(key as TabId) },
     mount(request) {
       const { tabId, signal } = request
@@ -262,6 +271,9 @@ export function createBrowserControllers(actions: BoundActions<BrowserStore>, cr
     goBack: (id) => { controller(id)?.goBack() },
     goForward: (id) => { controller(id)?.goForward() },
     reload: (id) => { controller(id)?.reload() },
+    cancelDownload: id => { controller(id)?.cancelDownload() },
+    resumeDownload: id => controller(id)?.resumeDownload() ?? Promise.resolve(false),
+    revealDownload: id => controller(id)?.revealDownload() ?? Promise.resolve(false),
     setSandbox: (id, enabled) => { controller(id)?.setSandbox(enabled) },
   }
 }

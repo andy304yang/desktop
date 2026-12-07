@@ -40,6 +40,18 @@ it('opens changed files through their own coordinates', async () => {
   await controller.dispose()
 })
 
+it('retains the original file card when its file is unavailable and clears the warning after retry', async () => {
+  const fetcher = vi.fn().mockResolvedValueOnce(new Response(null, { status: 404 }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+  vi.stubGlobal('fetch', fetcher)
+  const controller = new PresentedOpenController()
+  await expect(controller.open(id, 2, 1)).resolves.toEqual({ kind: 'failed', failure: 'openError' })
+  expect(controller.state.getSnapshot()[url]).toBe('fileUnavailable')
+  await expect(controller.open(id, 2, 1)).resolves.toEqual({ kind: 'opened' })
+  expect(controller.state.getSnapshot()[url]).toBeUndefined()
+  await controller.dispose()
+})
+
 it.each(['http', 'network'])('publishes retryable %s failures', async (failure) => {
   const fetcher = vi.fn()
   if (failure === 'http') fetcher.mockResolvedValueOnce(new Response(null, { status: 500 }))

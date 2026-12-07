@@ -7,8 +7,10 @@ import { DesktopUpdateSettings } from './update-settings.ts'
 import { isDesktopUpdateChannel } from './settings-file.ts'
 import type { ProductEventMap, ProductEvent } from '@deepseek-ai/dsh-client-product-analytics/types'
 import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
+import { existsSync } from 'node:fs'
 import { access, readFile, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import {
   app,
@@ -27,6 +29,8 @@ import {
 } from 'electron'
 import { resolveDesktopPaths } from './paths.ts'
 import { DesktopProjectManager } from './project-manager.ts'
+import { readSprixPermissionReset, sprixPermissionOwner, SprixWorkspaceHomes, writeSprixPermissionReset } from './sprix-workspace-homes.ts'
+import type { SprixPermissionReset } from './sprix-workspace-homes.ts'
 import { DesktopHostFatalError, DesktopHostProcess, DesktopHostUncleanExitError } from './host-process.ts'
 import { DesktopPlatformView, PLATFORM_IPC, platformBounds } from './platform-view.ts'
 import { installDesktopFileDrag } from './file-drag.ts'
@@ -34,6 +38,8 @@ import { installDesktopDirectoryPicker } from './directory-picker.ts'
 import { DesktopBackendController } from './backend-controller.ts'
 import { listExternalSkills, resolveExternalSkillRoots } from './external-skills.ts'
 import { createMarketClient } from './sprix-market.ts'
+import { desktopGettingStarted } from './sprix-getting-started.ts'
+import { createExternalBotConnection } from './sprix-external-bot.ts'
 import { DESKTOP_IPC, SCHEME, assertDesktopSender, type DesktopUpdateState } from './ipc.ts'
 import { readDeviceInfo } from './device-info.ts'
 import { desktopUpdateReadyConfirmation, formatDesktopMessage, resolveDesktopLocale, resolveDesktopStartupLocale } from './locale.ts'
@@ -66,7 +72,7 @@ import { readDesktopRuntime } from './runtime-tree.ts'
 import { DesktopBrowserGuests } from './browser-guests.ts'
 import { installDesktopShortcuts } from './keyboard.ts'
 import { DesktopUpdateOverlays } from './update-overlay.ts'
-import { DesktopQuitConfirmation } from './quit-confirmation.ts'
+import { DesktopQuitConfirmation, sprixWorkImpact } from './quit-confirmation.ts'
 import { DesktopTray } from './tray.ts'
 import { DesktopBackgroundNotice } from './background-notice.ts'
 
@@ -100,6 +106,20 @@ function quitWithoutConfirmation(): void {
   skipQuitConfirmation = true
   app.quit()
 }
+
+function restartDesktop(): void {
+  let launcher: string | undefined
+  if (!app.isPackaged && process.platform === 'darwin' && process.env.DSH_DESKTOP_DEV_APP === '1') {
+    // Bundles generated before the launcher path was exported still have the wrapper next to Electron.
+    const candidate = process.env.DSH_DESKTOP_DEV_LAUNCHER ?? join(dirname(process.execPath), 'HarnessDev')
+    if (existsSync(candidate)) launcher = candidate
+  }
+  // The development launcher supplies its own app argument, profile and runtime.
+  if (launcher) app.relaunch({ execPath: launcher, args: [] })
+  else app.relaunch()
+  quitWithoutConfirmation()
+}
+
 const recovery = new DesktopFatalRecovery({
   messages: () => currentDesktopLocale().messages,
   show: options => dialog.showMessageBox(options),
@@ -110,7 +130,7 @@ const recovery = new DesktopFatalRecovery({
     console.info('Desktop profile recovery completed:', { profilePatchBackup: backupPath ?? null, homePatch: 'unchanged' })
   },
   exit: () => { quitWithoutConfirmation() },
-  restart: () => { app.relaunch(); quitWithoutConfirmation() },
+  restart: restartDesktop,
   writeReport: (error, source) => persistCrashReport(error, source),
   revealReport: async (path) => { await access(path); shell.showItemInFolder(path) },
 })
@@ -215,12 +235,20 @@ function runtimeResources(): RuntimeResources {
   return { node, nodeBin, pnpm, dsh }
 }
 
-function developmentPrimaryRuntime(): string {
+async function developmentPrimaryRuntime(): Promise<string> {
   const directory = process.env.DSH_DESKTOP_PRIMARY_RUNTIME_DIR
-  if (directory === undefined || directory === '') {
-    throw new Error('dsh desktop: DSH_DESKTOP_PRIMARY_RUNTIME_DIR is required for an unpackaged launch')
+  if (directory) return directory
+  // A macOS cold launch can bypass the development script and lose its environment.
+  if (process.platform === 'darwin') {
+    const prepared = join(app.getAppPath(), '.desktop-build', 'targets', `mac-${process.arch}`, 'runtime', 'primary-runtime')
+    try {
+      await access(join(prepared, 'runtime.json'))
+      return prepared
+    } catch (error) {
+      throw new Error('dsh desktop: macOS development runtime is unavailable. Run pnpm start:desktop to prepare it.', { cause: error })
+    }
   }
-  return directory
+  throw new Error('dsh desktop: DSH_DESKTOP_PRIMARY_RUNTIME_DIR is required for an unpackaged launch')
 }
 
 function developmentHostInspectPort(enabled: boolean): number | undefined {
@@ -385,10 +413,15 @@ async function main(): Promise<void> {
   const paths = resolveDesktopPaths()
   const development = !app.isPackaged
   const primaryRuntime = development
-    ? developmentPrimaryRuntime()
+    ? await developmentPrimaryRuntime()
     : join(process.resourcesPath, 'runtime', 'primary-runtime')
   const activeProject = paths.profile
   const manager = new DesktopProjectManager(paths, resources)
+  const workspaceHomes = new SprixWorkspaceHomes(app.getPath('userData'), dirname(dirname(activeProject)))
+  const permissionOwner = sprixPermissionOwner(activeProject, app.getPath('userData'))
+  let workspaceHome: string | undefined
+  let workspaceAccountId: string | undefined
+  let workspacePermissions: SprixPermissionReset | undefined
   // Dock and Finder launches inherit only launchd's environment; every Host shares one login-shell read.
   const loginShellRead = new AbortController()
   // The probe runs in its own process group, which outlives Desktop unless the read is aborted.
@@ -400,7 +433,15 @@ async function main(): Promise<void> {
     return result.environment
   })
   let hostEnvironment: NodeJS.ProcessEnv = process.env
-  const prepareHostEnvironment = async (): Promise<void> => { hostEnvironment = await loginShell }
+  const prepareHostEnvironment = async (): Promise<void> => {
+    hostEnvironment = await loginShell
+    workspacePermissions = workspaceHome === undefined ? undefined : await readSprixPermissionReset(workspaceHome)
+    if (workspaceHome !== undefined && workspaceAccountId !== undefined
+      && !workspacePermissions?.resetDefault && await permissionOwner.requiresReset(workspaceAccountId)) {
+      workspacePermissions = { epoch: randomUUID(), resetDefault: true }
+      await writeSprixPermissionReset(workspaceHome, workspacePermissions)
+    }
+  }
   let quitting = false
   let startup: Promise<void> | undefined
   let workspaceRecovery: Promise<void> | undefined
@@ -487,7 +528,6 @@ async function main(): Promise<void> {
   let hostUrl: string | undefined
   let hostCookie: string | undefined
   const browserGuests = new DesktopBrowserGuests(() => hostUrl)
-  let injections: readonly unknown[] = []
   let welcomeBackend: DesktopWelcomeBackend | undefined
   let reportedLaunch = false
   let analyticsEnabled = false
@@ -528,8 +568,14 @@ async function main(): Promise<void> {
     owner => isMandatory() || updateOverlays.input(owner).blocked)
   const backend = new DesktopBackendController((onFailure) => {
     const hostInspectPort = developmentHostInspectPort(development)
+    const home = workspaceHome
+    const accountId = workspaceAccountId
+    const permissions = workspacePermissions
     const environment = {
       ...hostEnvironment,
+      ...(home === undefined ? {} : { DSH_HOME: home }),
+      SPRIX_DESKTOP_PERMISSION_EPOCH: permissions?.epoch,
+      SPRIX_DESKTOP_RESET_PERMISSION_DEFAULT: permissions?.resetDefault ? '1' : undefined,
       DSH_DESKTOP_USER_DATA_DIR: app.getPath('userData'),
       SPRIX_EXTERNAL_SKILL_ROOTS: JSON.stringify(resolveExternalSkillRoots(hostEnvironment).map(root => root.directory)),
       DSH_CLIENT_VERSION: desktopClientVersion(),
@@ -546,13 +592,15 @@ async function main(): Promise<void> {
     return {
       start: async () => {
         const ready = await host.start()
+        if (home !== undefined && permissions?.resetDefault) {
+          await writeSprixPermissionReset(home, { epoch: permissions.epoch, resetDefault: false })
+        }
+        if (accountId !== undefined) await permissionOwner.confirm(accountId)
         const cookie = await authenticateWebHost(ready.url)
         hostCookie = cookie
         hostUrl = ready.url
         void removeLegacyHostCookies(session.defaultSession.cookies, ready.url)
           .catch((error: unknown) => { console.error('desktop: legacy Host cookie cleanup failed', error) })
-        if (ready.injections === undefined) throw new Error('Desktop Host did not provide boot injections')
-        injections = ready.injections
         welcomeBackend = connectDesktopWelcome(ready.url, cookie)
         analyticsEnabled = await welcomeBackend.analyticsEnabled().catch(() => false)
         if (!reportedLaunch) { reportedLaunch = true; void track('desktop_app_launch', {}) }
@@ -586,6 +634,9 @@ async function main(): Promise<void> {
         }
       },
       updateTasks: (action: 'inspect' | 'lock' | 'unlock') => host.updateTasks(action),
+      finalizeQuit: (accountId?: string) => host.finalizeQuit(accountId),
+      createGettingStarted: (sessionId: string) => host.createGettingStarted(sessionId),
+      collectBootInjections: () => host.collectBootInjections(),
       inspectQuit: () => host.inspectQuit(),
       resolveDragResource: (address: string, signal?: AbortSignal) => host.resolveDragResource(address, signal),
     }
@@ -806,17 +857,157 @@ async function main(): Promise<void> {
     assertProductSender(event)
     return listExternalSkills(resolveExternalSkillRoots(await loginShell))
   })
-  const marketRequest = createMarketClient()
+  let sessionMonitor: ReturnType<typeof setInterval> | undefined
+  const stopSessionMonitor = (): void => {
+    clearInterval(sessionMonitor)
+    sessionMonitor = undefined
+  }
+  const resetWorkspacePermissions = async (accountId: string) => {
+    const homes = await Promise.all([workspaceHomes.forAccount(accountId), workspaceHomes.forAccount(undefined)])
+    const reset = { epoch: randomUUID(), resetDefault: true }
+    await Promise.all(homes.map(home => writeSprixPermissionReset(home, reset)))
+  }
+  const marketClient = createMarketClient(accountId => {
+    browserGuests.setAccount(accountId)
+    if (accountId === undefined) stopSessionMonitor()
+    else if (sessionMonitor === undefined && !isQuitting()) {
+      sessionMonitor = setInterval(recheckSprixSession, 45_000)
+      sessionMonitor.unref()
+    }
+  }, reason => {
+    if (mainWindow !== undefined && !mainWindow.isDestroyed()) mainWindow.webContents.send('sprix:session-expired', reason)
+  }, async accountId => {
+    const home = await workspaceHomes.forAccount(accountId)
+    if (home === workspaceHome && accountId === workspaceAccountId) return
+    workspaceHome = home
+    workspaceAccountId = accountId
+    if (backend.host === undefined || isQuitting()) return
+    await backend.stop()
+    await backend.start(prepareHostEnvironment)
+    const window = mainWindow
+    if (window !== undefined && !window.isDestroyed()) {
+      setImmediate(() => {
+        if (!window.isDestroyed() && !isQuitting()) window.webContents.reload()
+      })
+    }
+  }, resetWorkspacePermissions)
+  let sprixLogout: Promise<boolean> | undefined
+  let sprixPhoneChange: Promise<boolean> | undefined
+  const recheckSprixSession = (): void => {
+    if (isQuitting() || sprixLogout || sprixPhoneChange || backend.host === undefined) return
+    void marketClient.recheckSession().catch(() => {
+      // A temporary network outage keeps the account and its local work in place.
+    })
+  }
+  const recheckOnFocus = (_event: Electron.Event, window: BrowserWindow): void => {
+    if (window === mainWindow) recheckSprixSession()
+  }
+  powerMonitor.on('resume', recheckSprixSession)
+  app.on('browser-window-focus', recheckOnFocus)
+  app.once('will-quit', () => {
+    stopSessionMonitor()
+    powerMonitor.off('resume', recheckSprixSession)
+    app.off('browser-window-focus', recheckOnFocus)
+  })
+  const canSignOutSprix = () => !isQuitting() && !isMandatory() && updateState.phase !== 'installing'
+  async function confirmSprixSessionEnd(window: BrowserWindow, accountId: string, phoneChange?: Record<string, string>): Promise<boolean> {
+    const host = backend.host
+    const action = phoneChange === undefined ? '退出登录' : '换绑手机号'
+    if (!host || !canSignOutSprix()) {
+      throw new Error('桌面服务暂时无法' + action + '，请稍后重试。')
+    }
+    try {
+      const active = await host.updateTasks('lock')
+      const inspection = await host.inspectQuit().catch(() => undefined)
+      if (inspection?.activeTasks ?? active) {
+        const result = await ordinaryMessageBox({
+          type: 'warning', title: action + '？',
+          message: sprixWorkImpact(inspection?.sprixWork) ?? action + '会停止这台电脑上正在运行的工作。',
+          detail: '已经发布的市场委托和平台已接收的交付会继续处理。',
+          buttons: ['确认' + action, '取消'], defaultId: 1, cancelId: 1,
+        }, window)
+        if (result.response !== 0) return false
+      }
+      if (backend.host !== host || !canSignOutSprix()) {
+        throw new Error('桌面状态已变更，请重新' + action + '。')
+      }
+      const stopReceiving = () =>
+        host.finalizeQuit(accountId).catch((error: unknown) => {
+          console.error('Sprix session end: order interruption was not confirmed', error)
+        })
+      if (phoneChange !== undefined) await marketClient.confirmPhoneChange(phoneChange, stopReceiving)
+      else await marketClient.logout(accountId, async () => {
+        await stopReceiving()
+        await resetWorkspacePermissions(accountId)
+      })
+      return true
+    } finally {
+      if (backend.host === host) {
+        await host.updateTasks('unlock').catch((error: unknown) => {
+          console.error('Sprix logout: Host admission unlock failed', error)
+        })
+      }
+    }
+  }
+  const gettingStarted = desktopGettingStarted(app.getPath('userData'))
+  const externalBotConnection = createExternalBotConnection(
+    url => app.getApplicationNameForProtocol(url), url => shell.openExternal(url),
+  )
+  let creatingGuide: Promise<string | undefined> | undefined
   ipcMain.handle('sprix:market', (event, action, input) => {
-    assertProductSender(event)
-    return marketRequest(action, input)
+    const window = assertProductSender(event)
+    if (action === 'externalBotInstruction') return externalBotConnection.instruction()
+    if (action === 'openExternalBot') return externalBotConnection.open(input?.host)
+    if (action === 'gettingStarted' || action === 'gettingStartedShown') {
+      const host = backend.host
+      if (!host || sprixLogout || sprixPhoneChange || isQuitting()) return undefined
+      const home = workspaceHome
+      const current = () => !sprixLogout && !sprixPhoneChange && !isQuitting()
+        && home === workspaceHome && host === backend.host
+      const account = async () => {
+        const id = await marketClient.verifiedWorkspaceAccount()
+        return id && current() && await workspaceHomes.forAccount(id) === home && current() ? id : undefined
+      }
+      if (action === 'gettingStartedShown') return account().then(id => {
+        if (id && typeof input?.sessionId === 'string' && current()) return gettingStarted.displayed(id, input.sessionId)
+      })
+      creatingGuide ??= (async () => {
+        const id = await account()
+        if (!id) return undefined
+        const sessionId = await gettingStarted.reserve(id)
+        if (!sessionId || !current()) return undefined
+        await host.createGettingStarted(sessionId)
+        return current() ? sessionId : undefined
+      })().finally(() => { creatingGuide = undefined })
+      return creatingGuide
+    }
+    if (action === 'logout' || action === 'confirmPhoneChange') {
+      const accountId = input?.accountId
+      if (typeof accountId !== 'string' || !/^\d{10}$/.test(accountId)) throw new Error('请重新核对当前登录账号。')
+      if (action === 'confirmPhoneChange') {
+        if (sprixLogout || sprixPhoneChange) throw new Error('正在处理账户操作，请稍候。')
+        if (!/^1\d{10}$/.test(input.newPhone ?? '') || !/^\d{6}$/.test(input.code ?? '')) {
+          throw new Error('请核对新手机号与短信验证码。')
+        }
+        sprixPhoneChange = confirmSprixSessionEnd(window, accountId, input).finally(() => { sprixPhoneChange = undefined })
+        return sprixPhoneChange
+      }
+      if (sprixPhoneChange) throw new Error('正在处理手机号换绑，请稍候。')
+      sprixLogout ??= confirmSprixSessionEnd(window, accountId).finally(() => { sprixLogout = undefined })
+      return sprixLogout
+    }
+    return marketClient.request(action, input)
   })
 
   ipcMain.handle(DESKTOP_IPC.boot, async (event) => {
     assertDesktopSender(event, ['app'])
     await startup
-    if (backend.host === undefined || hostUrl === undefined) throw new Error('Desktop Host is unavailable')
-    return { injections, streamBaseUrl: new URL(hostUrl).origin }
+    const host = backend.host
+    if (host === undefined || hostUrl === undefined) throw new Error('Desktop Host is unavailable')
+    const streamBaseUrl = new URL(hostUrl).origin
+    const injections = await host.collectBootInjections()
+    if (backend.host !== host) throw new Error('Desktop Host changed while preparing the document')
+    return { injections, streamBaseUrl }
   })
 
   ipcMain.handle(DESKTOP_IPC.bootFailed, (event, message: unknown) => {
@@ -828,13 +1019,27 @@ async function main(): Promise<void> {
     reportFatal(new Error(message), 'web-boot')
   })
 
-  ipcMain.handle(DESKTOP_IPC.browserAcquire, (event, workspace: unknown) => {
+  ipcMain.handle(DESKTOP_IPC.browserAcquire, async (event, workspace: unknown) => {
     assertProductSender(event)
-    return browserGuests.acquire(event.sender, workspace)
+    const accountId = await marketClient.verifyBrowserAccount()
+    assertProductSender(event)
+    return browserGuests.acquire(event.sender, workspace, accountId)
   })
   ipcMain.handle(DESKTOP_IPC.browserRelease, (event, lease: unknown) => {
     assertProductSender(event)
     return browserGuests.release(event.sender, lease)
+  })
+  ipcMain.handle(DESKTOP_IPC.browserCancelDownload, (event, lease: unknown) => {
+    assertProductSender(event)
+    browserGuests.cancelActiveDownload(event.sender, lease)
+  })
+  ipcMain.handle(DESKTOP_IPC.browserResumeDownload, (event, lease: unknown) => {
+    assertProductSender(event)
+    return browserGuests.resumeInterruptedDownload(event.sender, lease)
+  })
+  ipcMain.handle(DESKTOP_IPC.browserRevealDownload, (event, lease: unknown) => {
+    assertProductSender(event)
+    return browserGuests.revealSavedDownload(event.sender, lease)
   })
 
   session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ['ws://127.0.0.1/*', 'wss://127.0.0.1/*'] }, (details, callback) => {
@@ -1210,8 +1415,7 @@ async function main(): Promise<void> {
       { label: currentDesktopLocale().messages.reloadPageMenu, role: 'reload' as const },
       { label: currentDesktopLocale().messages.restartAppHostMenu, click: () => {
         if (quitting) return
-        app.relaunch()
-        quitWithoutConfirmation()
+        restartDesktop()
       } },
     ] : [],
     { role: 'toggleDevTools', label: currentDesktopLocale().messages.toggleDevToolsMenu },
@@ -1420,6 +1624,12 @@ async function main(): Promise<void> {
   const finishQuit = (): void => {
     quitting = true
     shuttingDown = true
+    const host = backend.host
+    const settleOrders = host === undefined || backend.state.phase !== 'ready' || sessionEnding
+      ? Promise.resolve()
+      : host.finalizeQuit().catch((error: unknown) => {
+        console.error('Sprix quit: order interruption was not confirmed', error)
+      })
     updateJournal?.action('quit-requested')
     quitConfirmation.dispose()
     backgroundNotice?.dispose()
@@ -1430,11 +1640,12 @@ async function main(): Promise<void> {
     updateDialog.dispose()
     mandatoryUI?.dispose()
     void Promise.all([stopOperationReports(), Promise.resolve(mandatoryPolicy?.dispose()).then(() => policyAuth?.dispose()),
-      backend.close().then(async () => { await operationJournal?.drain(500) }, async (error: unknown) => {
+      settleOrders.then(() => backend.close()).then(async () => { await operationJournal?.drain(500) }, async (error: unknown) => {
         await operationJournal?.drain(500)
         throw error
       }),
       platformView.dispose(),
+      marketClient.dispose(),
       disposeFileDrag(),
     ].map(cleanup => cleanup.catch((error: unknown) => { console.error(error) })))
       .then(() => { app.quit() })
@@ -1507,6 +1718,9 @@ async function main(): Promise<void> {
     }).catch((error: unknown) => { console.error(error) })
   }
   automaticCheck()
+  const workspaceAccount = await marketClient.verifiedWorkspaceAccount().catch(() => undefined)
+  workspaceHome = await workspaceHomes.forAccount(workspaceAccount)
+  workspaceAccountId = workspaceAccount
   await reconcileBackend().catch(() => undefined)
   // Window lifecycle callbacks run while backend startup is pending.
   if (isQuitting()) return

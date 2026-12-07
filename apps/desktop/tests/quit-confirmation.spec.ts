@@ -49,6 +49,15 @@ describe('DesktopQuitConfirmation', () => {
     }])
   })
 
+  it('shows local and undelivered work counts in one confirmation', async () => {
+    const f = setup('darwin', async () => ({
+      activeTasks: true, scheduledTasks: false, sprixWork: { localTasks: 2, marketExecutions: 1 },
+    }))
+    f.answer(1)
+    expect(await f.confirmation.confirm()).toBe(false)
+    expect(f.shown.map(options => options.detail)).toEqual(['将停止这台电脑上的2 项本地工作和1 笔本机尚未交付的接单。'])
+  })
+
   it('shows the Windows task dialog with the application icon and plain buttons in English', async () => {
     const f = setup('win32', async () => ({ activeTasks: false, scheduledTasks: true }), 'en')
     f.answer(1)

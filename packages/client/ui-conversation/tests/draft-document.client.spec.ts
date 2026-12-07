@@ -9,7 +9,7 @@ import type { DraftReference, DraftSnapshot, Occurrence } from '../src/client/co
 import type {
   CommandClaim, DraftAttachmentId, InputTriggerController, PickOutcome, SubmitOutcome,
 } from '../src/client/contract/input.ts'
-import { parseStoredDraft, resolveDraftInput, snapshotDraft } from '../src/client/draft.ts'
+import { parseStoredDraft, rebaseDraftFileReferences, resolveDraftInput, snapshotDraft } from '../src/client/draft.ts'
 import { scanTextRefs } from '../src/client/input/decorations.ts'
 import { ReferenceChipNode } from '../src/client/input/editor/chip-node.tsx'
 import { CommandChipNode } from '../src/client/input/editor/command-chip-node.tsx'
@@ -136,6 +136,14 @@ function expectInitializationBlocked(shell: SessionInputShell): void {
 }
 
 describe('draft document values', () => {
+  it('leaves absolute file identities alone and refuses to move relative files without a known source', () => {
+    const stable = { ...file, ref: '@"/Project A/src/main.ts"', clipboardText: '@"/Project A/src/main.ts"' }
+    expect(rebaseDraftFileReferences(documentOf('Read ', stable), undefined)).toEqual(documentOf('Read ', stable))
+    expect(rebaseDraftFileReferences(documentOf('Read ', file), undefined)).toBeUndefined()
+    expect(rebaseDraftFileReferences(documentOf('Read ', file, ' from ', session), '/Project A'))
+      .toEqual(documentOf('Read ', stable, ' from ', session))
+  })
+
   it.each(['', 'plain text', 'first\nsecond\n', '\n\n', '🙂 中文 e\u0301\n第二行'])('round-trips plain text %j', (text) => {
     const expected = { text, references: [] }
     expect(resolveDraftInput(text)).toEqual(expected)

@@ -1530,8 +1530,8 @@ function renderChainResult(
   )
 }
 
-/** Root outlet: the shell's single ctx-level render entry — an unregistered 'root' is a boot-order failure, never a silent blank. */
-function RootOutlet({ ownerProps }: { ownerProps: object }) {
+/** The mounted root outlet stays subscribed while the layout registration is replaced. */
+function RootOutlet({ ownerProps, registeredAtAssembly }: { ownerProps: object; registeredAtAssembly: boolean }) {
   const host = useHost()
   useSyncExternalStore(
     fn => host.subscribe('root', fn),
@@ -1540,11 +1540,11 @@ function RootOutlet({ ownerProps }: { ownerProps: object }) {
   useLocaleRevision(host.locale)
   const entry = host.entriesOfSlot('root')[0]
   if (!entry) {
-    // Registrations exist but every one abdicated: the shadowing collapse ran
-    // dry, so the crash face replaces the tree (registered-but-broken is a
-    // crash, not the boot-order assembly failure below).
+    // Registrations exist but every one abdicated: retain the crash face.
     if (host.entriesOf('root').length > 0) return <div data-slot-error="root" />
-    throw new SlotAssemblyError("renderSlot('root') before any 'root' registration (boot order)")
+    if (!registeredAtAssembly) throw new SlotAssemblyError("renderSlot('root') before any 'root' registration (boot order)")
+    // A valid outlet can lose its registration momentarily during a rebuild.
+    return <div data-slot="root" aria-busy="true" />
   }
   // Same anchor contract as SlotOutlet: 'root' is a slot like any other, and
   // display:contents keeps the wrapper out of the shell's layout.
@@ -1581,7 +1581,7 @@ export function createSlotRenderer(): SlotRenderer {
         <HostContext.Provider value={host}>
           <RootStandardProvider>
             <ScopeProvider scope="session-maybe">
-              <RootOutlet ownerProps={ownerProps} />
+              <RootOutlet ownerProps={ownerProps} registeredAtAssembly={host.entriesOf('root').length > 0} />
             </ScopeProvider>
           </RootStandardProvider>
         </HostContext.Provider>

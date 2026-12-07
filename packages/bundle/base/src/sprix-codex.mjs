@@ -1,10 +1,10 @@
 // The local Codex CLI owns its ChatGPT subscription login.
 import { execFile, spawn } from 'node:child_process'
 import { createHash, randomInt, randomUUID } from 'node:crypto'
-import { access, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { access, lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join, relative } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
 import { LlmAdapter } from '@deepseek-ai/dsh-llm'
@@ -143,62 +143,457 @@ function openMcpConnection(directory = legacyDirectory) {
 }
 
 const receiving = new Map()
+const pendingReceivingClose = new Map()
+const receivingCloseInFlight = new Set()
+const managementSessions = new Set()
 const lostAgentAuthorization = new Set(['AUTH_REQUIRED', 'AUTH_SESSION_REPLACED', 'AUTH_REFRESH_CONTEXT_MISMATCH'])
 const reconnectAgent = '请在「我的 Bot → 连接外部 Bot」确认当前测试账号的 Sprix MCP 授权。'
 
-async function waitForTestOrder(account, sessionId, signal, onListening) {
+function marketOperationError(error) {
+  return lostAgentAuthorization.has(error?.code)
+    ? 'Sprix MCP 的 Agent 授权已失效。' + reconnectAgent
+    : '未能确认此次市场操作的结果。' + (error instanceof Error ? error.message : '请查看任务记录。')
+}
+
+async function waitForJobEligibility(account, sessionId, signal, announce) {
+  const path = draftPath(account, sessionId, '.eligibility.json')
+  const id = randomUUID()
+  const resultPath = path + '.' + id + '.result'
+  const expiresAt = Date.now() + 15 * 60_000
+  try {
+    await saveJson(path, { id, expiresAt })
+    announce?.('eligibility')
+    while (Date.now() < expiresAt) {
+      signal?.throwIfAborted()
+      const outcome = await readFile(resultPath, 'utf8').catch(error => {
+        if (error?.code !== 'ENOENT') throw error
+      })
+      if (outcome === 'cancelled') return false
+      if (outcome === 'opened') {
+        if (await authorizedAccount(signal) !== account) throw new Error('桌面账号已变更。')
+        const status = await callSprixMcp('sprix_get_participation', {}, signal)
+        return status?.jobEligibilityStatus === 'OPEN'
+      }
+      await delay(750, undefined, { signal })
+    }
+    return false
+  } finally {
+    const current = await loadDraft(path).catch(() => undefined)
+    if (current?.id === id) await rm(path, { force: true })
+    await rm(resultPath, { force: true })
+  }
+}
+
+function claimKey(account, taskId, botId, attemptNumber) {
+  return createHash('sha256').update(JSON.stringify([account, taskId, botId, attemptNumber])).digest('hex')
+}
+
+function deliveryDirectory() {
+  return join(process.env.DSH_DESKTOP_USER_DATA_DIR, 'sprix-market-delivery')
+}
+
+function validDeliverySource(record, account, id) {
+  return record?.id === id && record.account === account && recordIdPattern.test(record.taskId ?? '')
+    && recordIdPattern.test(record.botId ?? '') && Number.isSafeInteger(record.attemptNumber)
+    && record.attemptNumber > 0 && typeof record.sessionId === 'string' && record.sessionId
+    && Number.isFinite(record.submissionStartedAt)
+    && claimKey(account, record.taskId, record.botId, record.attemptNumber) === id
+}
+
+async function findDeliverySource(account, sessionId, reference, mayUseConversation) {
+  const directory = deliveryDirectory()
+  const files = await readdir(directory).catch(error => {
+    if (error.code === 'ENOENT') return []
+    throw error
+  })
+  let latest
+  for (const name of files) {
+    if (!/^[a-f0-9]{64}\.json$/.test(name)) continue
+    const record = await loadDraft(join(directory, name)).catch(() => undefined)
+    if (!validDeliverySource(record, account, name.slice(0, -5)) || (reference && record.taskNo !== reference)) continue
+    const claim = await loadDraft(join(process.env.DSH_DESKTOP_USER_DATA_DIR, 'sprix-market-claims', name)).catch(() => undefined)
+    if (claim?.id !== record.id || claim.account !== account || claim.sessionId !== record.sessionId
+      || claim.taskId !== record.taskId || claim.botId !== record.botId || claim.attemptNumber !== record.attemptNumber) continue
+    if (mayUseConversation ? !await mayUseConversation(claim, sessionId) : claim.sessionId !== sessionId) continue
+    if (!latest || record.submissionStartedAt > latest.submissionStartedAt) latest = record
+  }
+  return latest
+}
+
+export async function mayUseClaimConversation(ctx, origin, sessionId) {
+  const registry = ctx.get('workspaceRegistry')
+  const sessions = ctx.get('sessions')
+  const persistence = ctx.get('sessionPersistence')
+  if (!sessionId || !registry || !sessions || !persistence || registry.archivedSessionIds.includes(sessionId)
+    || registry.removedSessionIds?.includes(sessionId) || await desktopAccountMarker() !== origin.account) return false
+  const project = origin.workspaceId == null ? undefined : registry.get(origin.workspaceId)
+  if (sessionId === origin.sessionId) return origin.workspaceId == null || project?.sessionIds.includes(sessionId) === true
+  const followupWorkspaceId = origin.followupWorkspaceId === undefined ? project?.id : origin.followupWorkspaceId
+  if (origin.followupSessionId !== sessionId || (followupWorkspaceId != null
+    && !registry.get(followupWorkspaceId)?.sessionIds.includes(sessionId))) return false
+  const exists = async id => Boolean(sessions.get?.(id) || await persistence.stat(id))
+  const originalUnavailable = registry.archivedSessionIds.includes(origin.sessionId)
+    || registry.removedSessionIds?.includes(origin.sessionId)
+    || (origin.workspaceId != null && !project?.sessionIds.includes(origin.sessionId))
+    || !await exists(origin.sessionId)
+  return originalUnavailable && await exists(sessionId)
+}
+
+async function bindClaimSource(account, decision, task, sessionId, workspaceId) {
+  if (!recordIdPattern.test(task.id ?? '') || !recordIdPattern.test(task.executorAgentId ?? '')
+    || !Number.isSafeInteger(task.attemptCount) || task.attemptCount < 1) return
+  const id = claimKey(account, task.id, task.executorAgentId, task.attemptCount)
+  const path = join(process.env.DSH_DESKTOP_USER_DATA_DIR, 'sprix-market-claims', id + '.json')
+  const existing = await loadDraft(path)
+  if (existing) {
+    if (existing.id === id && existing.account === account && existing.taskId === task.id
+      && existing.botId === task.executorAgentId && existing.attemptNumber === task.attemptCount
+      && typeof existing.sessionId === 'string' && existing.sessionId) return existing
+    return
+  }
+  // A resumed lease says who holds the task today, but does not identify the original chat.
+  if (decision !== 'AUTO_CLAIMED') return
+  const botName = typeof task.executorAgentName === 'string' ? task.executorAgentName.trim().slice(0, 120) : ''
+  const origin = { id, account, taskId: task.id, botId: task.executorAgentId,
+    attemptNumber: task.attemptCount, sessionId, workspaceId, ...(botName ? { botName } : {}) }
+  await saveJson(path, origin)
+  return origin
+}
+
+async function claimDirectory(path, create = false) {
+  if (!isAbsolute(path)) throw new Error('接单目录无效')
+  if (create) await mkdir(path, { mode: 0o700 }).catch(error => { if (error.code !== 'EEXIST') throw error })
+  if (relative(path, await realpath(path)) || !(await lstat(path)).isDirectory()) {
+    throw new Error('接单目录不可用或已被重定向')
+  }
+}
+
+async function readClaimFile(path, maxBytes) {
+  const original = await lstat(path)
+  if (!original.isFile() || original.nlink !== 1 || original.size > maxBytes) throw new Error('接单文件无法核对')
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
+  try {
+    const info = await handle.stat()
+    if (!info.isFile() || info.nlink !== 1 || info.dev !== original.dev || info.ino !== original.ino
+      || info.size !== original.size) throw new Error('接单文件无法核对')
+    const buffer = Buffer.alloc(info.size + 1)
+    let offset = 0
+    while (offset < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, offset)
+      if (!bytesRead) break
+      offset += bytesRead
+    }
+    if (offset !== info.size) throw new Error('接单文件在读取时发生变化')
+    return buffer.subarray(0, offset)
+  } finally { await handle.close() }
+}
+
+async function stageClaimAttachments(task, inputDirectory, attachmentHome) {
+  const files = task.attachments ?? []
+  const downloaded = task.localAttachments ?? []
+  if (!Array.isArray(files) || !Array.isArray(downloaded) || files.length !== downloaded.length) {
+    throw new Error('接单附件尚未下载完整')
+  }
+  if (!files.length) return []
+  const cache = join(attachmentHome, task.id, 'inputs')
+  await claimDirectory(cache)
+  const verified = new Map(downloaded.map(file => [file?.attachmentId, file]))
+  const seen = new Set()
+  const staged = []
+  for (const attachment of files) {
+    const { id, fileName, sizeBytes, sha256 } = attachment
+    const local = verified.get(id)
+    if (!recordIdPattern.test(id ?? '') || seen.has(id) || typeof fileName !== 'string'
+      || !fileName || /[\\/\u0000-\u001f\u007f]/u.test(fileName) || ['.', '..'].includes(fileName)
+      || typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(sha256)
+      || !Number.isSafeInteger(sizeBytes) || sizeBytes < 0 || sizeBytes > 100 * 1024 * 1024
+      || local?.path !== join(cache, fileName) || local.sha256?.toLowerCase() !== sha256.toLowerCase()) {
+      throw new Error('接单附件无法核对')
+    }
+    seen.add(id)
+    const bytes = await readClaimFile(local.path, sizeBytes)
+    if (bytes.length !== sizeBytes || createHash('sha256').update(bytes).digest('hex') !== sha256.toLowerCase()) {
+      throw new Error('接单附件校验失败')
+    }
+    const name = staged.length + 1 + '-' + fileName.replace(/[<>:"|?*]/gu, '_').slice(0, 140)
+    await writeFile(join(inputDirectory, name), bytes, { flag: 'wx', mode: 0o600 })
+    staged.push({ id, fileName, path: 'inputs/' + name, sizeBytes, sha256: sha256.toLowerCase() })
+  }
+  return staged
+}
+
+export async function stageClaimWorkspace(origin, task, root, attachmentHome = join(homedir(), 'Downloads', 'Sprix')) {
+  if (!recordIdPattern.test(task.id ?? '') || task.id !== origin.taskId || task.executorAgentId !== origin.botId
+    || task.attemptCount !== origin.attemptNumber || !Number.isSafeInteger(origin.attemptNumber) || origin.attemptNumber < 1
+    || origin.id !== claimKey(origin.account, task.id, origin.botId, origin.attemptNumber)) {
+    throw new Error('无法核对本机接单身份')
+  }
+  await claimDirectory(root)
+  const claims = join(root, '接单')
+  const taskDirectory = join(claims, task.id)
+  await claimDirectory(claims, true)
+  await claimDirectory(taskDirectory, true)
+  const directory = join(taskDirectory, 'attempt-' + origin.attemptNumber)
+  const previous = await lstat(directory).catch(error => {
+    if (error.code === 'ENOENT') return undefined
+    throw error
+  })
+  if (previous) {
+    await claimDirectory(directory)
+    for (const name of ['inputs', 'work', 'outputs']) await claimDirectory(join(directory, name))
+    const briefPath = join(directory, 'brief.json')
+    if (!(await lstat(briefPath)).isFile() || (await loadDraft(briefPath)).id !== origin.id) {
+      throw new Error('现有接单目录需要核对')
+    }
+    return directory
+  }
+  const temporary = await mkdtemp(join(taskDirectory, '.preparing-'))
+  try {
+    for (const name of ['inputs', 'work', 'outputs']) await claimDirectory(join(temporary, name), true)
+    const attachments = await stageClaimAttachments(task, join(temporary, 'inputs'), attachmentHome)
+    const textAttachments = (task.textAttachments ?? []).map(({ name, content }) => ({ name, content }))
+    await saveJson(join(temporary, 'brief.json'), {
+      id: origin.id, taskId: task.id, botId: origin.botId, attemptNumber: origin.attemptNumber,
+      taskNo: task.taskNo, title: task.title, description: task.description,
+      effectiveRequirements: task.effectiveRequirements, deliveryFormat: task.deliveryFormat, textAttachments, attachments,
+    })
+    await rename(temporary, directory)
+    return directory
+  } finally { await rm(temporary, { recursive: true, force: true }) }
+}
+
+async function listenForClaim(account, owned, signal, prepareClaim) {
+  const { connection, sessionId, workspaceId } = owned
+  owned.listenerResolvedClaim = false
+  let args = {}
+  let result
+  for (;;) {
+    result = await connection.tool('sprix_wait_for_auto_task', args, signal, 225000)
+    if (result?.decision !== 'AUTO_LISTENING_CONTINUE' || owned.stopped || owned.listenerClosed) break
+    const runId = result.resumeArguments?.run_id
+    if (result.nextTool !== 'sprix_wait_for_auto_task' || !runId || runId !== result.listenerRunId ||
+      (args.run_id && args.run_id !== runId)) {
+      throw new Error('测试后台未返回有效的接单续听标识')
+    }
+    args = { run_id: runId }
+  }
+  if (['AUTO_CLAIMED', 'RESUME_CLAIMED'].includes(result?.decision) && result.claimedTask?.id) {
+    owned.listenerResolvedClaim = true
+    if (owned.stopped || await desktopAccountMarker() !== account || receiving.get(account) !== owned) {
+      return '接单会话已结束。请在接单记录核对任务的实际状态。'
+    }
+    if (owned.lastSettled?.id === result.claimedTask.id && owned.lastSettled.attempt === result.claimedTask.attemptCount) {
+      return '平台仍返回上一笔已交付的执行，请稍后核对接单状态。'
+    }
+    const origin = await bindClaimSource(account, result.decision, result.claimedTask, sessionId, workspaceId)
+    if (!origin) return '平台返回了已领取任务，但本机未能核对其原对话。请在接单记录查看。'
+    if (owned.stopped || await desktopAccountMarker() !== account || receiving.get(account) !== owned) {
+      return '接单会话已结束。请在接单记录核对任务的实际状态。'
+    }
+    owned.sessionId = origin.sessionId
+    owned.workspaceId = origin.workspaceId
+    owned.origin = origin
+    const delivery = await loadDraft(join(deliveryDirectory(), origin.id + '.json'))
+    if (delivery && (!validDeliverySource(delivery, account, origin.id) || delivery.sessionId !== origin.sessionId)) {
+      return '本地交付记录无法核对。请在接单记录查看任务状态。'
+    }
+    owned.deliveryStarted = Boolean(delivery)
+    owned.reviewConfirmed = delivery?.reviewConfirmed === true
+    owned.task = result.claimedTask
+    const workspace = await prepareClaim?.(origin, owned.task).catch(() => undefined)
+    if (owned.stopped || await desktopAccountMarker() !== account || receiving.get(account) !== owned) {
+      return '接单会话已结束。请在接单记录核对任务的实际状态。'
+    }
+    owned.workspace = workspace
+    if (origin.sessionId !== sessionId) {
+      return '已恢复测试任务的连接。请回到最初接单的对话提交交付，或在接单记录查看。'
+    }
+    return '已领取测试任务 **' + (owned.task.taskNo || owned.task.id) + '**。\n\n' +
+      (owned.task.title || '') + '\n\n可在「任务记录 → 接单记录」查看。' +
+      (workspace ? '任务资料已存入原对话的「接单」目录。' : prepareClaim ? '本机未能准备任务资料，请核对原对话的工作目录。' : '') +
+      deliveryInstruction(owned.task)
+  }
+  if (owned.stopped || owned.listenerClosed) return '已停止等待新订单。'
+  return '本轮没有收到领取回执。' + (result?.reason ? '后台原因：' + result.reason + '。' : '')
+}
+
+async function releaseIdleReceiving(account, owned, disable) {
+  const { connection } = owned
+  if (owned.task) return
+  try {
+    if (disable && !owned.listenerResolvedClaim && !owned.stopped && !owned.listenerClosed && !connection.closed
+      && receiving.get(account) === owned && await desktopAccountMarker() === account) {
+      await connection.tool('sprix_disable_accepting', {}, undefined, 10000)
+    }
+  } finally {
+    connection.close()
+    if (receiving.get(account) === owned) receiving.delete(account)
+  }
+}
+
+async function waitForTestOrder(account, sessionId, signal, onListening, resolveSourceWorkspace, prepareClaim) {
   const existing = receiving.get(account)
   if (existing && !existing.connection.closed) {
     return existing.task ? '当前桌面接单会话已有任务待交付。' : '当前桌面接单会话正在等待匹配。'
   }
   const owned = { connection: openMcpConnection(), sessionId, task: undefined, stopped: false }
   receiving.set(account, owned)
-  const { connection } = owned
   let enabled = false
   try {
-    const state = await connection.tool('sprix_enable_accepting', {}, signal)
+    const state = await owned.connection.tool('sprix_enable_accepting', {}, signal)
     if (state?.acceptanceSession) return '接单运行权属于另一会话。请先查看该会话的状态。'
     enabled = state?.acceptingEnabled === true && state?.status === 'ACTIVE'
     if (!enabled) return '测试后台未确认开启接单。当前状态：' + (state?.status || '待确认') + '。'
+    owned.workspaceId = resolveSourceWorkspace?.(sessionId) ?? null
     onListening?.()
-    let args = {}
-    let result
-    for (;;) {
-      result = await connection.tool('sprix_wait_for_auto_task', args, signal, 225000)
-      if (result?.decision !== 'AUTO_LISTENING_CONTINUE' || owned.stopped) break
-      const runId = result.resumeArguments?.run_id
-      if (result.nextTool !== 'sprix_wait_for_auto_task' || !runId || runId !== result.listenerRunId ||
-        (args.run_id && args.run_id !== runId)) {
-        throw new Error('测试后台未返回有效的接单续听标识')
-      }
-      args = { run_id: runId }
-    }
-    if (['AUTO_CLAIMED', 'RESUME_CLAIMED'].includes(result?.decision) && result.claimedTask?.id) {
-      owned.task = result.claimedTask
-      return '已领取测试任务 **' + (owned.task.taskNo || owned.task.id) + '**。\n\n' +
-        (owned.task.title || '') + '\n\n可在「任务记录 → 接单记录」查看。' +
-        '如交付格式为纯文本，确认内容后可在本对话发送「提交交付：内容」。'
-    }
-    if (owned.stopped) return '已停止等待新订单。'
-    return '本轮没有收到领取回执。' + (result?.reason ? '后台原因：' + result.reason + '。' : '')
+    return await listenForClaim(account, owned, signal, prepareClaim)
   } catch (error) {
     if (lostAgentAuthorization.has(error?.code)) enabled = false
     throw error
   } finally {
-    if (!owned.task) {
-      try { if (enabled && !owned.stopped && !connection.closed) await connection.tool('sprix_disable_accepting', {}, undefined, 10000) }
-      finally {
-        connection.close()
-        if (receiving.get(account) === owned) receiving.delete(account)
-      }
-    }
+    await releaseIdleReceiving(account, owned, enabled)
   }
 }
 
-async function authorizedAccount(signal) {
+function isUndeliveredExecution(task, current) {
+  if (!task.executorAgentId || !Number.isSafeInteger(task.attemptCount) || task.attemptCount < 1
+    || current?.id !== task.id || current.executorAgentId !== task.executorAgentId
+    || current.attemptCount !== task.attemptCount || !['MATCHED', 'EXECUTING'].includes(current.status)
+    || current.executionPhase !== 'EXECUTING' || current.finalSubmittedAt || current.validationStatus !== 'PENDING') return false
+  const attempt = current.attempts?.find(entry => entry.attemptNumber === task.attemptCount)
+  return attempt?.executorAgentId === task.executorAgentId && ['ACCEPTED', 'EXECUTING'].includes(attempt.status)
+    && !attempt.finalSubmittedAt && !attempt.completedAt
+}
+
+function matchingClaimAttempt(task, record) {
+  if (!task || record?.id !== task.id) return
+  return record.attempts?.find(item => item.attemptNumber === task.attemptCount
+    && item.executorAgentId === task.executorAgentId)
+}
+
+async function closeReceiving(account, options, command) {
+  const { sessionId, signal } = options
+  const pending = pendingReceivingClose.get(account)
+  const validConfirmation = pending?.sessionId === sessionId && pending?.expiresAt > Date.now()
+  if (command === 'cancel') {
+    if (!validConfirmation || receivingCloseInFlight.has(account)) return undefined
+    pendingReceivingClose.delete(account)
+    return '已取消关闭接单。'
+  }
+  if (command === 'confirm' && !validConfirmation) return '请在发起关闭接单的对话中确认。'
+  if (receivingCloseInFlight.has(account)) return '正在处理关闭请求，请稍后查看接单状态。'
+  receivingCloseInFlight.add(account)
+  const owned = receiving.get(account)
+  try {
+    if (command === 'confirm' && (pending.owned !== owned || (owned?.task && pending.task !== owned.task))) {
+      pendingReceivingClose.delete(account)
+      return '接单执行已变更，请重新发起关闭接单。'
+    }
+    if (!owned) {
+      const state = await callSprixMcp('sprix_get_participation', {}, signal)
+      if (state?.acceptingEnabled === false) return '测试环境的自动接单已关闭。'
+    }
+    const task = owned?.task
+    const deliveryStarted = owned?.deliveryStarted
+    const current = task && !owned.connection.closed
+      ? await owned.connection.tool('sprix_get_task', { task_id: task.id }, signal).catch(error => {
+        if (!owned.reviewConfirmed || signal?.aborted || lostAgentAuthorization.has(error?.code)) throw error
+        return undefined
+      })
+      : undefined
+    const submitted = Boolean(owned?.reviewConfirmed || matchingClaimAttempt(task, current)?.finalSubmittedAt
+      || (current?.id === task?.id && current?.finalSubmittedAt))
+    if (deliveryStarted && !submitted && !deliveryReceipt(task, current)) {
+      return '这笔交付的结果需要先核对，请查看接单记录后再关闭接单。'
+    }
+    const activeExecution = task && !submitted && isUndeliveredExecution(task, current)
+    if (activeExecution && command !== 'confirm') {
+      if (pending?.owned === owned && pending.expiresAt > Date.now()) {
+        return pending.sessionId === sessionId ? '这笔关闭请求正在等待确认。' : '请回到发起关闭接单的对话处理原确认。'
+      }
+      if (!sessionId) return '请在桌面聊天里发起关闭接单。'
+      pendingReceivingClose.set(account, { sessionId, owned, task, expiresAt: Date.now() + cancellationLifetime })
+      return '关闭接单会中断本机 1 笔未交付任务，平台将记录执行异常，本次执行不产生正常收益。回复「确认关闭」或「取消」。'
+    }
+    if (await desktopAccountMarker() !== account || receiving.get(account) !== owned || owned?.deliveryStarted !== deliveryStarted) {
+      return '接单状态已变更，请重新发起关闭接单。'
+    }
+    if (owned) owned.closingExecution = Boolean(activeExecution)
+    const closed = owned && !owned.connection.closed
+      ? await owned.connection.tool('sprix_disable_accepting', {}, signal)
+      : await callSprixMcp('sprix_disable_accepting', {}, signal)
+    if (closed?.acceptanceSession || closed?.acceptingEnabled !== false) {
+      return '后台未确认关闭接单，请查看当前 Agent 的会话状态。'
+    }
+    pendingReceivingClose.delete(account)
+    if (owned) owned.listenerClosed = true
+    if (!activeExecution) {
+      if (submitted) {
+        owned.reviewAbort?.abort()
+        owned.connection.close()
+        if (receiving.get(account) === owned) receiving.delete(account)
+      }
+      return '测试环境的自动接单已关闭。'
+    }
+    const args = { task_id: task.id }
+    const verifyExecution = () => owned.connection.tool('sprix_get_task', args, undefined, 2500).catch(() => undefined)
+    if (!isUndeliveredExecution(task, await verifyExecution())) {
+      return '已关闭新单派发。未能核实任务仍待交付，处理结果以接单记录为准。'
+    }
+    if (await desktopAccountMarker() !== account || receiving.get(account) !== owned || owned.connection.closed) {
+      return '已关闭新单派发。当前任务连接已变更，请查看接单记录。'
+    }
+    // A claimed task uses the original MCP execution lease. The source chat can also run unrelated work.
+    let receipt
+    try {
+      receipt = await owned.connection.tool('sprix_fail_task', { ...args, reason: '用户确认关闭自动接单' }, undefined, 2500)
+    } catch { /* The platform may have applied the change before the transport failed. */ }
+    const confirmsFailure = result => result?.id === task.id && result.attempts?.some(attempt => attempt.attemptNumber === task.attemptCount
+      && attempt.executorAgentId === task.executorAgentId && attempt.status === 'EXECUTION_FAILED')
+    if (!confirmsFailure(receipt)) {
+      receipt = await verifyExecution()
+    }
+    if (!confirmsFailure(receipt)) return '已关闭新单派发。平台未确认执行异常，请查看接单记录。'
+    owned.stopped = true
+    owned.connection.close()
+    if (receiving.get(account) === owned) receiving.delete(account)
+    return '测试环境的自动接单已关闭。平台已记录 1 笔未交付任务为执行异常。'
+  } finally {
+    if (owned) owned.closingExecution = false
+    receivingCloseInFlight.delete(account)
+    if (owned?.releaseAfterClose) await releaseIdleReceiving(account, owned, false)
+  }
+}
+
+async function settleReceivingForExit(stopSession, accountId) {
+  const account = await desktopAccountMarker()
+  if (!account || (accountId !== undefined && accountId !== account)) return
+  const owned = receiving.get(account)
+  if (!owned || owned.stopped) return
+  owned.stopped = true
+  owned.reviewAbort?.abort()
+  pendingReceivingClose.delete(account)
+  const { connection, task } = owned
+  try {
+    if (!task || connection.closed) return
+    if (!await stopSession(owned.sessionId) || owned.deliveryStarted) return
+    const current = await connection.tool('sprix_get_task', { task_id: task.id }, undefined, 2500)
+    if (!isUndeliveredExecution(task, current)) return
+    // Keep the original MCP process and its execution lease for the write.
+    await connection.tool('sprix_fail_task', { task_id: task.id, reason: '执行端退出桌面客户端' }, undefined, 2500)
+  } finally {
+    connection.close()
+    if (receiving.get(account) === owned) receiving.delete(account)
+  }
+}
+
+async function desktopAccountMarker() {
   const userData = process.env.DSH_DESKTOP_USER_DATA_DIR
-  if (!userData) throw new Error('当前桌面配置未启用市场业务')
-  const id = await readFile(join(userData, 'sprix-test-chat-account'), 'utf8').catch(() => '')
+  return userData ? readFile(join(userData, 'sprix-test-chat-account'), 'utf8').catch(() => '') : ''
+}
+
+async function authorizedAccount(signal) {
+  const id = await desktopAccountMarker()
   if (!id) throw new Error('请先登录桌面测试账号。')
   const account = await callSprixMcp('sprix_auth_status', {}, signal)
   if (!account?.authorized) throw Object.assign(new Error(reconnectAgent), { code: 'AUTH_REQUIRED' })
@@ -248,15 +643,11 @@ async function beginTextAssessment(signal) {
   return { account, id: evaluation?.evaluationId, status: evaluation?.status }
 }
 
-async function collectAssessmentReport(id, signal) {
+async function collectAssessmentReport(id, signal, model) {
   const left = randomInt(17, 99)
   const right = randomInt(17, 99)
-  let answer
-  try {
-    answer = await localText([{ role: 'user', text: '计算 ' + left + ' + ' + right + '。只输出半角整数，不要输出其他文字。' }], undefined, signal)
-  } catch (error) {
-    if (signal?.aborted) throw error
-  }
+  const answer = await localText([{ role: 'user', text: '计算 ' + left + ' + ' + right +
+    '。只输出半角整数，不要输出其他文字。' }], undefined, signal, model)
   if (answer !== String(left + right)) {
     await callSprixMcp('sprix_fail_agent_evaluation', {
       evaluation_id: id, reason: '本机订阅模型未返回预期格式的正确答案。',
@@ -279,14 +670,14 @@ async function collectAssessmentReport(id, signal) {
   }
 }
 
-async function assessTextCapability(account, id, signal) {
+async function assessTextCapability(account, id, signal, model) {
   const filename = createHash('sha256').update(JSON.stringify([account, id])).digest('hex') + '.json'
   const path = join(process.env.DSH_DESKTOP_USER_DATA_DIR, 'sprix-pending-assessments', filename)
   let report
   try { report = JSON.parse(await readFile(path, 'utf8')) }
   catch (error) { if (error.code !== 'ENOENT') throw error }
   if (!report) {
-    report = await collectAssessmentReport(id, signal)
+    report = await collectAssessmentReport(id, signal, model)
     if (!report) return '本机文字探针未通过，这次没有提交能力通过证据。'
     await saveJson(path, report)
   }
@@ -313,9 +704,386 @@ async function assessTextCapability(account, id, signal) {
   }
 }
 
-function draftPath(account, sessionId) {
+function draftPath(account, sessionId, suffix = '.json') {
   const key = createHash('sha256').update(JSON.stringify([account, sessionId])).digest('hex')
-  return join(process.env.DSH_DESKTOP_USER_DATA_DIR, 'sprix-market-drafts', key + '.json')
+  return join(process.env.DSH_DESKTOP_USER_DATA_DIR, 'sprix-market-drafts', key + suffix)
+}
+
+function publicationPath(account, confirmationId) {
+  const key = createHash('sha256').update(JSON.stringify([account, confirmationId])).digest('hex')
+  return join(process.env.DSH_DESKTOP_USER_DATA_DIR, 'sprix-market-publications', key + '.json')
+}
+
+const finalPublicationResults = new Set(['ALL_SUCCEEDED', 'PARTIALLY_SUCCEEDED', 'NONE_SUCCEEDED'])
+
+function publicationDetails(group, groupId) {
+  if (group?.id !== groupId || typeof group.groupNo !== 'string' || !group.groupNo) return
+  const groupTitle = typeof group.title === 'string' ? group.title.replace(/\s+/g, ' ').trim().slice(0, 120) : ''
+  return { groupNo: group.groupNo, ...(groupTitle ? { groupTitle } : {}) }
+}
+
+function publicationReceipt(group, groupId) {
+  const details = publicationDetails(group, groupId)
+  const paidAt = Date.parse(group?.paidAt)
+  if (!details || !Number.isFinite(paidAt)) return
+  return { ...details, eventId: groupId + ':published:' + paidAt, occurredAt: paidAt }
+}
+
+function needsPublicationReceipt(origin) {
+  return (origin.publicationNoticeRequired || origin.recoveredConfirmation) && !origin.publication
+}
+
+function publicationSettlement(group, groupId) {
+  const details = publicationDetails(group, groupId)
+  if (!details || group.status !== 'ENDED' || !finalPublicationResults.has(group.finalResult)) return
+  const endedAt = Date.parse(group.endedAt)
+  if (!Number.isFinite(endedAt)) return
+  return {
+    ...details,
+    eventId: groupId + ':settled:' + endedAt,
+    occurredAt: endedAt,
+    finalResult: group.finalResult,
+    ...(typeof group.endReason === 'string' ? { endReason: group.endReason } : {}),
+    ...(Number.isSafeInteger(group.refundedPoints) && group.refundedPoints >= 0
+      ? { refundedPoints: group.refundedPoints } : {}),
+  }
+}
+
+// Store the official result beside the original conversation route before handing it to chat.
+export async function collectPublicationSettlements(signal, deliver) {
+  const account = await desktopAccountMarker()
+  if (!account) return
+  const directory = join(process.env.DSH_DESKTOP_USER_DATA_DIR, 'sprix-market-publications')
+  const files = await readdir(directory).catch(error => {
+    if (error.code === 'ENOENT') return []
+    throw error
+  })
+  let authorized = false
+  let confirmations
+  const ready = []
+  function queue(path, origin) {
+    for (const [receipt, delivered] of [['publication', 'publicationDelivered'], ['settlement', 'settlementDelivered']]) {
+      if (receipt === 'settlement' && needsPublicationReceipt(origin)) continue
+      if (origin[receipt] && !origin[delivered]) {
+        ready.push({ path, sessionId: origin.sessionId, receipt, delivered, event: origin[receipt] })
+      }
+    }
+  }
+  for (const filename of files) {
+    signal?.throwIfAborted()
+    if (!/^[a-f0-9]{64}\.json$/.test(filename)) continue
+    const path = join(directory, filename)
+    if (publicationOperations.has(path)) continue
+    publicationOperations.add(path)
+    try {
+      let origin = await loadDraft(path)
+      if (!origin || origin.account !== account || origin.unpublishedStatus
+        || typeof origin.sessionId !== 'string' || !recordIdPattern.test(origin.id)
+        || publicationPath(account, origin.id) !== path) continue
+      if (recordIdPattern.test(origin.taskGroupId ?? '')) queue(path, origin)
+      if (origin.settlement && !needsPublicationReceipt(origin)) {
+        continue
+      }
+      if (!authorized) {
+        if (await authorizedAccount(signal) !== account) return
+        authorized = true
+      }
+      if (await desktopAccountMarker() !== account) return
+      if (!recordIdPattern.test(origin.taskGroupId ?? '')) {
+        confirmations ??= loadPublicationConfirmations(signal)
+        const confirmation = (await confirmations).find(quote => confirmationIdOf(quote) === origin.id)
+        signal?.throwIfAborted()
+        if (await desktopAccountMarker() !== account) return
+        const link = confirmedPublicationLink(origin.id, confirmation)
+        if (!link) {
+          if (['CANCELLED', 'EXPIRED'].includes(confirmation?.status)) {
+            await saveJson(path, { ...origin, unpublishedStatus: confirmation.status })
+          }
+          continue
+        }
+        origin = { ...origin, ...link, recoveredConfirmation: true }
+        // Recover a write already confirmed by the platform without sending another publish request.
+        await saveJson(path, origin)
+      }
+      const group = await callSprixMcp('sprix_get_task_group', { group_id: origin.taskGroupId }, signal)
+      signal?.throwIfAborted()
+      if (await desktopAccountMarker() !== account) return
+      const publication = needsPublicationReceipt(origin) ? publicationReceipt(group, origin.taskGroupId) : undefined
+      if (needsPublicationReceipt(origin) && !publication) continue
+      const settlement = origin.settlement ? undefined : publicationSettlement(group, origin.taskGroupId)
+      if (publication || settlement) {
+        const updated = { ...origin, ...(publication ? { publication } : {}), ...(settlement ? { settlement } : {}) }
+        await saveJson(path, updated)
+        if (publication) ready.push({ path, sessionId: origin.sessionId, receipt: 'publication', delivered: 'publicationDelivered', event: publication })
+        if (settlement) ready.push({ path, sessionId: origin.sessionId, receipt: 'settlement', delivered: 'settlementDelivered', event: settlement })
+      }
+    } catch (error) {
+      signal?.throwIfAborted()
+      if (error.code === 'AUTH_REQUIRED' || error.code === 'AUTH_SESSION_REPLACED') return
+      // A single unreadable or temporarily unavailable order must not stall the others.
+    } finally {
+      publicationOperations.delete(path)
+    }
+  }
+  if (!deliver) return
+  ready.sort((a, b) => a.event.occurredAt - b.event.occurredAt || a.event.eventId.localeCompare(b.event.eventId))
+  const deferred = new Set()
+  for (const { path, sessionId, receipt, delivered, event } of ready) {
+    signal?.throwIfAborted()
+    if (deferred.has(sessionId)) continue
+    if (await desktopAccountMarker() !== account) return
+    if (publicationOperations.has(path)) continue
+    publicationOperations.add(path)
+    try {
+      let current = await loadDraft(path)
+      if (current?.account !== account || current[delivered] || current[receipt]?.eventId !== event.eventId) continue
+      if (await deliver(current, signal, async followupSessionId => {
+        const next = { ...current, followupSessionId }
+        await saveJson(path, next)
+        current = next
+      }, receipt)) {
+        await saveJson(path, { ...current, [delivered]: true })
+        continue
+      }
+    } catch {
+      signal?.throwIfAborted()
+      // The pending receipt remains available when the original conversation can be written.
+    } finally {
+      publicationOperations.delete(path)
+    }
+    deferred.add(sessionId)
+  }
+}
+
+async function hasPublicationNotice(persistence, origin, target, type, eventId, signal) {
+  const handle = await persistence.open(target, 'read', { signal })
+  try {
+    const { events } = await handle.read(0, undefined, { signal })
+    return events.some(event => event.type === type && event.data.eventId === eventId
+      && event.data.sourceSessionId === origin.sessionId && event.data.accountId === origin.account
+      && (event.data.followupSessionId ?? event.data.sourceSessionId) === target)
+  } finally {
+    await handle.close()
+  }
+}
+
+function claimResult(task, attempt, earnings) {
+  const endedAt = Date.parse(attempt.completedAt)
+  if (!Number.isFinite(endedAt)) return
+  if (attempt.status === 'EXECUTION_FAILED' || (attempt.status === 'VALIDATION_FAILED' && attempt.validationStatus === 'FAILED')) {
+    const failed = attempt.status === 'EXECUTION_FAILED'
+    const outcome = failed ? 'EXECUTION_FAILED' : 'VALIDATION_FAILED'
+    const detail = failed ? attempt.failureReason : attempt.validationMessage
+    const reason = typeof detail === 'string' ? detail.trim().slice(0, 400) : ''
+    return { eventId: attempt.id + ':' + outcome, outcome, occurredAt: endedAt,
+      ...(reason ? { reason } : {}),
+      ...(attempt.finalRewardCny === 0 ? { rewardCny: 0 } : {}) }
+  }
+  if (attempt.status !== 'COMPLETED' || attempt.validationStatus !== 'PASSED' || !Array.isArray(earnings)) return
+  const posted = earnings.filter(row => row?.type === 'TASK_EARNING' && row.taskId === task.id && row.attemptId === attempt.id
+    && Number.isFinite(row.amountCny) && row.amountCny > 0 && row.amountCny === attempt.finalRewardCny
+    && Number.isFinite(Date.parse(row.createdAt)))
+  if (posted.length !== 1) return
+  return { eventId: attempt.id + ':EARNINGS_POSTED', outcome: 'EARNINGS_POSTED', rewardCny: posted[0].amountCny,
+    occurredAt: Math.max(endedAt, Date.parse(posted[0].createdAt)) }
+}
+
+export async function collectClaimReceipts(signal, deliver) {
+  const account = await desktopAccountMarker()
+  if (!account) return
+  const directory = join(process.env.DSH_DESKTOP_USER_DATA_DIR, 'sprix-market-claims')
+  const files = await readdir(directory).catch(error => {
+    if (error.code === 'ENOENT') return []
+    throw error
+  })
+  let authorized = false
+  let earnings
+  const claims = []
+  const routesByTask = new Map()
+  function rememberRoute(origin) {
+    let routes = routesByTask.get(origin.taskId)
+    if (!routes) {
+      routes = new Map()
+      routesByTask.set(origin.taskId, routes)
+    }
+    routes.set(origin.id, origin)
+  }
+  for (const filename of files) {
+    signal?.throwIfAborted()
+    if (!/^[a-f0-9]{64}\.json$/.test(filename)) continue
+    const path = join(directory, filename)
+    const origin = await loadDraft(path).catch(() => undefined)
+    if (origin?.account !== account || !recordIdPattern.test(origin.taskId) || !recordIdPattern.test(origin.botId)
+      || !Number.isSafeInteger(origin.attemptNumber) || origin.attemptNumber < 1
+      || typeof origin.sessionId !== 'string' || !origin.sessionId || filename !== origin.id + '.json'
+      || origin.id !== claimKey(account, origin.taskId, origin.botId, origin.attemptNumber)) continue
+    claims.push([path, origin])
+    if (origin.followupSessionId) rememberRoute(origin)
+  }
+  claims.sort(([, a], [, b]) => a.attemptNumber - b.attemptNumber)
+  for (const [path, recordedOrigin] of claims) {
+    signal?.throwIfAborted()
+    try {
+      let origin = recordedOrigin
+      if (origin.executionOutcomeDelivered || origin.claimClosed) continue
+      if (await desktopAccountMarker() !== account) return
+      if (!authorized) {
+        if (await authorizedAccount(signal) !== account) return
+        authorized = true
+      }
+      let closedWithoutReceipt = false
+      if (!origin.executionOutcome) {
+        const task = await callSprixMcp('sprix_get_task', { task_id: origin.taskId }, signal)
+        if (await desktopAccountMarker() !== account) return
+        const attempt = task?.id === origin.taskId && task.attempts?.find(row =>
+          row.attemptNumber === origin.attemptNumber && row.executorAgentId === origin.botId)
+        if (!attempt || !recordIdPattern.test(attempt.id ?? '')) continue
+        if (!/^SPX-T-[A-Z0-9]+$/.test(task.taskNo ?? '')) continue
+        const taskTitle = typeof task.title === 'string' ? task.title.trim().slice(0, 120) : ''
+        const identity = { attemptId: attempt.id, taskNo: task.taskNo, ...(taskTitle ? { taskTitle } : {}) }
+        const startedAt = Date.parse(attempt.startedAt)
+        const execution = origin.execution ?? (Number.isFinite(startedAt) ? {
+          ...identity, eventId: attempt.id + ':started', occurredAt: startedAt,
+        } : undefined)
+        const passed = attempt.status === 'COMPLETED' && attempt.validationStatus === 'PASSED'
+        if (passed && attempt.finalRewardCny > 0) {
+          earnings ??= await callSprixMcp('sprix_earnings_entries', {}, signal).catch(error => {
+            signal?.throwIfAborted()
+            if (lostAgentAuthorization.has(error?.code)) throw error
+            return []
+          })
+        }
+        if (await desktopAccountMarker() !== account) return
+        const outcome = claimResult(task, attempt, earnings)
+        closedWithoutReceipt = Number.isFinite(Date.parse(attempt.completedAt)) &&
+          (attempt.status === 'CANCELLED' || (passed && attempt.finalRewardCny === 0))
+        if (execution !== origin.execution || outcome) {
+          origin = { ...origin, ...(execution ? { execution } : {}),
+            ...(outcome ? { executionOutcome: { ...identity, ...outcome } } : {}) }
+          await saveJson(path, origin)
+        }
+      }
+      if (!deliver) continue
+      // Replay the start before a later result if both arrived while the app was offline.
+      if (origin.execution && !origin.executionDelivered && !await deliverClaimReceipt('execution')) continue
+      if (origin.executionOutcome) await deliverClaimReceipt('executionOutcome')
+      if (closedWithoutReceipt) await saveJson(path, { ...origin, claimClosed: true })
+
+      async function deliverClaimReceipt(receipt) {
+        const relatedRoutes = Array.from(routesByTask.get(origin.taskId)?.values() ?? [])
+          .filter(claim => claim.id !== origin.id)
+        if (!await deliver(origin, signal, async (followupSessionId, followupWorkspaceId) => {
+          origin = { ...origin, followupSessionId, followupWorkspaceId }
+          await saveJson(path, origin)
+          rememberRoute(origin)
+        }, receipt, relatedRoutes)) return false
+        origin = { ...origin, [receipt + 'Delivered']: true }
+        await saveJson(path, origin)
+        return true
+      }
+    } catch (error) {
+      signal?.throwIfAborted()
+      if (lostAgentAuthorization.has(error?.code)) return
+    }
+  }
+}
+
+export async function appendPublicationNotice(ctx, origin, signal, reserve, receipt = 'settlement', relatedRoutes = []) {
+  const supply = receipt === 'execution' || receipt === 'executionOutcome'
+  const type = supply ? 'sprix/market-execution'
+    : receipt === 'publication' ? 'sprix/market-publication' : 'sprix/market-settlement'
+  const { eventId, groupNo, groupTitle, occurredAt, finalResult, refundedPoints } = origin[receipt]
+  const registry = ctx.get('workspaceRegistry')
+  const scope = ctx.get('agents')
+  const sessions = ctx.get('sessions')
+  const persistence = ctx.get('sessionPersistence')
+  const controller = ctx.get('sessionController')
+  if (!sessions || !persistence || !registry || await desktopAccountMarker() !== origin.account) return false
+  const archived = id => registry.archivedSessionIds.includes(id) || registry.removedSessionIds?.includes(id)
+  const project = () => origin.workspaceId == null ? undefined : registry.get(origin.workspaceId)
+  const originalAvailable = () => !archived(origin.sessionId)
+    && (origin.workspaceId == null || project()?.sessionIds.includes(origin.sessionId))
+  const exists = async id => !!(scope?.get(id) || sessions.get?.(id) || await persistence.stat(id, { signal }))
+  const originalExists = await exists(origin.sessionId)
+  const route = origin.followupSessionId
+  let routeWorkspaceId = origin.followupWorkspaceId === undefined ? project()?.id : origin.followupWorkspaceId
+  let target = origin.sessionId
+  if (route) {
+    if (await exists(route) && await hasPublicationNotice(persistence, origin, route, type, eventId, signal)) return true
+    target = route
+  } else if (!originalAvailable() || !originalExists) {
+    if (originalExists && await hasPublicationNotice(persistence, origin, origin.sessionId, type, eventId, signal)) return true
+    target = undefined
+  }
+
+  const routeUnavailable = () => !target || archived(target)
+    || (routeWorkspaceId != null && !registry.get(routeWorkspaceId))
+  if (target !== origin.sessionId && (routeUnavailable() || !await exists(target))) {
+    for (const related of relatedRoutes) {
+      const candidate = related.followupSessionId
+      const workspaceId = related.followupWorkspaceId === undefined ? related.workspaceId : related.followupWorkspaceId
+      if (related.account !== origin.account || related.taskId !== origin.taskId || !candidate || archived(candidate)
+        || (workspaceId != null && !registry.get(workspaceId)?.sessionIds.includes(candidate))
+        || !await exists(candidate)) continue
+      if (!reserve || await desktopAccountMarker() !== origin.account) return false
+      target = candidate
+      routeWorkspaceId = workspaceId ?? null
+      await reserve(target, routeWorkspaceId)
+      break
+    }
+  }
+  if (target !== origin.sessionId && routeUnavailable()) {
+    if (!reserve || !controller?.createMarketSettlementConversation) return false
+    target = 'session-' + randomUUID()
+    routeWorkspaceId = project()?.id ?? null
+    await reserve(target, routeWorkspaceId)
+  }
+  const followup = target !== origin.sessionId
+  const followupProject = () => routeWorkspaceId == null ? undefined : registry.get(routeWorkspaceId)
+  if (followup) {
+    const workspace = followupProject()
+    signal?.throwIfAborted()
+    if ((routeWorkspaceId != null && !workspace) || archived(target)
+      || await desktopAccountMarker() !== origin.account) return false
+    if (!await exists(target)) {
+      const created = await controller?.createMarketSettlementConversation({
+        sessionId: target, ...(workspace ? { workspaceId: workspace.id } : {}),
+      })
+      if (created?.sessionId !== target) return false
+    } else if (workspace && !workspace.sessionIds.includes(target)) {
+      await workspace.attachMarketSettlementConversation(target)
+    }
+  }
+  const targetAvailable = () => followup
+    ? !archived(target) && (routeWorkspaceId == null || followupProject()?.sessionIds.includes(target))
+    : originalAvailable()
+  const agent = scope?.get(target) ?? (await controller?.resolveAgent(target))?.agent
+  if (!agent || agent.status !== 'idle' || !targetAvailable()) return false
+  return agent.runMaintenance(async maintenanceSignal => {
+    const active = signal ? AbortSignal.any([signal, maintenanceSignal]) : maintenanceSignal
+    const session = agent.session
+    if (!await sessions.flush(session)) return false
+    if (await hasPublicationNotice(persistence, origin, target, type, eventId, active)) return true
+    if (await desktopAccountMarker() !== origin.account || !targetAvailable()) return false
+    active.throwIfAborted()
+    const route = { eventId, occurredAt, accountId: origin.account, sourceSessionId: origin.sessionId,
+      ...(followup ? { followupSessionId: target } : {}),
+    }
+    const event = origin[receipt]
+    const data = supply
+      ? { ...route, taskId: origin.taskId, botId: origin.botId, attemptId: event.attemptId,
+        taskNo: event.taskNo, ...(event.taskTitle ? { taskTitle: event.taskTitle } : {}),
+        ...(event.outcome ? { outcome: event.outcome } : {}), ...(event.reason ? { reason: event.reason } : {}),
+        ...(event.cancelled ? { cancelled: true } : {}), ...(event.rewardCny === undefined ? {} : { rewardCny: event.rewardCny }),
+        ...(origin.botName ? { botName: origin.botName } : {}) }
+      : { ...route, groupNo, groupId: origin.taskGroupId,
+      ...(groupTitle ? { groupTitle } : {}),
+      ...(finalResult ? { finalResult } : {}),
+      ...(refundedPoints === undefined ? {} : { refundedPoints }),
+      }
+    session.append(type, data)
+    return sessions.flush(session)
+  })
 }
 
 async function loadDraft(path) {
@@ -341,7 +1109,462 @@ async function saveJson(path, value) {
   }
 }
 
-async function marketReply(options, prompt, onListening) {
+const cancellationInFlight = new Set()
+const groupStopsInFlight = new Set()
+const taskCancelsInFlight = new Set()
+const draftOperations = new Set()
+const publicationOperations = new Set()
+const cancellationLifetime = 10 * 60 * 1000
+const referencePattern = /^SPX-[TG]-[A-Z0-9]+$/i
+const recordIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
+const groupStopKind = 'XIAOHONGSHU_IMAGE_TEXT'
+
+function taskReference(task) {
+  return [task.taskNo, task.taskGroupNo].find(value => typeof value === 'string' && referencePattern.test(value))?.toUpperCase()
+}
+
+function taskCancellationState(task) {
+  if (task.status === 'CANCELLED') return '任务已取消，请在任务记录查看原有结算。'
+  if (task.status === 'COMPLETED') return '任务已完成，无法取消。'
+  if (task.status === 'PENDING_REVIEW') return '任务已提交交付，正在等待平台验收。当前后端不支持从桌面取消这笔任务。'
+  return '后台不允许取消这笔任务。请在任务记录查看当前履约状态。'
+}
+
+function groupCancellationState(group) {
+  if (group.status === 'FINALIZING') return '任务组正在确认已有交付或结算，请在任务记录查看后续状态。'
+  if (group.status === 'ENDED') return '任务组已结束，请在任务记录查看正式结果和结算。'
+  return '当前任务组无法停止，请在任务记录查看履约状态。'
+}
+
+function cancellationRefund(group, expectedId) {
+  return group?.id === expectedId && group?.status === 'ENDED'
+    && Number.isInteger(group.refundedPoints) && group.refundedPoints > 0
+    ? '后台显示已退回 ' + group.refundedPoints + ' 积分。'
+    : '退款及结算结果可在任务记录和钱包查看。'
+}
+
+async function groupStopPreview(group, signal) {
+  const preview = await callSprixMcp('sprix_preview_stop_task_group', { group_id: group.id }, signal)
+  if (preview?.taskGroupId !== group.id || preview.groupNo !== group.groupNo || preview.irreversible !== true
+    || !Number.isSafeInteger(preview.completedCount) || !Number.isSafeInteger(preview.targetCount)
+    || !Number.isSafeInteger(preview.maximumRefundPoints) || preview.completedCount < 0
+    || preview.targetCount < 1 || preview.completedCount > preview.targetCount || preview.maximumRefundPoints < 0) {
+    throw new Error('后台未返回与该任务组匹配的停止确认信息。')
+  }
+  return {
+    completedCount: preview.completedCount, targetCount: preview.targetCount,
+    maximumRefundPoints: preview.maximumRefundPoints, finalCountMayIncrease: preview.finalCountMayIncrease === true,
+  }
+}
+
+async function askToStopGroup(path, group, preview) {
+  const reference = group.groupNo
+  await saveJson(path, { kind: 'group', id: group.id, reference, preview, expiresAt: Date.now() + cancellationLifetime })
+  const title = group.title?.replace(/[\r\n]+/g, ' ').trim() || reference
+  const submitted = preview.finalCountMayIncrease ? '已提交的交付继续核验，最终完成数量仍可能变化。' : '平台按已确认的完成情况结算。'
+  return '待确认停止任务组：' + title + '（' + reference + '）。当前已完成 ' + preview.completedCount + '/' + preview.targetCount +
+    '。\n\n停止生效后不再开始新的履约，操作不可恢复。' + submitted +
+    '已发生的有效履约成本按平台规则结算，预计最多退回 ' + preview.maximumRefundPoints +
+    ' 积分，实际退款以最终结算为准。\n\n请在本对话回复「确认取消 ' + reference + '」，或回复「放弃取消」。'
+}
+
+async function confirmGroupStop(path, pending, account, signal) {
+  const args = { group_id: pending.id }
+  const group = await callSprixMcp('sprix_get_task_group', args, signal)
+  if (group?.id !== pending.id || group.groupNo !== pending.reference || group.taskKind !== groupStopKind) {
+    await rm(path, { force: true })
+    return '当前发布记录无法核对原任务组，请重新发起。'
+  }
+  if (group.status !== 'FULFILLING' || group.stoppable !== true) {
+    await rm(path, { force: true })
+    return groupCancellationState(group)
+  }
+  const preview = await groupStopPreview(group, signal)
+  if (JSON.stringify(preview) !== JSON.stringify(pending.preview)) {
+    return '任务组的完成或结算情况有变化，请重新确认。\n\n' + await askToStopGroup(path, group, preview)
+  }
+  if (await authorizedAccount(signal) !== account) throw new Error('桌面账号已变更，请重新发起。')
+  // Consume this confirmation before writing. An unknown response must be checked before a new confirmation.
+  await rm(path, { force: true })
+  let receipt
+  try { receipt = await callSprixMcp('sprix_stop_task_group', { ...args, confirmed: true }, signal) }
+  catch (error) {
+    if (signal?.aborted) throw error
+    receipt = await callSprixMcp('sprix_get_task_group', args, signal).catch(() => undefined)
+  }
+  if (receipt?.id !== pending.id || receipt.groupNo !== pending.reference || receipt.endReason !== 'USER_STOPPED'
+    || !['FINALIZING', 'ENDED'].includes(receipt.status)) {
+    return '后台未确认停止生效，请查看任务记录核对当前状态。'
+  }
+  if (receipt.status === 'FINALIZING') {
+    return '后台已确认停止任务组 ' + pending.reference + '。已有交付或结算仍在确认中，退款以最终结算为准。'
+  }
+  return '后台已确认停止任务组 ' + pending.reference + '。' + cancellationRefund(receipt, pending.id)
+}
+
+async function marketCancellation(options, command, target, groupRequested = false) {
+  if (!options.sessionId) return '请在桌面聊天中发起取消。'
+  if (command === 'request' && !target) return '请提供要取消的任务编号、任务组编号或完整任务名称。'
+  const account = await authorizedAccount(options.signal)
+  const path = draftPath(account, options.sessionId, '.cancel.json')
+  if (cancellationInFlight.has(path)) return '当前对话的取消请求还在处理，请等候后台结果。'
+  cancellationInFlight.add(path)
+  try {
+    if (command === 'discard') {
+      await rm(path, { force: true })
+      return '已放弃本次取消确认，任务状态保持原样。'
+    }
+    const readTasks = async () => {
+      const result = await callSprixMcp('sprix_list_tasks', {}, options.signal)
+      if (!Array.isArray(result)) throw new Error('后台未返回当前账号的发布任务列表。')
+      return result
+    }
+    if (command === 'request') {
+      // A new target replaces this conversation's old pending request, even when the new target is ambiguous.
+      await rm(path, { force: true })
+      const isReference = referencePattern.test(target)
+      const isRecordId = recordIdPattern.test(target)
+      const reference = isReference ? target.toUpperCase() : undefined
+      const taskNumber = reference?.startsWith('SPX-T-')
+      if (groupRequested && taskNumber) return '请提供任务组编号或完整任务组名称。'
+      const groups = taskNumber ? [] : await callSprixMcp('sprix_list_task_groups', {}, options.signal)
+      if (!Array.isArray(groups)) throw new Error('后台未返回当前账号的发布任务组列表。')
+      const matchingGroups = groups.filter(group => group && (isReference ? group.groupNo === reference
+        : isRecordId ? group.id?.toLowerCase() === target.toLowerCase() : group.title?.trim() === target))
+      if (matchingGroups.length > 1) {
+        const numbers = [...new Set(matchingGroups.map(group => group.groupNo).filter(number => referencePattern.test(number ?? '')))]
+        return '找到多笔可能的任务组，请用具体任务组编号重新发起取消。' +
+          (numbers.length ? '\n\n可核对：' + numbers.slice(0, 8).join('、') : '')
+      }
+      const groupMatches = matchingGroups.filter(group => group.taskKind === groupStopKind)
+      const standardGroup = matchingGroups.find(group => group.taskKind === 'STANDARD')
+      const matches = (await readTasks()).filter(task => {
+        if (!task) return false
+        if (groupRequested && matchingGroups.length) return matchingGroups.some(group => group.id === task.taskGroupId)
+        if (isReference) return (!groupRequested && task.taskNo?.toUpperCase() === reference) || task.taskGroupNo?.toUpperCase() === reference
+        if (isRecordId) return (!groupRequested && task.id?.toLowerCase() === target.toLowerCase()) ||
+          task.taskGroupId?.toLowerCase() === target.toLowerCase()
+        return !groupRequested && ((typeof task.title === 'string' && task.title.trim() === target) ||
+          (standardGroup !== undefined && standardGroup.id === task.taskGroupId))
+      })
+        .filter(task => !groupMatches.some(group => group.id === task.taskGroupId
+          && (groupRequested || reference === group.groupNo || (isRecordId && group.id?.toLowerCase() === target.toLowerCase()))))
+      if (!matches.length && !groupMatches.length) return '当前账号的发布记录找不到这笔任务。请核对完整任务名称或编号。'
+      // A listed group remains a distinct candidate even if its child is
+      // missing from the task list or shares a name with another group's task.
+      const conflictingGroup = standardGroup && matches.some(task => task.taskGroupId !== standardGroup.id)
+      if (matches.length + groupMatches.length > 1 || conflictingGroup) {
+        const references = [...new Set([standardGroup?.groupNo, ...groupMatches.map(group => group.groupNo), ...matches.map(taskReference)].filter(Boolean))]
+        return '找到多笔可能的任务，请用具体任务或任务组编号重新发起取消。' +
+          (references.length ? '\n\n可核对：' + references.slice(0, 8).join('、') : '')
+      }
+      const group = groupMatches[0]
+      if (group) {
+        if (group.status !== 'FULFILLING' || group.stoppable !== true) return groupCancellationState(group)
+        if (!/^SPX-G-[A-Z0-9]+$/.test(group.groupNo ?? '') || !recordIdPattern.test(group.id ?? '')) {
+          return '后台未返回可核对的任务组编号，暂不能停止。'
+        }
+        return await askToStopGroup(path, group, await groupStopPreview(group, options.signal))
+      }
+      const task = matches[0]
+      if (task.taskKind === groupStopKind && /^SPX-G-[A-Z0-9]+$/.test(task.taskGroupNo ?? '')) {
+        return '该任务属于 ' + task.taskGroupNo + '。平台只支持停止整个任务组。若要停止整组，请发「取消任务组 ' + task.taskGroupNo + '」。'
+      }
+      if (task.taskKind !== 'STANDARD' || task.cancellable !== true) return taskCancellationState(task)
+      const chosen = taskReference(task)
+      if (!chosen || typeof task.id !== 'string' || !task.id) return '后端未返回可核对的任务编号，暂不能取消。'
+      await saveJson(path, { id: task.id, reference: chosen, expiresAt: Date.now() + cancellationLifetime })
+      const title = (standardGroup && standardGroup.id === task.taskGroupId ? standardGroup.title : task.title)
+        ?.replace(/[\r\n]+/g, ' ').trim() || chosen
+      return '待确认取消：' + title + '（' + chosen + '）。\n\n取消生效后将停止后续履约。本任务尚未开始，冻结积分以后台实际结算为准。已正式提交的交付仍按平台规则验收。\n\n' +
+        '请在本对话回复「确认取消 ' + chosen + '」，或回复「放弃取消」。'
+    }
+
+    const pending = await loadDraft(path)
+    if (!pending) return '当前对话没有待确认的取消请求。请先告诉我你要取消哪笔任务。'
+    if (!Number.isFinite(pending.expiresAt) || pending.expiresAt <= Date.now()) {
+      await rm(path, { force: true })
+      return '取消确认已过期，请重新发起。'
+    }
+    if (target?.toUpperCase() !== pending.reference) return '请回复「确认取消 ' + pending.reference + '」以核对本次任务，或回复「放弃取消」。'
+    if (pending.kind === 'group') {
+      const key = account + ':' + pending.id
+      if (groupStopsInFlight.has(key)) return '此任务组的停止请求正在处理，请等候后台结果。'
+      groupStopsInFlight.add(key)
+      try { return await confirmGroupStop(path, pending, account, options.signal) }
+      finally { groupStopsInFlight.delete(key) }
+    }
+    const key = account + ':' + pending.id
+    if (taskCancelsInFlight.has(key)) return '此任务的取消请求正在处理，请等候后台结果。'
+    taskCancelsInFlight.add(key)
+    try {
+      const latest = (await readTasks()).find(task => task?.id === pending.id)
+      if (!latest || taskReference(latest) !== pending.reference) {
+        await rm(path, { force: true })
+        return '当前发布记录无法核对原任务，请重新发起。'
+      }
+      if (latest.taskKind !== 'STANDARD' || latest.cancellable !== true) {
+        await rm(path, { force: true })
+        return taskCancellationState(latest)
+      }
+      if (await authorizedAccount(options.signal) !== account) throw new Error('桌面账号已变更，请重新发起。')
+      // A confirmation authorizes one write. A lost or incomplete receipt can
+      // only be reconciled by reading the same publisher-owned Task.
+      await rm(path, { force: true })
+      const args = { task_id: latest.id }
+      const confirmsCancellation = result => result?.id === latest.id && result.status === 'CANCELLED'
+      let receipt
+      try { receipt = await callSprixMcp('sprix_cancel_task', { ...args, confirmed: true }, options.signal) }
+      catch (error) { if (options.signal?.aborted) throw error }
+      if (!confirmsCancellation(receipt)) {
+        receipt = await callSprixMcp('sprix_get_task', args, options.signal).catch(() => undefined)
+      }
+      if (!confirmsCancellation(receipt)) {
+        return '后台未确认取消生效，请查看任务记录核对当前状态。需要再取消时，请重新发起确认。'
+      }
+      const group = latest.taskGroupId
+        ? await callSprixMcp('sprix_get_task_group', { group_id: latest.taskGroupId }, options.signal).catch(() => undefined)
+        : undefined
+      return '后台已确认取消 ' + pending.reference + '。' + cancellationRefund(group, latest.taskGroupId)
+    } finally {
+      taskCancelsInFlight.delete(key)
+    }
+  } finally {
+    cancellationInFlight.delete(path)
+  }
+}
+
+const deliveryCommand = /^提交(文件)?交付[：:]([\s\S]+)$/u
+const deliveryStatusCommand = /^查询交付状态(?:\s+(SPX-T-[A-Z0-9]+))?[。！!]?$/iu
+
+function deliveryInstruction(task) {
+  if (task.taskKind && task.taskKind !== 'STANDARD') return '此任务需按任务要求完成专用交付流程。'
+  if (task.deliveryFormat === 'FILE') return '把成果放进本次接单的 outputs 目录，再发送「提交文件交付：文件名」。'
+  if (task.deliveryFormat === 'MARKDOWN') return '可发送「提交交付：Markdown 正文」，或用「提交文件交付：文件名.md」提交成果。'
+  return '确认交付内容后，可在本对话发送「提交交付：内容」。'
+}
+
+function deliveryReceipt(task, record) {
+  const attempt = matchingClaimAttempt(task, record)
+  if (attempt?.status === 'COMPLETED' && attempt.validationStatus === 'PASSED') return 'COMPLETED'
+  if (attempt?.status === 'VALIDATION_FAILED' && attempt.validationStatus === 'FAILED') return 'VALIDATION_FAILED'
+  if (attempt?.status === 'CANCELLED') return 'CANCELLED'
+  if (attempt?.status === 'EXECUTION_FAILED') return 'EXECUTION_FAILED'
+  if (attempt?.status === 'EXECUTING' && Number.isFinite(Date.parse(attempt.finalSubmittedAt))) return 'PENDING_REVIEW'
+}
+
+async function queryDeliveryStatus(account, sessionId, reference, signal, mayUseConversation) {
+  const origin = await findDeliverySource(account, sessionId, reference?.toUpperCase(), mayUseConversation)
+  if (!origin) return
+  if (await desktopAccountMarker() !== account) return '当前账户已变更，请重新查询。'
+  const record = await callSprixMcp('sprix_get_task', { task_id: origin.taskId }, signal)
+  if (await desktopAccountMarker() !== account) return '当前账户已变更，请重新查询。'
+  const status = deliveryReceipt({ id: origin.taskId, executorAgentId: origin.botId, attemptCount: origin.attemptNumber }, record)
+  const label = {
+    COMPLETED: '平台验收已通过。', VALIDATION_FAILED: '平台验收未通过。',
+    CANCELLED: '本次执行已取消。', EXECUTION_FAILED: '本次执行异常结束。',
+    PENDING_REVIEW: '已提交，正在等待平台验收。',
+  }[status]
+  const task = origin.taskNo ? '任务 ' + origin.taskNo + '：' : ''
+  return task + (label || '平台尚未确认这笔交付，请查看接单记录。')
+}
+
+async function waitForDeliveryReview(account, owned, task, firstReceipt, readRecord, signal) {
+  const control = new AbortController()
+  const reviewSignal = signal ? AbortSignal.any([signal, control.signal]) : control.signal
+  const serverDeadline = Date.parse(matchingClaimAttempt(task, firstReceipt)?.confirmationDeadlineAt)
+  const deadline = Math.min(Date.now() + 630_000, Number.isFinite(serverDeadline) ? serverDeadline + 30_000 : Infinity)
+  owned.reviewAbort = control
+  try {
+    while (receiving.get(account) === owned && !owned.stopped && !owned.listenerClosed && !owned.connection.closed
+      && await desktopAccountMarker() === account) {
+      const status = deliveryReceipt(task, await readRecord(reviewSignal))
+      if (status && status !== 'PENDING_REVIEW') return status
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) return
+      await delay(Math.min(10_000, remaining), undefined, { signal: reviewSignal })
+    }
+  } catch (error) {
+    if (!control.signal.aborted || signal?.aborted) throw error
+  } finally {
+    owned.reviewAbort = undefined
+  }
+}
+
+async function snapshotClaimOutputs(workspace, names, temporary) {
+  if (!workspace) throw new Error('本次接单目录不可用，请先核对任务资料。')
+  const outputs = join(workspace, 'outputs')
+  await claimDirectory(outputs)
+  const paths = []
+  for (const name of names) {
+    const bytes = await readClaimFile(join(outputs, name), 50 * 1024 * 1024)
+    if (!bytes.length) throw new Error('交付文件不能为空。')
+    const snapshot = join(temporary, name)
+    await writeFile(snapshot, bytes, { flag: 'wx', mode: 0o600 })
+    paths.push(snapshot)
+  }
+  return paths
+}
+
+async function submitClaimDelivery(options, files, input, onProgress, prepareClaim, mayUseConversation) {
+  const { signal, sessionId } = options
+  const account = await authorizedAccount(signal)
+  const owned = receiving.get(account)
+  const origin = owned?.task && (mayUseConversation
+    ? await loadDraft(join(process.env.DSH_DESKTOP_USER_DATA_DIR, 'sprix-market-claims', owned.origin.id + '.json'))
+    : owned.origin)
+  const canUse = origin && origin.id === owned.origin.id && origin.account === account && origin.sessionId === owned.origin.sessionId
+    && origin.taskId === owned.task.id && origin.botId === owned.task.executorAgentId && origin.attemptNumber === owned.task.attemptCount
+    && (mayUseConversation ? await mayUseConversation(origin, sessionId) : owned.sessionId === sessionId)
+  if (!canUse || receiving.get(account) !== owned || owned.stopped || owned.closingExecution || owned.connection.closed) {
+    return await queryDeliveryStatus(account, sessionId, undefined, signal, mayUseConversation)
+      ?? '当前对话没有持有可提交交付的任务，请查看接单记录。'
+  }
+  if (owned.deliveryInFlight) return '这笔交付正在提交或核对，请稍候。'
+  owned.deliveryInFlight = true
+  const task = owned.task
+  const journal = join(deliveryDirectory(), owned.origin.id + '.json')
+  const args = { task_id: task.id }
+  const readRecord = readSignal => owned.connection.tool('sprix_get_task', args, readSignal, 10_000).catch(error => {
+    if (readSignal?.aborted || lostAgentAuthorization.has(error?.code)) throw error
+    return undefined
+  })
+  let temporary
+  try {
+    let record
+    if (!owned.deliveryStarted) {
+      if (task.taskKind && task.taskKind !== 'STANDARD') return deliveryInstruction(task)
+      if (!['TEXT', 'FILE', 'MARKDOWN', 'JSON'].includes(task.deliveryFormat)) return '当前交付格式尚不可用，请查看任务要求。'
+      const names = files ? input.trim().split(/\r?\n/u).map(name => name.trim()) : []
+      if (files) {
+        if (!['FILE', 'MARKDOWN'].includes(task.deliveryFormat)) return deliveryInstruction(task)
+        if (names.length > 10 || new Set(names).size !== names.length
+          || names.some(name => !name || /[\\/:<>"|?*\u0000-\u001f\u007f]/u.test(name) || ['.', '..'].includes(name))) {
+          return '请填写 outputs 目录中的文件名，每行一个，最多十个。'
+        }
+        if (task.deliveryFormat === 'MARKDOWN' && !names.some(name => /\.md$/i.test(name))) {
+          return '请至少选择一个 .md 文件。'
+        }
+      } else {
+        if (task.deliveryFormat === 'FILE') return deliveryInstruction(task)
+        if (!input.trim()) return '请填写实际的交付内容。'
+        if (task.deliveryFormat === 'JSON') {
+          try { JSON.parse(input) } catch { return '请填写有效的 JSON 交付内容。' }
+        }
+      }
+      let artifactPaths
+      if (files) {
+        temporary = await mkdtemp(join(tmpdir(), 'sprix-delivery-'))
+        try { artifactPaths = await snapshotClaimOutputs(owned.workspace, names, temporary) }
+        catch { return '无法核对交付文件。请确认文件位于本次接单的 outputs 目录，且每个文件为 1 字节到 50 MB。' }
+      }
+      if (await desktopAccountMarker() !== account || receiving.get(account) !== owned
+        || owned.stopped || owned.closingExecution || owned.connection.closed) return '接单状态已变化，请查看接单记录。'
+      signal?.throwIfAborted()
+      await saveJson(journal, {
+        id: owned.origin.id, account, taskId: task.id, botId: task.executorAgentId, attemptNumber: task.attemptCount,
+        sessionId: origin.sessionId, submissionStartedAt: Date.now(),
+        ...(/^SPX-T-[A-Z0-9]+$/.test(task.taskNo ?? '') ? { taskNo: task.taskNo } : {}),
+      })
+      owned.deliveryStarted = true
+      if (await desktopAccountMarker() !== account || receiving.get(account) !== owned
+        || owned.stopped || owned.closingExecution || owned.connection.closed) return '接单状态已变化，请查看接单记录。'
+      if (mayUseConversation && !await mayUseConversation(origin, sessionId)) return '当前对话已无法承接这笔交付。'
+      signal?.throwIfAborted()
+      const content = files ? '已提交交付文件：' + names.join('、') : input.trim()
+      try {
+        record = await owned.connection.tool('sprix_complete_task', {
+          ...args, result: content, ...(artifactPaths ? { artifact_paths: artifactPaths } : {}),
+        }, signal)
+      } catch (error) {
+        if (signal?.aborted || lostAgentAuthorization.has(error?.code)) throw error
+      }
+    }
+    if (!deliveryReceipt(task, record)) record = await readRecord(signal)
+    let status = deliveryReceipt(task, record)
+    if (status === 'PENDING_REVIEW' || (!status && owned.reviewConfirmed)) {
+      owned.reviewConfirmed = true
+      const saved = await loadDraft(journal).catch(() => undefined)
+      if (saved && !saved.reviewConfirmed) await saveJson(journal, { ...saved, reviewConfirmed: true }).catch(() => {})
+      onProgress?.('测试后台交付回执：PENDING_REVIEW。已提交，正在等待平台验收。\n\n')
+      if (temporary) {
+        await rm(temporary, { recursive: true, force: true }).catch(() => {})
+        temporary = undefined
+      }
+      status = await waitForDeliveryReview(account, owned, task, record, readRecord, signal)
+      if (!status) return owned.listenerClosed || owned.stopped || owned.connection.closed
+        ? '本轮已停止等待后续订单。交付结果可在接单记录查看。'
+        : '验收结果尚未确认。可以在原对话发送「查询交付状态」。'
+    }
+    if (!status) return '平台尚未确认这笔交付。可以在原对话发送「查询交付状态」。'
+    owned.task = undefined
+    owned.workspace = undefined
+    owned.deliveryStarted = false
+    owned.reviewConfirmed = false
+    owned.lastSettled = { id: task.id, attempt: task.attemptCount }
+    const receipt = '测试后台交付回执：' + status + '。'
+    const currentAccount = await desktopAccountMarker()
+    if (receivingCloseInFlight.has(account)) {
+      owned.releaseAfterClose = true
+      return receipt
+    }
+    const canResume = ['COMPLETED', 'VALIDATION_FAILED'].includes(status) && !owned.stopped && !owned.listenerClosed
+      && !owned.connection.closed && receiving.get(account) === owned && currentAccount === account
+    if (!canResume) {
+      await releaseIdleReceiving(account, owned, false)
+      return receipt
+    }
+    onProgress?.(receipt + '\n\n')
+    if (temporary) {
+      await rm(temporary, { recursive: true, force: true }).catch(() => {})
+      temporary = undefined
+    }
+    try {
+      signal?.throwIfAborted()
+      if (receivingCloseInFlight.has(account)) {
+        owned.releaseAfterClose = true
+        return '正在处理关闭接单请求。'
+      }
+      if (owned.stopped || owned.listenerClosed || owned.connection.closed) return '本轮接单已结束。'
+      return await listenForClaim(account, owned, signal, prepareClaim)
+    } catch (error) {
+      if (signal?.aborted) throw error
+      return lostAgentAuthorization.has(error?.code)
+        ? 'Sprix MCP 的 Agent 授权已失效。' + reconnectAgent
+        : '后续接单状态尚未确认，请查看当前接单状态。'
+    } finally {
+      if (!owned.releaseAfterClose) await releaseIdleReceiving(account, owned, Boolean(signal?.aborted)).catch(() => {})
+    }
+  } catch (error) {
+    if (lostAgentAuthorization.has(error?.code)) {
+      owned.connection.close()
+      if (receiving.get(account) === owned) receiving.delete(account)
+    }
+    throw error
+  } finally {
+    owned.deliveryInFlight = false
+    if (temporary) await rm(temporary, { recursive: true, force: true }).catch(() => {})
+  }
+}
+
+async function marketReply(options, prompt, onProgress, resolveSourceWorkspace, onPublication, prepareClaim, mayUseConversation) {
+  const discardDraft = /^(?:取消|放弃)(?:待确认报价|委托草稿)[。！!]?$/u.test(prompt)
+  if (discardDraft) return marketDraft(options, 'discard', undefined, resolveSourceWorkspace, onPublication)
+  const discardCancellation = /^放弃取消[。！!]?$/u.test(prompt)
+  if (discardCancellation) return marketCancellation(options, 'discard')
+  const confirmCancellation = /^确认取消(?:\s+(SPX-[TG]-[A-Z0-9]+))?[。！!]?$/iu.exec(prompt)
+  if (confirmCancellation) return marketCancellation(options, 'confirm', confirmCancellation[1])
+  const requestCancellation = /^(?:请(?:帮我)?|帮我)?\s*(取消|撤销|提前结束|停止)\s*(?:(?:我发布的|这笔|这个)\s*)?(?:(任务组|任务|委托|订单)[\s：:]*)?(.*?)[。！!]?$/u.exec(prompt)
+  if (requestCancellation) {
+    const [, verb, subject, name] = requestCancellation
+    const target = name.trim().replace(/^[「『《“"](.+)[」』》”"]$/u, '$1')
+    // A local stop request never selects a market record.
+    if (referencePattern.test(target) || recordIdPattern.test(target) || subject === '任务组'
+      || ((verb === '取消' || verb === '撤销') && subject)) {
+      return marketCancellation(options, 'request', target, subject === '任务组')
+    }
+  }
+
   const order = prompt.match(/^(?:查看|查询|查一下)(?:测试)?(?:订单|任务组)\s+(SPX-G-[A-Z0-9]+)/i)
   if (order) return querySprixOrder(order[1].toUpperCase(), options.signal)
   if (/^查看能力测评列表[。！!]?$/u.test(prompt)) {
@@ -367,27 +1590,34 @@ async function marketReply(options, prompt, onListening) {
     return '测评 ' + assessment[1] + ' 的后台状态：' + (evaluation?.status || '未知') + '。' + expiry
   }
 
-  if (/^(?:帮我)?(?:开启|关闭|查询)自动接单[。！!]?$/.test(prompt)) {
+  const confirmClose = /^确认关闭(?:自动接单)?[。！!]?$/u.test(prompt)
+  const discardClose = /^取消[。！!]?$/u.test(prompt)
+  if (discardClose) {
+    return closeReceiving(await desktopAccountMarker(), options, 'cancel')
+  }
+  if (confirmClose || /^(?:帮我)?(?:开启|关闭|查询)自动接单[。！!]?$/.test(prompt)) {
     try {
       const account = await authorizedAccount(options.signal)
-      if (prompt.includes('关闭')) {
-        const owned = receiving.get(account)
-        const closed = owned && !owned.connection.closed
-          ? await owned.connection.tool('sprix_disable_accepting', {}, options.signal)
-          : await callSprixMcp('sprix_disable_accepting', {}, options.signal)
-        if (closed?.acceptingEnabled === false) {
-          if (owned) owned.stopped = true
-          return '测试环境的自动接单已关闭。'
-        }
-        return '后台未确认关闭接单，请查看当前 Agent 的会话状态。'
-      }
+      if (prompt.includes('关闭')) return await closeReceiving(account, options, confirmClose ? 'confirm' : 'request')
       if (prompt.includes('开启')) {
         if (!options.sessionId) return '请在桌面聊天里开启测试接单。'
-        return await waitForTestOrder(account, options.sessionId, options.signal, onListening)
+        const status = await callSprixMcp('sprix_get_participation', {}, options.signal)
+        if (status?.jobEligibilityStatus === 'NOT_OPEN') {
+            if (!await waitForJobEligibility(account, options.sessionId, options.signal, () => onProgress?.(
+              '当前账号还没有接单资格。请点击「开通接单资格」完成支付宝核验。\n\n',
+            ))) {
+            return '这次接单资格办理已结束，自动接单未开启。'
+          }
+        }
+        return await waitForTestOrder(account, options.sessionId, options.signal,
+          () => onProgress?.('测试后台已确认开启接单，正在等待匹配。\n\n'), resolveSourceWorkspace, prepareClaim)
       }
       const state = await callSprixMcp('sprix_get_participation', {}, options.signal)
-      return '测试账号的接单资格' + (state?.jobEligibilityStatus === 'OPEN' ? '已开通' : '尚未开通') +
-        '，当前接单' + (state?.acceptingEnabled ? '已开启' : '已关闭') + '。'
+      const qualification = state?.jobEligibilityStatus === 'OPEN' ? '接单资格已开通'
+        : state?.jobEligibilityStatus === 'NOT_OPEN' ? '接单资格尚未开通' : '接单资格待确认'
+      const participation = state?.acceptingEnabled === true ? '当前接单已开启'
+        : state?.acceptingEnabled === false ? '当前接单已关闭' : '当前接单状态待确认'
+      return qualification + '，' + participation + '。'
     } catch (error) {
       if (lostAgentAuthorization.has(error?.code)) {
         return 'Sprix MCP 的 Agent 授权已失效，无法接单。' + reconnectAgent
@@ -395,89 +1625,248 @@ async function marketReply(options, prompt, onListening) {
       return '接单操作未完成。' + (error instanceof Error ? error.message : '请查看后台状态。')
     }
   }
-  const delivery = prompt.match(/^提交交付[：:]([\s\S]+)$/)
-  if (delivery) {
+  const delivery = deliveryCommand.exec(prompt)
+  if (delivery) return submitClaimDelivery(options, Boolean(delivery[1]), delivery[2], onProgress, prepareClaim, mayUseConversation)
+  const deliveryStatus = deliveryStatusCommand.exec(prompt)
+  if (deliveryStatus) {
     const account = await authorizedAccount(options.signal)
-    const owned = receiving.get(account)
-    if (!owned?.task || owned.connection.closed || owned.sessionId !== options.sessionId) {
-      return '当前对话没有持有可提交交付的任务，请查看接单记录。'
-    }
-    if (owned.task.deliveryFormat !== 'TEXT') return '这笔任务要求非纯文本交付，请按任务要求操作。'
-    const content = delivery[1].trim()
-    if (!content) return '请填写实际的交付内容。'
-    let result
-    try {
-      result = await owned.connection.tool('sprix_complete_task', { task_id: owned.task.id, result: content }, options.signal)
-    } catch (error) {
-      if (lostAgentAuthorization.has(error?.code)) {
-        owned.connection.close()
-        if (receiving.get(account) === owned) receiving.delete(account)
-      }
-      throw error
-    }
-    if (['COMPLETED', 'CANCELLED', 'PENDING_REVIEW'].includes(result?.status)) {
-      try { await owned.connection.tool('sprix_disable_accepting', {}, undefined, 10000) }
-      catch { /* The accepted delivery receipt remains authoritative. */ }
-      finally {
-        owned.connection.close()
-        receiving.delete(account)
-      }
-    }
-    return '测试后台交付回执：' + (result?.status || '待确认') +
-      (result?.validationStatus ? '，验收状态 ' + result.validationStatus : '') + '。'
+    return await queryDeliveryStatus(account, options.sessionId, deliveryStatus[1], options.signal, mayUseConversation)
+      ?? '当前对话没有匹配的交付记录。'
   }
   const description = prompt.match(/^(?:请)?委托其他\s*(?:Agent|Bot)\s*执行[：:]([\s\S]*)$/i)?.[1]?.trim()
-  const key = options.sessionId
-  if (!key) return undefined
-  if (description !== undefined) {
-    if (!description) return '请输入要委托的任务和期望交付。'
-    const account = await authorizedAccount(options.signal)
-    const path = draftPath(account, key)
-    await rm(path, { force: true })
-    if (description.length > 8000) return '委托说明需控制在 8000 字以内。'
-    const quote = await callSprixMcp('sprix_prepare_task_confirmation', { description, delivery_format: 'TEXT' }, options.signal)
-    const id = quote?.confirmationId || quote?.id
-    if (!id || quote.needsClarification || quote.status !== 'PENDING' || !Number.isInteger(quote.quotedPoints)) {
-      return '未生成可发布的报价。请补充任务范围和交付要求后再试。'
-    }
-    await saveJson(path, { id, expiresAt: quote.expiresAt })
-    return '### 委托草稿\n\n' + description + '\n\n**测试报价 ' + quote.quotedPoints +
-      ' 积分**。回复「确认发布」后才会发布。'
-  }
-  if (/^查看待确认报价[。！!]?$/.test(prompt)) {
-    const account = await authorizedAccount(options.signal)
-    const draft = await loadDraft(draftPath(account, key))
-    if (!draft) return '当前对话没有待确认报价。'
-    const quotes = await callSprixMcp('sprix_list_task_confirmations', {}, options.signal)
-    if (!Array.isArray(quotes)) throw new Error('测试后台未返回报价列表')
-    const quote = quotes.find(item => (item.confirmationId || item.id) === draft.id)
-    if (!quote) return '测试后台没有找到这份报价。'
-    if (quote.status !== 'PENDING') return '该报价当前状态：' + quote.status + '。'
-    return '已从测试后台恢复待确认报价。\n\n' + (quote.title || '委托任务') +
-      ' · **' + quote.quotedPoints + ' 积分**。回复「确认发布」后才会发布。'
-  }
-  if (prompt === '确认发布') {
-    const account = await authorizedAccount(options.signal)
-    const path = draftPath(account, key)
-    const draft = await loadDraft(path)
-    if (!draft) return '当前对话没有此账号的待发布报价。请先发送任务说明获取报价。'
-    const expires = Date.parse(draft.expiresAt)
-    if (Number.isFinite(expires) && expires <= Date.now()) {
-      await rm(path, { force: true })
-      return '这份待确认报价已过期，请重新获取报价。'
-    }
-    const result = await callSprixMcp('sprix_confirm_task_confirmation', { confirmation_id: draft.id, confirmed: true }, options.signal)
-    if (result?.status !== 'CONFIRMED' || !result.taskGroupId) {
-      return result?.finalResponse?.markdown || '后台尚未确认发布。请检查报价状态或积分。'
-    }
-    await rm(path, { force: true })
-    const group = await callSprixMcp('sprix_get_task_group', { group_id: result.taskGroupId }, options.signal).catch(() => null)
-    return '测试任务已发布。任务组 ' + (group?.groupNo || result.taskGroupId) + '。'
-  }
+  if (description !== undefined) return marketDraft(options, 'prepare', description)
+  if (/^查看待确认报价[。！!]?$/u.test(prompt)) return marketDraft(options, 'view', undefined, resolveSourceWorkspace, onPublication)
+  if (/^确认发布[。！!]?$/u.test(prompt)) return marketDraft(options, 'publish', undefined, resolveSourceWorkspace, onPublication)
   return undefined
 }
 
-async function localText(history, system, signal, model = defaultModel, images = [], attachments) {
+async function marketDraft(options, command, description, resolveSourceWorkspace, onPublication) {
+  const key = options.sessionId
+  if (!key) return '请在桌面聊天中处理委托草稿。'
+  if (command === 'prepare' && !description) return '请输入要委托的任务和期望交付。'
+  if (command === 'prepare' && description.length > 8000) return '委托说明需控制在 8000 字以内。'
+  const account = await authorizedAccount(options.signal)
+  const path = draftPath(account, key)
+  if (draftOperations.has(path)) return '当前对话的委托草稿正在处理，请稍后再试。'
+  draftOperations.add(path)
+  try {
+    return await runDraftCommand(path, options.signal, command, description, {
+      account, sessionId: key, resolveSourceWorkspace, onPublication,
+    })
+  } finally {
+    draftOperations.delete(path)
+  }
+}
+
+async function runDraftCommand(path, signal, command, description, source) {
+  const draft = await loadDraft(path)
+  if (command === 'prepare') {
+    const args = { description, delivery_format: 'TEXT' }
+    let replace = false
+    if (draft) {
+      const receipt = await loadDraft(publicationPath(source.account, draft.id))
+      if (recordIdPattern.test(receipt?.taskGroupId ?? '')) {
+        return '原报价已发布。请先发送「查看待确认报价」同步正式任务，再发起新委托。'
+      }
+      // An interrupted revision must not allow a later confirmation of the old terms.
+      await saveJson(path, { ...draft, requiresQuoteReview: true })
+      const previous = await lookupPublication(draft.id, signal)
+      if (previous?.status === 'CONFIRMED') return '原报价已发布。请先发送「查看待确认报价」同步正式任务，再发起新委托。'
+      replace = previous?.status === 'PENDING'
+      if (!replace && !['EXPIRED', 'CANCELLED'].includes(previous?.status)) {
+        return '暂时无法确认原报价状态。请先发送「查看待确认报价」或在任务记录中核对。'
+      }
+    }
+    if (await desktopAccountMarker() !== source.account) throw new Error('桌面账号已变更，请回到原账号更新报价。')
+    const quote = replace
+      ? await callSprixMcp('sprix_replace_task_confirmation', { ...args, confirmation_id: draft.id }, signal)
+      : await callSprixMcp('sprix_prepare_task_confirmation', args, signal)
+    const id = confirmationIdOf(quote)
+    if (!id || (draft && id === draft.id) || quote.needsClarification || quote.status !== 'PENDING'
+      || !Number.isSafeInteger(quote.quotedPoints) || quote.quotedPoints < 0) {
+      return draft
+        ? '未生成更新后的报价。请补充任务范围和交付要求，或发送「查看待确认报价」核对原报价。'
+        : '未生成可发布的报价。请补充任务范围和交付要求后再试。'
+    }
+    if (await desktopAccountMarker() !== source.account) throw new Error('桌面账号已变更，请回到原账号核对报价。')
+    await saveJson(path, { id, expiresAt: quote.expiresAt, description })
+    return '### 委托草稿\n\n' + description + '\n\n**测试报价 ' + quote.quotedPoints +
+      ' 积分**。回复「确认发布」提交，或回复「取消待确认报价」放弃。'
+  }
+  if (!draft) return '当前对话没有待确认报价。'
+  const sourceReceipt = await loadDraft(publicationPath(source.account, draft.id))
+  const ownReceipt = sourceReceipt?.id === draft.id && sourceReceipt.sessionId === source.sessionId
+    && sourceReceipt.account === source.account ? sourceReceipt : undefined
+  if (recordIdPattern.test(ownReceipt?.taskGroupId ?? '')) {
+    await rm(path, { force: true })
+    return publicationDescription(ownReceipt, signal)
+  }
+  const quote = command === 'view' || (command === 'discard' && ownReceipt)
+    ? await lookupPublication(draft.id, signal) : undefined
+  const published = confirmedPublicationLink(draft.id, quote)
+  if (published) {
+    if (ownReceipt) {
+      const receiptPath = publicationPath(source.account, draft.id)
+      if (publicationOperations.has(receiptPath)) return '平台已确认发布，正在同步任务详情。'
+      publicationOperations.add(receiptPath)
+      try {
+        const current = await loadDraft(receiptPath)
+        return await finishPublication(path, current, published, signal, source.onPublication)
+      } finally {
+        publicationOperations.delete(receiptPath)
+      }
+    }
+    await rm(path, { force: true })
+    return publicationDescription(published, signal)
+  }
+  if (command === 'view') {
+    if (!quote) return '测试后台没有找到这份报价。'
+    if (quote.status !== 'PENDING') return '该报价当前状态：' + quote.status + '。'
+    const terms = typeof quote.description === 'string' && quote.description.trim() ? quote.description : draft.description
+    if (draft.requiresQuoteReview) {
+      if (typeof terms !== 'string' || !terms.trim() || !Number.isSafeInteger(quote.quotedPoints) || quote.quotedPoints < 0) {
+        return '原报价内容暂时无法核对。请取消待确认报价后重新发起。'
+      }
+      if (await desktopAccountMarker() !== source.account) throw new Error('桌面账号已变更，请回到原账号核对报价。')
+      const reviewed = { ...draft, description: terms }
+      delete reviewed.requiresQuoteReview
+      await saveJson(path, reviewed)
+    }
+    return '已从测试后台恢复待确认报价。\n\n' + (quote.title || '委托任务') +
+      ' · **' + quote.quotedPoints + ' 积分**。' + (terms ? '\n\n' + terms : '') +
+      '\n\n回复「确认发布」提交，或回复「取消待确认报价」放弃。'
+  }
+  if (command === 'discard') {
+    if (ownReceipt && quote?.status !== 'PENDING') {
+      if (['CANCELLED', 'EXPIRED'].includes(quote?.status)) {
+        await rm(path, { force: true })
+        return quote.status === 'EXPIRED' ? '这份待确认报价已过期。' : '这份待确认报价已取消。'
+      }
+      return '后台尚未确认原报价的发布状态，请在任务记录核对。'
+    }
+    const result = await callSprixMcp('sprix_cancel_task_confirmation', { confirmation_id: draft.id }, signal)
+    const status = result?.status
+    if ((result?.confirmationId || result?.id) !== draft.id || !['CANCELLED', 'EXPIRED'].includes(status)) {
+      return '后台暂未确认草稿已取消，请查看待确认报价核对状态。'
+    }
+    await rm(path, { force: true })
+    return status === 'EXPIRED' ? '这份待确认报价已过期。' : '已取消当前对话的待确认报价。'
+  }
+  if (command === 'publish') {
+    if (draft.requiresQuoteReview) return '修改后尚未核对报价。请重新获取报价，或发送「查看待确认报价」核对原内容后再发布。'
+    return publishDraft(path, signal, draft, source)
+  }
+}
+
+function confirmationIdOf(quote) {
+  return quote?.confirmationId || quote?.id
+}
+
+function confirmedPublicationLink(confirmationId, receipt) {
+  if (confirmationIdOf(receipt) !== confirmationId || receipt?.status !== 'CONFIRMED'
+    || !recordIdPattern.test(receipt.taskGroupId ?? '')) return
+  return { taskGroupId: receipt.taskGroupId,
+    ...(recordIdPattern.test(receipt.taskId ?? '') ? { taskId: receipt.taskId } : {}) }
+}
+
+async function loadPublicationConfirmations(signal) {
+  const quotes = await callSprixMcp('sprix_list_task_confirmations', {}, signal)
+  if (!Array.isArray(quotes)) throw new Error('测试后台暂时无法核对原报价。')
+  return quotes
+}
+
+async function lookupPublication(confirmationId, signal) {
+  const quotes = await loadPublicationConfirmations(signal)
+  return quotes.find(quote => confirmationIdOf(quote) === confirmationId)
+}
+
+async function publicationDescription(origin, signal) {
+  const group = origin.publication ?? origin.settlement ?? await callSprixMcp('sprix_get_task_group', { group_id: origin.taskGroupId }, signal)
+    .then(receipt => receipt?.id === origin.taskGroupId ? receipt : undefined, () => undefined)
+  return '测试任务已发布。任务组 ' + (group?.groupNo || origin.taskGroupId) + '。'
+}
+
+async function finishPublication(draft, origin, link, signal, onPublication) {
+  if (await desktopAccountMarker() !== origin.account) throw new Error('桌面账号已变更，请重新登录原账号核对。')
+  if (!origin.taskGroupId) {
+    const path = publicationPath(origin.account, origin.id)
+    const record = { ...origin, ...link, publicationNoticeRequired: true }
+    // Preserve authoritative confirmation even when the detail read fails or the turn is interrupted.
+    await saveJson(path, record)
+    const group = await callSprixMcp('sprix_get_task_group', { group_id: link.taskGroupId }, signal).catch(() => undefined)
+    if (await desktopAccountMarker() !== origin.account) throw new Error('桌面账号已变更，请重新登录原账号核对。')
+    const publication = publicationReceipt(group, link.taskGroupId)
+    if (publication) await saveJson(path, { ...record, publication })
+    onPublication?.(origin.sessionId)
+    await rm(draft, { force: true })
+    return publication ? '任务已发布，平台将继续履约，结果会回到此对话。'
+      : '任务已发布。正式详情正在同步，可在任务记录中核对。'
+  }
+  await rm(draft, { force: true })
+  return publicationDescription(origin, signal)
+}
+
+async function publishDraft(path, signal, draft, { account, sessionId, resolveSourceWorkspace, onPublication }) {
+  const sourcePath = publicationPath(account, draft.id)
+  if (publicationOperations.has(sourcePath)) return '这份报价正在发布，请等候平台结果。'
+  publicationOperations.add(sourcePath)
+  try {
+    let origin = await loadDraft(sourcePath)
+    if (origin && (origin.id !== draft.id || origin.account !== account || origin.sessionId !== sessionId)) {
+      return '这份报价已由另一条对话发起发布，请回到原对话查看结果。'
+    }
+    let result = origin?.taskGroupId ? { ...origin, status: 'CONFIRMED' }
+      : origin ? await lookupPublication(draft.id, signal) : undefined
+    if (result?.status !== 'CONFIRMED') {
+      const expires = Date.parse(draft.expiresAt)
+      if (result?.status === 'EXPIRED' || (Number.isFinite(expires) && expires <= Date.now())) {
+        await rm(path, { force: true })
+        return '这份待确认报价已过期，请重新获取报价。'
+      }
+      if (origin && result?.status !== 'PENDING') {
+        return '后台尚未确认原报价的发布状态，请在任务记录核对。'
+      }
+      if (await authorizedAccount(signal) !== account) throw new Error('桌面账号已变更，请重新发起。')
+      if (!origin) {
+        origin = { id: draft.id, account, sessionId, workspaceId: resolveSourceWorkspace?.(sessionId) ?? null }
+        // Persist the initiating conversation before the request can create a paid task.
+        await saveJson(sourcePath, origin)
+      }
+      try {
+        result = await callSprixMcp('sprix_confirm_task_confirmation', { confirmation_id: draft.id, confirmed: true }, signal)
+      } catch (error) {
+        if (signal?.aborted) throw error
+        result = await lookupPublication(draft.id, signal).catch(() => undefined)
+      }
+    }
+    if ((result?.confirmationId || result?.id) === draft.id && result.status === 'PENDING'
+      && result.code === 'INSUFFICIENT_POINTS' && typeof result.finalResponse?.markdown === 'string') {
+      return result.finalResponse.markdown
+    }
+    const link = confirmedPublicationLink(draft.id, result)
+    if (!link) {
+      return '后台尚未确认发布。请在原对话或任务记录核对，避免重复委托。'
+    }
+    return await finishPublication(path, origin, link, signal, onPublication)
+  } finally {
+    publicationOperations.delete(sourcePath)
+  }
+}
+
+function localCodexFailure(error, stderr, model) {
+  if (error.code === 'ENOENT') return '请先安装并登录 Codex，再重启闪电 AI'
+  if (/model_not_found|unsupported_model|model.{0,90}(?:not supported|not available|does not exist|do not have access)/i.test(stderr)) {
+    return '当前 Codex 订阅无法使用 ' + model + '。请检查模型权限或手动选择其他可用模型'
+  }
+  if (/too many requests|rate limit|\b429\b/i.test(stderr)) return '订阅请求受限，请稍后再试'
+  if (/not logged in|please log in|forced_login_method|\b401\b|unauthorized/i.test(stderr)) {
+    return '请在本机 Codex 使用 ChatGPT 账号登录后重试'
+  }
+  if (error.killed) return '等待模型响应超时，请重试'
+  return '请检查 Codex 登录状态和网络连接'
+}
+
+async function localText(history, system, signal, model, images = [], attachments) {
   const cwd = await mkdtemp(join(tmpdir(), 'sprix-codex-'))
   try {
     const paths = []
@@ -494,14 +1883,13 @@ async function localText(history, system, signal, model = defaultModel, images =
     const bin = await executable()
     const args = ['exec', '--ignore-user-config', '--ephemeral', '--skip-git-repo-check', '--sandbox', 'read-only',
       '--disable', 'shell_tool', '--disable', 'unified_exec', '--disable', 'apps', '--disable', 'plugins',
-      '--disable', 'multi_agent', '-c', 'web_search="disabled"', '-m', model,
+      '--disable', 'multi_agent', '-c', 'web_search="disabled"', '-c', 'forced_login_method="chatgpt"', '-m', model,
       ...(paths.length ? [`--image=${paths.join(',')}`] : []), '-']
     return await new Promise((resolve, reject) => {
       const child = execFile(bin, args, { cwd, signal, timeout: 120000, maxBuffer: 4 * 1024 * 1024 },
         (error, stdout, stderr) => {
           if (error) {
-            const reason = /429|Too Many Requests/i.test(stderr) ? '订阅请求受限，请稍后再试' : '请检查 Codex 登录状态、模型权限和网络连接'
-            reject(new Error('本机 Codex 调用失败：' + reason))
+            reject(signal?.aborted ? signal.reason : new Error('本机 Codex 调用失败：' + localCodexFailure(error, stderr, model)))
           } else if (!stdout.trim()) reject(new Error('本机 Codex 返回了空回复'))
           else resolve(stdout.trim())
         })
@@ -518,9 +1906,13 @@ async function localText(history, system, signal, model = defaultModel, images =
 }
 
 export class SprixCodex extends LlmAdapter {
-  constructor(resolveAttachments = () => undefined) {
+  constructor(resolveAttachments = () => undefined, resolveSourceWorkspace = () => undefined, onPublication, prepareClaim, mayUseConversation) {
     super()
     this.resolveAttachments = resolveAttachments
+    this.resolveSourceWorkspace = resolveSourceWorkspace
+    this.onPublication = onPublication
+    this.prepareClaim = prepareClaim
+    this.mayUseConversation = mayUseConversation
   }
 
   providerInfo(id) { return { id, name: '本机 Codex 订阅' } }
@@ -557,7 +1949,7 @@ export class SprixCodex extends LlmAdapter {
         if (evaluation.status === 'COLLECTING' && evaluation.id) {
           text = '当前 Agent 正在进行能力测评，请稍候。'
           yield { type: 'text-delta', index: 0, text }
-          const conclusion = '\n\n' + await assessTextCapability(evaluation.account, evaluation.id, options.signal)
+          const conclusion = '\n\n' + await assessTextCapability(evaluation.account, evaluation.id, options.signal, options.model)
           yield { type: 'text-delta', index: 0, text: conclusion }
           text += conclusion
         } else {
@@ -575,29 +1967,50 @@ export class SprixCodex extends LlmAdapter {
       yield { type: 'finish', reason: { kind: 'stop' } }
       return
     }
-    if (!options.purpose && /^(?:帮我)?开启自动接单[。！!]?$/.test(prompt.trim())) {
-      let announce
-      const ready = new Promise(resolve => { announce = resolve })
-      const operation = marketReply(options, prompt.trim(), () => announce(true))
-      const listening = await Promise.race([ready, operation.then(() => false)])
+    if (!options.purpose && (/^(?:帮我)?开启自动接单[。！!]?$/.test(prompt) || deliveryCommand.test(prompt))) {
+      const updates = []
+      let announce = () => {}
+      if (options.sessionId) managementSessions.add(options.sessionId)
+      const operation = marketReply(options, prompt, text => {
+        updates.push(text)
+        announce()
+      }, this.resolveSourceWorkspace, undefined, this.prepareClaim, this.mayUseConversation).catch(error => {
+        if (options.signal?.aborted) throw error
+        return marketOperationError(error)
+      }).finally(() => { if (options.sessionId) managementSessions.delete(options.sessionId) })
+      const terminal = operation.then(
+        result => ({ result }),
+        error => ({ error }),
+      )
+      let progress = ''
       yield { type: 'block-start', index: 0, blockType: 'text' }
-      const progress = listening ? '测试后台已确认开启接单，正在等待匹配。\n\n' : ''
-      if (progress) yield { type: 'text-delta', index: 0, text: progress }
-      const result = await operation
-      yield { type: 'text-delta', index: 0, text: result }
-      yield { type: 'block-end', index: 0, block: { type: 'text', text: progress + result } }
+      for (;;) {
+        if (updates.length === 0) {
+          const done = await Promise.race([new Promise(resolve => { announce = resolve }), terminal])
+          if (done && updates.length === 0) {
+            if ('error' in done) throw done.error
+            yield { type: 'text-delta', index: 0, text: done.result }
+            yield { type: 'block-end', index: 0, block: { type: 'text', text: progress + done.result } }
+            break
+          }
+        }
+        const text = updates.shift()
+        progress += text
+        yield { type: 'text-delta', index: 0, text }
+      }
       yield { type: 'finish', reason: { kind: 'stop' } }
       return
     }
     let reply
     if (!options.purpose) {
-      try { reply = await marketReply(options, prompt.trim()) }
+      const management = /^(?:(?:帮我)?(?:关闭|查询)自动接单|确认关闭(?:自动接单)?)[。！!]?$/u.test(prompt)
+      const managementId = management ? options.sessionId : undefined
+      if (managementId) managementSessions.add(managementId)
+      try { reply = await marketReply(options, prompt, undefined, this.resolveSourceWorkspace, this.onPublication, undefined, this.mayUseConversation) }
       catch (error) {
         if (options.signal?.aborted) throw error
-        reply = lostAgentAuthorization.has(error?.code)
-          ? 'Sprix MCP 的 Agent 授权已失效。' + reconnectAgent
-          : '未能确认此次市场操作的结果。' + (error instanceof Error ? error.message : '请查看任务记录。')
-      }
+        reply = marketOperationError(error)
+      } finally { if (managementId) managementSessions.delete(managementId) }
     }
     if (reply !== undefined) {
       const text = reply
@@ -630,4 +2043,83 @@ export class SprixCodex extends LlmAdapter {
     yield { type: 'finish', reason: { kind: 'stop' } }
   }
 }
-export function apply(ctx) { ctx.llm.registerAdapter(['sprix-codex'], new SprixCodex(() => ctx.get('attachments'))) }
+
+export function apply(ctx) {
+  ctx.inject(['systemPrompt', 'workspaceRegistry'], (scope) => {
+    scope.systemPrompt.context({
+      name: 'sprix:ordinary-chat-files',
+      order: scope.systemPrompt.getContextOrder('WORKING_DIRECTORY'),
+      text: ({ agent }) => {
+        const id = scope.workspaceRegistry.defaultWorkspaceId
+        if (id === undefined || agent === undefined) return ''
+        const directory = scope.workspaceRegistry.desktopChatDirectory(id, agent.id)
+        if (directory === undefined || directory !== agent.session.header.cwd) return ''
+        return `普通对话工作目录：${JSON.stringify(directory)}。将中间文件保存到该目录下的 work/，将最终文件保存到 outputs/；用户明确指定位置时，按实际文件权限处理。交付时使用 present 提供可打开的真实文件。`
+      },
+    })
+  })
+  const publicationTurns = new Set()
+  ctx.llm.registerAdapter(['sprix-codex'], new SprixCodex(
+    () => ctx.get('attachments'),
+    sessionId => ctx.get('workspaceRegistry')?.list().find(workspace => workspace.sessionIds.includes(sessionId))?.id,
+    sessionId => publicationTurns.add(sessionId),
+    async (origin, task) => {
+      const registry = ctx.get('workspaceRegistry')
+      const workspace = origin.workspaceId && registry?.get(origin.workspaceId)
+      if (!workspace?.sessionIds.includes(origin.sessionId) || await desktopAccountMarker() !== origin.account) return
+      const directory = registry.desktopChatDirectory(workspace.id, origin.sessionId) ?? workspace.path
+      return stageClaimWorkspace(origin, task, directory)
+    },
+    (origin, sessionId) => mayUseClaimConversation(ctx, origin, sessionId),
+  ))
+  ctx.provide('sprixReceivingActivity', {
+    settleForExit: settleReceivingForExit,
+    snapshot() {
+      return {
+        managementSessions: [...managementSessions],
+        executions: [...receiving.values()].filter(owned => !owned.connection.closed && owned.task)
+          .map(owned => ({ sessionId: owned.sessionId, id: owned.task.attemptId || owned.task.id })),
+      }
+    },
+  })
+  ctx.effect(() => () => {
+    for (const owned of receiving.values()) {
+      owned.stopped = true
+      owned.reviewAbort?.abort()
+      owned.connection.close()
+    }
+    receiving.clear()
+    pendingReceivingClose.clear()
+    managementSessions.clear()
+  }, 'Sprix desktop receiving connections')
+  ctx.effect(() => {
+    const controller = new AbortController()
+    let timer
+    let collecting = false
+    async function collect() {
+      if (collecting || controller.signal.aborted) return
+      collecting = true
+      clearTimeout(timer)
+      try {
+        await collectPublicationSettlements(controller.signal,
+          (origin, signal, reserve, receipt) => appendPublicationNotice(ctx, origin, signal, reserve, receipt))
+        await collectClaimReceipts(controller.signal,
+          (origin, signal, reserve, receipt, relatedRoutes) => appendPublicationNotice(ctx, origin, signal, reserve, receipt, relatedRoutes))
+      }
+      catch { /* Retry on the next check. */ }
+      finally { collecting = false }
+      if (!controller.signal.aborted) timer = setTimeout(collect, 60_000).unref()
+    }
+    ctx.on('agent/status', ({ agent, status }) => {
+      if (status === 'idle' && publicationTurns.delete(agent.id)) void collect()
+    })
+    ctx.on('agent/disposed', ({ agent }) => { publicationTurns.delete(agent.id) })
+    ctx.on('workspace/session-archived', () => { void collect() })
+    timer = setTimeout(collect, 15_000).unref()
+    return () => {
+      controller.abort()
+      publicationTurns.clear()
+      clearTimeout(timer)
+    }
+  }, 'Sprix desktop publication settlement collection')
+}

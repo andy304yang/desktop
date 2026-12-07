@@ -118,8 +118,8 @@ export function apply(ctx: Context): void {
   ctx.remote.$on('api-session/status', (sessionId, running) => {
     sessions.handleSessionStatus(sessionId, running)
   })
-  ctx.remote.$on('api-session/activity', (sessionId, updatedAt) => {
-    sessions.handleSessionActivity(sessionId, updatedAt)
+  ctx.remote.$on('api-session/activity', (sessionId, updatedAt, source) => {
+    sessions.handleSessionActivity(sessionId, updatedAt, source)
   })
   ctx.remote.$on('api-session/error', (sessionId, message) => {
     sessions.handleSessionError(sessionId, message)

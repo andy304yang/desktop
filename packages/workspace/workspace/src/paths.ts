@@ -3,8 +3,9 @@
  * @module @deepseek-ai/dsh-workspace/src/paths
  */
 
-import { realpath } from 'node:fs/promises'
-import { posix, win32 } from 'node:path'
+import { constants } from 'node:fs'
+import { access, realpath, stat } from 'node:fs/promises'
+import { posix, relative, win32 } from 'node:path'
 
 /**
  * Check whether a path names one fixed Host location without process cwd or
@@ -54,4 +55,17 @@ export async function realpathNormalize(path: string): Promise<string> {
     throw new TypeError(`Workspace path is not fully qualified: '${path}'`)
   }
   return await realpath(path)
+}
+
+/** Inspect an existing binding without following a replacement directory. */
+export async function boundWorkspaceDirectoryStatus(path: string): Promise<'available' | 'missing' | 'unavailable'> {
+  try {
+    const actual = await realpathNormalize(path)
+    if (relative(path, actual) !== '' || !(await stat(actual)).isDirectory()) return 'missing'
+    await access(actual, constants.R_OK | constants.X_OK)
+    return 'available'
+  } catch (error) {
+    const code = error instanceof Error && 'code' in error ? error.code : undefined
+    return code === 'ENOENT' || code === 'ENOTDIR' || code === 'ELOOP' ? 'missing' : 'unavailable'
+  }
 }

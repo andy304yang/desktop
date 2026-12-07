@@ -1,6 +1,7 @@
 /** Host Workspace Remote owner: explicit commands and reconnect-safe state. */
 
 import { Context } from '@deepseek-ai/cordis'
+import { join } from 'node:path'
 import z from '@deepseek-ai/schemastery'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-api-remote-access'
@@ -9,6 +10,7 @@ import { WorkspaceCommands } from './commands.ts'
 import { DirectoryPickerController } from './directory-picker.ts'
 import { WorkspaceFeed, workspaceView } from './feed.ts'
 import { defaultWorkspaceDirectory, validateDocumentsDirectory } from './default-directory.ts'
+import { DEFAULT_WORKSPACE_DIRECTORY } from './default-workspace.ts'
 import type {
   WorkspaceArchiveSessionRequest,
   WorkspaceArchiveValue,
@@ -102,13 +104,16 @@ export class WorkspaceController extends TypertRemoteService {
    */
   @Remote('initializeDefault')
   async initializeDefault(signal: AbortSignal): Promise<WorkspaceValue | undefined> {
+    const desktopHome = process.env.DSH_DESKTOP_USER_DATA_DIR ? process.env.DSH_HOME : undefined
     const workspace = await this.ctx.workspaceRegistry.initializeDefault(async () => {
+      signal.throwIfAborted()
+      if (desktopHome) return join(desktopHome, DEFAULT_WORKSPACE_DIRECTORY)
       const timeout = AbortSignal.timeout(this.config.documentsLookupTimeoutMs)
       return await defaultWorkspaceDirectory(
         this.config.documentsDirectory, AbortSignal.any([signal, timeout]),
       )
-    })
-    return workspace === undefined ? undefined : { workspace: workspaceView(workspace) }
+    }, Boolean(desktopHome))
+    return workspace === undefined ? undefined : { workspace: workspaceView(workspace, this.ctx.workspaceRegistry.defaultWorkspaceId) }
   }
 
   /**

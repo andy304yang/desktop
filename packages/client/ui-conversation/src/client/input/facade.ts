@@ -70,6 +70,7 @@ export interface SessionInputDeps {
     mode: InputSubmitMode,
     signal: AbortSignal,
     accept: () => void,
+    localFiles?: readonly string[],
   ): Promise<SubmitOutcome>
   /** Live Session and composer-block policy for transcript insertion. */
   quoteInsertionAllowed?: () => boolean
@@ -156,6 +157,7 @@ export class SessionInputShell implements SessionInput {
     setDraft: (text) => { this.setDraft(text) },
     persistDraft: () => { this.persistCurrentDraft() },
     addAttachments: ids => this.addAttachments(ids),
+    pickFiles: () => this.pickFiles(),
     removeAttachment: (id) => { this.removeAttachment(id) },
     pruneAttachments: (ids) => { this.pruneAttachments(ids) },
     submit: () => { this.submit('queue') },
@@ -731,6 +733,11 @@ export class SessionInputShell implements SessionInput {
   ): void {
     this.notifySubmission(attempt.submission)
     const { occurrences, quotes, attachmentIds } = attempt
+    const localFiles = occurrences.flatMap(({ source, appearance, ref, invalid }) => {
+      if (source !== 'reference' || appearance !== 'file' || invalid || !ref.startsWith('@')) return []
+      if (ref.startsWith('@"')) return ref.endsWith('"') ? [ref.slice(2, -1)] : []
+      return [ref.slice(1)]
+    })
     const inputTriggers = this.deps.inputTriggers?.()
     const prompt = serializeDraftPrompt(snapshotDraft(draft, occurrences, undefined, quotes), async (source, ref) => {
       if (inputTriggers === undefined) throw new Error(`no serializer for reference source "${source}"`)
@@ -742,7 +749,8 @@ export class SessionInputShell implements SessionInput {
         this.settleSink(attempt, Promise.resolve({ kind: 'success' }))
         return
       }
-      this.settleSink(attempt, this.deps.defaultSink(text, attachmentIds, mode, attempt.signal, () => { this.acceptSink(attempt) }))
+      this.settleSink(attempt, this.deps.defaultSink(text, attachmentIds, mode, attempt.signal,
+        () => { this.acceptSink(attempt) }, ...(localFiles.length > 0 ? [localFiles] as const : [])))
     }
     if (!(prompt instanceof Promise)) { send(prompt); return }
     void prompt.then(send, (error: unknown) => { this.failSink(attempt, error) })

@@ -30,6 +30,8 @@ export interface PermissionCatalog {
   defaultOptions: PresetOption[]
   /** Effective default when the Config field is omitted. */
   defaultPreset: string
+  /** Desktop tasks capture this installation-wide setting when work starts. */
+  scope?: 'installation'
 }
 
 /** Whole `permissions` Session projection: current durable selection only. */

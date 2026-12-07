@@ -20,7 +20,7 @@
  * file content across the wire, which is a different level of exposure.
  */
 
-import { posix, win32 } from 'node:path'
+import { posix, relative, resolve, win32 } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-fs'
@@ -204,6 +204,7 @@ export class WorkspaceFiles extends TypertRemoteService {
   })
 
   private readonly feed: WorkspaceChangeFeed
+  private readonly desktop: boolean
 
   /**
    * @param ctx - Host context carrying the filesystem and the sandbox policy.
@@ -212,6 +213,8 @@ export class WorkspaceFiles extends TypertRemoteService {
   constructor(ctx: Context, private readonly config: Config) {
     super(ctx, 'workspaceFiles')
     this.feed = new WorkspaceChangeFeed(ctx)
+    const profile: unknown = ctx.root.get('profileContext')
+    this.desktop = typeof profile === 'object' && profile !== null && 'name' in profile && profile.name === 'desktop'
     ctx.inject(['sessions', 'typert'], (scope) => {
       scope.typert.lookups.register('workspaceFileScope', {
         parameter: 'workspaceFileScope',
@@ -482,6 +485,16 @@ export class WorkspaceFiles extends TypertRemoteService {
       throw new RemoteError('workspace-file/not-regular-file', `"${path}" is a ${entry.type}`, { path, kind: entry.type })
     }
     const target = await this.ctx.fs.resolve(path, { cwd: workspaceRoot, signal })
+    if (this.desktop) {
+      const recorded = resolve(target.displayPath)
+      const actual = this.ctx.fs.processPath(target)
+      // macOS exposes these system paths under both spellings.
+      const systemAlias = process.platform === 'darwin'
+        && /^\/(?:etc|tmp|var)(?:\/|$)/u.test(recorded) && actual === `/private${recorded}`
+      if (!systemAlias && relative(recorded, actual) !== '') {
+        throw new RemoteError('workspace-file/path-changed', `文件位置已变更，无法读取原文件：${path}`, { path })
+      }
+    }
     const info = await this.ctx.fs.stat(target, signal)
     if (info === undefined) {
       throw new RemoteError('workspace-file/not-found', `no entry at "${path}"`, { path })

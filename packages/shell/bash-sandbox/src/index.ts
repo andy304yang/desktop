@@ -11,6 +11,7 @@
 
 import { Context } from '@deepseek-ai/cordis'
 import type { ShellExecRequest, ShellExecSpec, ShellExecution, ShellProcess, ShellRunResult } from '@deepseek-ai/dsh-shell'
+import { terminalSandboxPolicy } from '@deepseek-ai/dsh-sandbox'
 import { SandboxUnavailableError } from '@deepseek-ai/dsh-sandbox'
 import type {
   ConfinedArgv,
@@ -185,7 +186,7 @@ export class SandboxBashExecutor extends LocalBashExecutor {
    * @returns the provider's exact argv and settlement-classification facts.
    */
   private confine(command: string, policy: SandboxPolicy, signal?: AbortSignal): Promise<ConfinedArgv> {
-    return this.ctx.sandbox.confine(['bash', '-c', command], policy, signal)
+    return this.ctx.sandbox.confine(['bash', '-c', command], terminalSandboxPolicy(this.ctx, policy), signal)
   }
 }
 

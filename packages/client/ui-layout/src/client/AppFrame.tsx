@@ -20,6 +20,7 @@ import type {
   HostObservable, InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime, PropsStore,
 } from '@deepseek-ai/dsh-client-ui-slots'
 import { CENTER_MIN, clampWidth, computeColumns, RIGHTBAR_DEFAULT_RATIO, RIGHTBAR_MAX_RATIO, RIGHTBAR_MIN, SIDEBAR_AUTO_COLLAPSE, SIDEBAR_COLLAPSED, SIDEBAR_DEFAULT, SIDEBAR_DRAWER_BREAKPOINT } from './columns.ts'
+import type { MainPanelOwnerProps } from './index.ts'
 import { DocumentTitle } from './DocumentTitle.tsx'
 import type { createLayoutStore } from './stores.ts'
 import css from './AppFrame.module.css'
@@ -42,11 +43,12 @@ function CenterColumn(props: { children?: ReactNode; inert: boolean }) {
   return <div className={css.centerCol} {...{ inert: props.inert ? '' : undefined }}>{props.children}</div>
 }
 
-/** Subscribe to the main key without subscribing the column frame to each panel id. */
-function MainPanel({ usePanelInfo, renderSlot }: Pick<PropsRuntime<'root'>, 'usePanelInfo'> & PropsRenderSlots<'main'>) {
-  const panelId = usePanelInfo(info => info.activePanelId)
+/** Render the selected main panel and link global panels to the outer right track. */
+function MainPanel({ panelId, renderSlot, rightWorkspace }: PropsRenderSlots<'main'> & MainPanelOwnerProps & {
+  panelId: string | null
+}) {
   return <div className={css.mainPanel} data-global-panel={panelId !== null || undefined}>
-    {renderSlot('main', {}, { entryKey: panelId ?? 'conversation' })}
+    {renderSlot('main', rightWorkspace ? { rightWorkspace } : {}, { entryKey: panelId ?? 'conversation' })}
   </div>
 }
 
@@ -137,6 +139,17 @@ export function AppFrame({
 }: AppFrameProps) {
   const layoutInfo = useStore(state => state.layoutInfo)
   const frameRef = useRef<HTMLDivElement | null>(null)
+  const panelId = usePanelInfo(info => info.activePanelId)
+  const [rightWorkspaceTarget, setRightWorkspaceTarget] = useState<HTMLDivElement | null>(null)
+  const [rightWorkspaceOwner, setRightWorkspaceOwner] = useState<string | null>(null)
+  const setWorkspaceOpen = useCallback((open: boolean) => {
+    if (panelId === null) return
+    setRightWorkspaceOwner(current => open ? panelId : current === panelId ? null : current)
+  }, [panelId])
+  const moduleRightbarOpen = panelId !== null && panelId === rightWorkspaceOwner
+  const rightbarShown = panelId === null ? layoutInfo.rightbarShown : moduleRightbarOpen
+  const rightbarTrack = panelId === null ? layoutInfo.rightbarTrack : moduleRightbarOpen
+  const rightbarFullscreen = panelId === null && layoutInfo.rightbarFullscreen
   const viewport = layoutInfo.viewportWidth
   const foldedLandscape = useFoldedLandscape(matches => matches)
 
@@ -189,10 +202,10 @@ export function AppFrame({
   // Opening on a narrow frame collapses the left sidebar. Eligibility must
   // include that space before the occupant's first shown report arrives.
   const normal = computeColumns(
-    viewport, !layoutInfo.rightbarShown && narrow ? 0 : sidebarPreference, rightbarPreference, collapsedWidth, centeredSidebar,
+    viewport, (panelId === null ? !rightbarShown && narrow : drawer) ? 0 : sidebarPreference, rightbarPreference, collapsedWidth, centeredSidebar,
   )
   const cols = computeColumns(
-    viewport, drawer ? 0 : sidebarPreference, layoutInfo.rightbarTrack ? rightbarPreference : 0, collapsedWidth, centeredSidebar,
+    viewport, drawer ? 0 : sidebarPreference, rightbarTrack ? rightbarPreference : 0, collapsedWidth, centeredSidebar,
   )
   const colsRef = useRef(cols)
   colsRef.current = cols
@@ -216,7 +229,7 @@ export function AppFrame({
   // chase the live window edge. The counter restarts the settle window when a
   // re-toggle interrupts a running transition.
   const [animating, setAnimating] = useState(0)
-  const trackToggle = `${sidebarCollapsed}:${layoutInfo.rightbarTrack}:${centeredSidebar}`
+  const trackToggle = `${sidebarCollapsed}:${rightbarTrack}:${centeredSidebar}`
   const previousToggle = useRef(trackToggle)
   const previousViewport = useRef(viewport)
   // Arm the transition before child layout effects measure the new column widths.
@@ -275,10 +288,18 @@ export function AppFrame({
     width: sidebarWidth,
     drawer,
   }), [renderSlot, sidebarCollapsed, sidebarWidth, drawer])
+  const canShowWorkspace = normal.rightbar > 0
+  const rightWorkspace = useMemo(() => panelId !== null && rightWorkspaceTarget ? {
+    target: rightWorkspaceTarget, canShow: canShowWorkspace, setOpen: setWorkspaceOpen,
+  } : undefined, [panelId, rightWorkspaceTarget, canShowWorkspace, setWorkspaceOpen])
   const main = useMemo(() => (
-    <MainPanel usePanelInfo={usePanelInfo} renderSlot={renderSlot} />
-  ), [usePanelInfo, renderSlot])
+    <MainPanel panelId={panelId} renderSlot={renderSlot} {...(rightWorkspace && { rightWorkspace })} />
+  ), [panelId, renderSlot, rightWorkspace])
   const overlays = useMemo(() => renderSlot('shell.overlay', {}), [renderSlot])
+  const rightbar = useMemo(() => renderSlot('rightbar', {
+    width: normal.rightbar, viewportWidth: viewport, canShow: canShowWorkspace,
+  }), [renderSlot, normal.rightbar, viewport, canShowWorkspace])
+  const bottom = useMemo(() => renderSlot('shell.bottom', {}), [renderSlot])
   // The leading seat serves drawers and fully hidden macOS sidebars.
   // Windows native captions keep their controls in the caption row instead.
   // AppFrame.module.css reserves clearance for the seat's rendered controls.
@@ -299,8 +320,8 @@ export function AppFrame({
       data-sidebar-drawer={drawer || undefined}
       data-sidebar-instant={drawer && sidebarCollapsed && sidebarTransition.instant || undefined}
       data-rightbar-collapsed={cols.rightbar === 0 || undefined}
-      data-rightbar-fullscreen={layoutInfo.rightbarFullscreen || undefined}
-      data-rightbar-instant={layoutInfo.rightbarInstant || undefined}
+      data-rightbar-fullscreen={rightbarFullscreen || undefined}
+      data-rightbar-instant={(panelId === null && layoutInfo.rightbarInstant) || undefined}
       data-dragging={dragging || undefined}
       data-animating={animateTracks || undefined}
     >
@@ -319,11 +340,13 @@ export function AppFrame({
       <>
         <CenterColumn inert={drawerOpen}>{main}</CenterColumn>
         <RightbarColumn inert={drawerOpen}>
-          {renderSlot('rightbar', { width: normal.rightbar, viewportWidth: viewport, canShow: normal.rightbar > 0 })}
+          {rightbar}
+          <div ref={setRightWorkspaceTarget} className={css.globalRightWorkspace}
+            hidden={!moduleRightbarOpen || !canShowWorkspace} data-panel-right-workspace />
         </RightbarColumn>
       </>
       <div className={css.bottomRow} data-shell-bottom {...{ inert: drawerOpen ? '' : undefined }}>
-        {renderSlot('shell.bottom', {})}
+        {bottom}
       </div>
       <div className={css.overlayLayer} data-shell-overlay>
         {overlays}
@@ -335,7 +358,7 @@ export function AppFrame({
       )}
       {/* The collapsed rail is fixed-width: no resize handle while closed. */}
       {!drawer && !centeredSidebar && !sidebarCollapsed && <DragHandle side="sidebar" left={cols.sidebar} onStart={onSidebarStart} onDrag={onSidebarDrag} onEnd={onDragEnd} />}
-      {layoutInfo.rightbarShown && !layoutInfo.rightbarFullscreen && normal.rightbar > 0 && (
+      {rightbarShown && !rightbarFullscreen && normal.rightbar > 0 && (
         <DragHandle side="rightbar" left={viewport - normal.rightbar} onStart={onRightbarStart} onDrag={onRightbarDrag} onEnd={onDragEnd} />
       )}
     </div>

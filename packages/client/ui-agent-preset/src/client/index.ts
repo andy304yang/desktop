@@ -214,6 +214,10 @@ export function apply(ctx: ClientContext): void {
     })
 
     const startCreatorDraft = () => {
+      if ('sprixTestMarket' in globalThis) {
+        scope.uiWorkspace.startSession(undefined, { agentPreset: 'cordis', isolatedDraft: true })
+        return
+      }
       // The Host composes the reused draft or new Session; the stage only drives the chip's display and introduction.
       // Navigation opens another blank when the main blank lists a different preset, so that blank is not staged.
       const listed = mainBlank()?.projectionValues?.agentPreset

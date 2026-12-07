@@ -79,32 +79,38 @@ export function PermissionSelect({
 }: PermissionSelectProps) {
   const selection = useProjection('permissions')
   const catalog = usePermissionCatalog(state => state.value)
+  const installation = catalog?.scope === 'installation'
+  const unavailable = locked
   const [pick, setPick] = useState<string | null>(null)
   const [open, setOpen] = useState(false)
   const [confirmation, setConfirmation] = useState<string | null>(null)
   const [acknowledged, setAcknowledged] = useState(false)
+  const [error, setError] = useState('')
 
   useEffect(() => {
-    if (!locked && selection !== undefined && catalog !== null
+    if (!unavailable && (installation || selection !== undefined) && catalog !== null
       && (confirmation === null || catalog.options.some(option => option.value === confirmation))) return
     setOpen(false)
     setAcknowledged(false)
     setConfirmation(null)
-  }, [catalog, confirmation, locked, selection])
+  }, [catalog, confirmation, unavailable, installation, selection])
 
-  if (selection === undefined || catalog === null) return null
+  if ((!installation && selection === undefined) || catalog === null) return null
 
-  const currentValue = pick !== null && catalog.options.some(option => option.value === pick)
-    ? pick : selection.currentValue
+  const desktop = 'sprixTestMarket' in globalThis
+  const storedValue = installation ? catalog.defaultPreset : selection?.currentValue ?? catalog.defaultPreset
+  const currentValue = !desktop && !installation && pick !== null && catalog.options.some(option => option.value === pick)
+    ? pick : storedValue
   const current = catalog.options.find(option => option.value === currentValue)
-  const currentLabel = current === undefined
-    ? permissionLabel(currentValue, currentValue, t)
-    : permissionLabel(current.value, current.name, t)
+  const labelOf = (value: string, name: string) => installation && value === 'workspace-write'
+    ? t('installation.requestApproval')
+    : installation && value === FULL_ACCESS ? t('installation.fullAccess') : permissionLabel(value, name, t)
+  const currentLabel = labelOf(currentValue, current?.name ?? currentValue)
   const busy = pick !== null || confirmation !== null
 
   const items: MenuEntry[] = catalog.options.map((option) => {
     const icon = permissionGlyph(option.value)
-    const label = permissionLabel(option.value, option.name, t)
+    const label = labelOf(option.value, option.name)
     const badge = optionBadge(option.value, t)
     return {
       id: option.value,
@@ -122,14 +128,16 @@ export function PermissionSelect({
 
   const submit = (id: string): void => {
     setPick(id)
+    setError('')
     void select(id)
-      .catch(() => false)
-      .then(() => { setPick(null) })
+      .then(saved => { if (!saved && installation) setError(t('installation.saveFailed')) })
+      .catch(() => { if (installation) setError(t('installation.saveFailed')) })
+      .finally(() => { setPick(null) })
   }
 
   const choose = (id: string): void => {
     setOpen(false)
-    if (id === selection.currentValue) return
+    if (id === storedValue) return
     if (id === FULL_ACCESS || id === AUTO_REVIEW) {
       setAcknowledged(false)
       setConfirmation(id)
@@ -150,16 +158,16 @@ export function PermissionSelect({
 
   const confirmationTitle = confirmation === AUTO_REVIEW
     ? t('auto.confirm.title')
-    : t('confirm.title')
+    : t(installation ? 'installation.confirm.title' : 'confirm.title')
   const confirmationDescription = confirmation === AUTO_REVIEW
     ? t('auto.confirm.description')
-    : t('confirm.description')
+    : t(installation ? 'installation.confirm.description' : 'confirm.description')
   const confirmationAcknowledge = confirmation === AUTO_REVIEW
     ? t('auto.confirm.acknowledge')
     : t('confirm.acknowledge')
   const confirmationEnable = confirmation === AUTO_REVIEW
     ? t('auto.confirm.enable')
-    : t('confirm.enable')
+    : t(installation ? 'installation.confirm.enable' : 'confirm.enable')
 
   return (
     <>
@@ -175,9 +183,9 @@ export function PermissionSelect({
           <button
             type="button"
             className={css.trigger}
-            aria-label={t('mode', { name: currentLabel })}
+            aria-label={t(installation ? 'installation.mode' : 'mode', { name: currentLabel })}
             title={current === undefined ? undefined : optionDescription(current, t)}
-            disabled={locked || busy}
+            disabled={unavailable || busy}
             onClick={() => { setOpen(!open) }}
           >
             {permissionGlyph(currentValue) !== undefined && (
@@ -190,6 +198,7 @@ export function PermissionSelect({
           </button>
         }
       />
+      {error && <span role="alert">{error}</span>}
       {confirmation !== null && (
         <RiskConfirmation
           open
@@ -200,7 +209,7 @@ export function PermissionSelect({
           closeLabel={t('close')}
           confirmLabel={confirmationEnable}
           acknowledged={acknowledged}
-          disabled={locked}
+          disabled={unavailable}
           onAcknowledgedChange={setAcknowledged}
           onCancel={closeConfirmation}
           onConfirm={() => { confirmSelection(confirmation) }}

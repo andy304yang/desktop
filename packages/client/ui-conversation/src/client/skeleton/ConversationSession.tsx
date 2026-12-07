@@ -106,7 +106,7 @@ function equalBreadcrumbs(left: readonly Breadcrumb[], right: readonly Breadcrum
  * @returns Session navigation controls, with title and tabs after conversation starts.
  */
 export function ConversationSessionHeader({
-  sessionId, hideChrome, useSessions, useConversationViews, useStore,
+  sessionId, hideChrome, useSessions, useWorkspaces, useConversationViews, useStore,
   renderSlot, renderFactorySlot, open, useContextMenu, selectView, setPinned, t, useEntryPins, useEntryActions,
 }: ConversationSessionHeaderProps) {
   const { getTriggerProps } = useContextMenu()
@@ -114,6 +114,15 @@ export function ConversationSessionHeader({
   const selectedId = useStore(s => s.view)
   const active = resolveActiveView(tabs, selectedId)
   const ancestry = useSessions(s => deriveAncestry(s, sessionId), equalBreadcrumbs)
+  const workspaceSessionId = ancestry[0]?.id ?? sessionId
+  const desktop = 'sprixTestMarket' in globalThis
+  const project = useWorkspaces(snapshot => desktop
+    ? snapshot.items.find(workspace => !workspace.isDefault && workspace.sessionIds.includes(workspaceSessionId))?.title
+    : undefined)
+  const projectCrumb = project ? <span className={css.crumbSeg}>
+    <span className={clsx(css.crumb, css.projectCrumb)} title={project} data-sprix-project-crumb="">{project}</span>
+    <span className={css.crumbSep} aria-hidden="true">/</span>
+  </span> : undefined
   const unpinned = useEntryPins(ids => ids)
   const hasEntryActions = useEntryActions(registered => registered)
   const showTabs = !hideChrome && tabs.length > 1
@@ -145,10 +154,17 @@ export function ConversationSessionHeader({
   return (
     <>
       <div className={css.titleRow}>
+        {hideChrome && projectCrumb && (
+          <nav className={css.crumbs} aria-label={t('session.hierarchy')}>
+            {projectCrumb}
+            <span className={clsx(css.crumb, css.crumbCurrent)}>新聊天</span>
+          </nav>
+        )}
         {!hideChrome && (
           <>
             <div className={css.titleCluster}>
               <nav className={css.crumbs} aria-label={t('session.hierarchy')}>
+                {projectCrumb}
                 {ancestry.map((summary, index) => {
                   const last = index === ancestry.length - 1
                   // The current crumb has no navigation, so it is plain text

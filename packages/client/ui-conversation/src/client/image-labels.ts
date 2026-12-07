@@ -35,6 +35,7 @@ export function attachmentErrorText(
     // A prompt cited a file the Host has no staged upload for (expired
     // process, foreign id): solvable by re-adding the file.
     case 'FILE_NOT_STAGED': return t('file.notStaged')
+    case 'LOCAL_FILE_UNAVAILABLE': return t('file.localUnavailable')
     case 'IMAGE_TOO_MANY_PIXELS': return t('image.tooManyPixels')
     case 'IMAGE_DIMENSION_TOO_LARGE':
       if (limits !== undefined) return t('image.dimensionTooLarge', { size: limits.maxImageDimension })

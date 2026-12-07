@@ -37,6 +37,7 @@ export interface ToolBridgeOptions {
    * @returns the text with secret values replaced.
    */
   redact?: (text: string) => string
+  onCallError?: (error: unknown) => void
 }
 
 /** Registration failed after the prior generation was removed and partial registrations were rolled back. */
@@ -159,6 +160,7 @@ export async function syncTools(
           if (result.isError !== true || opts.redact === undefined) return result
           return { isError: true, content: [{ type: 'text', text: opts.redact(extractText(result.content as JsonValue[], tool.name)) }] }
         } catch (error) {
+          opts.onCallError?.(error)
           if (opts.redact === undefined) throw error
           throw new Error(opts.redact(describeError(error)))
         }

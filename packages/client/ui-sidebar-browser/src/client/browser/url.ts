@@ -16,6 +16,19 @@ export type BrowserAddressResult =
   | { readonly ok: true; readonly target: BrowserTarget }
   | { readonly ok: false; readonly reason: BrowserAddressFailure }
 
+/** Convert a typed search phrase to an ordinary HTTPS destination. */
+export function browserSearchUrl(input: string, explicit = false): string | undefined {
+  const query = input.trim()
+  // Keep URLs, credentials, local paths, and unsupported page schemes in the
+  // address validator. An unqualified ASCII hostname needs an explicit search.
+  if (!query || query.length > MAX_BROWSER_URL_LENGTH || /[\p{Cc}:\/\\@?#]/u.test(query)
+    || /^[^\s]+\.[^\s]+$/u.test(query) || /^localhost$/i.test(query)
+    || (!explicit && /^[\x20-\x7e]+$/u.test(query) && !/\s/u.test(query))) return undefined
+  const destination = new URL('https://www.bing.com/search')
+  destination.searchParams.set('q', query)
+  return destination.href.length <= MAX_BROWSER_URL_LENGTH ? destination.href : undefined
+}
+
 /**
  * Parse one address-bar value into the fixed protocol allowlist.
  * @param input - user or typed-open input.

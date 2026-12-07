@@ -97,6 +97,8 @@ describe('probeServer', () => {
     Config({ transport: 'stdio', serverName: 'probe', command: 'fixture-command' }),
     { ...httpConfig(), url: 'http://example.test/mcp' },
     { ...httpConfig(), url: 'https://user:password@example.test/mcp' },
+    { ...httpConfig(), url: 'https://example.test/mcp?api%5Fkey=private-value' },
+    { ...httpConfig(), url: 'https://example.test/mcp?name=' + 'x'.repeat(2048) },
   ])('refuses unsupported Desktop MCP configurations before connecting', async config => {
     expect(await probeServer(desktopContext(), config)).toMatchObject({ ok: false, stage: 'connect' })
     expect(mockConnect).not.toHaveBeenCalled()
@@ -108,7 +110,7 @@ describe('probeServer', () => {
     const headers = { 'X-Test': 'fixture-header' }
     const config = Config({ transport: 'streamable-http', serverName: 'probe', url, headers })
     expect(await probeServer(desktopContext(), config)).toMatchObject({ ok: true })
-    expect(StreamableHTTPClientTransport).toHaveBeenCalledWith(new URL(url), { requestInit: { headers } })
+    expect(StreamableHTTPClientTransport).toHaveBeenCalledWith(new URL(url), { requestInit: { headers }, fetch: expect.any(Function) })
   })
 
   it('answers with the server identity and paginated tool names, then closes', async () => {

@@ -545,6 +545,32 @@ describe('ConversationRoot resident composer', () => {
     expect(b.lineageOwners.at(-1)?.openTitle).toBeUndefined()
   })
 
+  it('keeps the desktop project name read-only before and after the first message', () => {
+    vi.stubGlobal('sprixTestMarket', {})
+    const b = mount(sessionSnapshotOf({ blank: true }), [{
+      ...workspace('project'), title: '季度报告', sessionIds: [SID],
+    }])
+    const header = () => b.view.getByRole('navigation', { name: '会话层级' })
+    expect(within(header()).getByText('新聊天')).toBeTruthy()
+    const project = within(header()).getByText('季度报告')
+    expect(project.tagName).toBe('SPAN')
+    expect(project.closest('a, button')).toBeNull()
+    fireEvent.click(project)
+    expect(b.open).not.toHaveBeenCalled()
+    expect(b.retargetWorkspace).not.toHaveBeenCalled()
+    act(() => { b.session.set(sessionSnapshotOf({ blank: false })) })
+    expect(within(header()).getByText('季度报告').tagName).toBe('SPAN')
+    expect(within(header()).getByText('Child')).toBeTruthy()
+  })
+
+  it('does not treat a renamed ordinary workspace as a desktop project', () => {
+    vi.stubGlobal('sprixTestMarket', {})
+    const b = mount(sessionSnapshotOf({ blank: false }), [{
+      ...workspace('ordinary'), isDefault: true, title: '已改名的普通工作区', sessionIds: [SID],
+    }])
+    expect(b.view.getByRole('navigation', { name: '会话层级' }).textContent).not.toContain('已改名的普通工作区')
+  })
+
   it('active phase: fixed header outside the scrollport; sticky composer seat inside it', () => {
     const b = mount(sessionSnapshotOf())
     const host = b.view.container.querySelector('[data-conversation-scroll]')

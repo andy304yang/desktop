@@ -35,6 +35,12 @@ export interface SessionListMetadata {
   readonly blank: boolean
   /** Latest human-authored prompt time in the folded prefix. */
   readonly lastPromptAt: number | null
+  /** Latest committed assistant reply time in the folded prefix. */
+  readonly lastReplyAt?: number | undefined
+  /** Latest platform settlement appended to the source conversation. */
+  readonly lastMarketSettlementAt?: number | undefined
+  /** Original conversation identity, so a fork does not inherit unread state. */
+  readonly marketSettlementSourceId?: string | undefined
 }
 
 /**
@@ -197,11 +203,16 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'session/agent-busy': { readonly reason: string }
     'session/invalid-time-zone': { readonly value: string }
     'session/workspace-attach-failed': { readonly sessionId: SessionId; readonly workspaceId: string }
+    'session/workspace-directory-unavailable': {
+      readonly workspaceId: string
+      readonly path: string
+      readonly status: 'missing' | 'unavailable'
+    }
     'agent-preset/conflict': {
       readonly sessionId: SessionId
       readonly requestedPreset: string
     }
-    'session/attachment-invalid': { readonly reason: string }
+    'session/attachment-invalid': { readonly reason: string; readonly fileName?: string }
     'session/queue-item-not-found': { readonly itemId: MessageId }
     'session/steer-unavailable': { readonly itemId: MessageId }
     'session/title-invalid': { readonly sessionId: SessionId }
@@ -329,6 +340,8 @@ export interface SessionPromptRequest {
   /** Non-whitespace text or attachments; an empty array continues an eligible failed idle Session. */
   readonly content: readonly PromptContentPart[]
   readonly clientTimeZone?: string
+  /** Selected file chips, resolved by the desktop Host before granting read access. */
+  readonly localFiles?: readonly string[]
 }
 
 /** Receipt after one prompt enters the target Agent inbox. */
@@ -716,7 +729,7 @@ declare module '@deepseek-ai/cordis' {
      * @param sessionId - addressed Session identity.
      * @param updatedAt - durable message time used for list ordering.
      */
-    'api-session/activity'(sessionId: SessionId, updatedAt: number): void
+    'api-session/activity'(sessionId: SessionId, updatedAt: number, source?: 'market-settlement'): void
     /**
      * One Agent failed outside a durable turn position.
      * @mode emit

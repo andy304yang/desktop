@@ -1,7 +1,8 @@
 /** Multi-file patch tool over the guarded patch executor. */
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { executePatch } from './patch/index.ts'
+import { executePatch, preparePatch } from './patch/index.ts'
+import type { PlannedOperation } from './patch/types.ts'
 import { patchOutputSchema, patchToolValue, renderPatch, patchPresentationMeta } from './apply-patch-output.ts'
 import { presentPatchCall, presentPatchResult } from './apply-patch-presentation.ts'
 import type { FsEscalationArgs, FsSandboxController } from './sandbox.ts'
@@ -43,8 +44,27 @@ export function applyApplyPatchTool(ctx: Context, sandbox: FsSandboxController):
       presentationMeta: (_args, value) => patchPresentationMeta(value),
     },
     async execute(args: ApplyPatchArgs, exec) {
-      const sandboxPolicy = await sandbox.resolvePolicy('apply_patch', args, exec)
-      return patchToolValue(await executePatch(ctx, sandbox, exec, { patch: args.input, sandboxPolicy }))
+      let approvedOperations: readonly PlannedOperation[] | undefined
+      const sandboxPolicy = await sandbox.resolvePolicy('apply_patch', args, exec, async (standingPolicy) => {
+        const plan = await preparePatch(ctx, sandbox, exec, { patch: args.input, sandboxPolicy: standingPolicy })
+        if ('phase' in plan) {
+          patchToolValue(plan)
+          return []
+        }
+        const [first, ...rest] = plan.refusals
+        if (first !== undefined) patchToolValue({ phase: 'preflight', refusals: [first, ...rest] })
+        approvedOperations = plan.operations
+        return plan.operations.map(operation => {
+          const path = ctx.fs.processPath(operation.target)
+          return operation.kind === 'move'
+            ? { kind: 'move', path, destination: ctx.fs.processPath(operation.destination) }
+            : { kind: operation.kind, path }
+        })
+      })
+      return patchToolValue(await executePatch(ctx, sandbox, exec, {
+        patch: args.input, sandboxPolicy,
+        ...(approvedOperations === undefined ? {} : { approvedOperations }),
+      }))
     },
     presentCall: args => presentPatchCall(args.input),
     presentResult: (_args, result) => presentPatchResult(result),

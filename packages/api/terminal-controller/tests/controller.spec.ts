@@ -1,5 +1,5 @@
 /** Session identity, allocation races, human execution permissions and real PTY behavior. */
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
@@ -600,6 +600,51 @@ it.skipIf(process.platform === 'win32')('runs a real interactive shell with comp
     await expect(handle.done).resolves.toBeDefined()
   } finally {
     await runtime.dispose()
+    await ctx.fiber.dispose()
+    await rm(cwd, { recursive: true, force: true })
+  }
+})
+
+it.skipIf(process.platform === 'win32')('ends the removed conversation’s real terminal and preserves its workspace and other terminals', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'dsh-removed-chat-terminal-'))
+  const output = join(cwd, 'output.txt')
+  const ctx = new Context()
+  await ctx.plugin(LocalSubprocessRuntime)
+  try {
+    await writeFile(output, 'keep this output')
+    const removedSessionIds: SessionId[] = []
+    ctx.provide('workspaceRegistry', { removedSessionIds } as never)
+    ctx.provide('workingDirectory', { ensure: async () => cwd } as never)
+    ctx.provide('sandboxPolicy', { resolve: () => ({ mode: 'danger-full-access', workspaceRoot: cwd }) } as never)
+    const spawn = vi.spyOn(ctx.subprocess, 'spawnTerminal')
+    const controller = new TerminalController(ctx, config)
+    const first = owner(ctx, 'removed', cwd)
+    const second = owner(ctx, 'still-open', cwd)
+    await controller.create(first, request, signal())
+    await controller.create(second, request, signal())
+    const firstShell = await spawn.mock.results[0]!.value as SubprocessTerminalHandle
+    const secondShell = await spawn.mock.results[1]!.value as SubprocessTerminalHandle
+    const childPidPath = join(cwd, 'child.pid')
+    await firstShell.write('sleep 300 & echo $! > child.pid; wait\r')
+    const childPid = async () => Number(await readFile(childPidPath, 'utf8').catch(() => ''))
+    await expect.poll(childPid).toBeGreaterThan(1)
+    const child = await childPid()
+
+    await ctx.parallel('workspace/session-stop', { sessionId: first.id })
+    expect(controller.list(first.id)).toHaveLength(1)
+    expect(() => process.kill(child, 0)).not.toThrow()
+    removedSessionIds.push(first.id)
+    await ctx.parallel('workspace/session-stop', { sessionId: first.id })
+
+    await expect(firstShell.done).resolves.toBeDefined()
+    expect(() => process.kill(child, 0)).toThrow(/ESRCH/)
+    expect(controller.list(first.id)).toEqual([])
+    expect(controller.list(second.id)).toMatchObject([{ state: 'running' }])
+    await secondShell.write('printf alive\r')
+    await expect(readFile(output, 'utf8')).resolves.toBe('keep this output')
+    await expect(controller.create(first, request, signal())).rejects.toThrow('此对话已移除')
+    expect(spawn).toHaveBeenCalledTimes(2)
+  } finally {
     await ctx.fiber.dispose()
     await rm(cwd, { recursive: true, force: true })
   }

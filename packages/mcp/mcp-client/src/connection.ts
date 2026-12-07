@@ -21,7 +21,7 @@ import { assertNever, deepEqualJson, type JsonValue } from '@deepseek-ai/dsh-uti
 import type { ServerContext } from './server-context.ts'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { withDeadline } from './deadline.ts'
-import { McpLocalError } from './diagnostic.ts'
+import { McpLocalError, mcpAuthorizationRequired } from './diagnostic.ts'
 import type { McpStatusCell } from './status.ts'
 import type { McpCloseResult } from './types.ts'
 import { McpGeneration } from './generation.ts'
@@ -130,10 +130,11 @@ export interface ConnectionHandle extends ServerContext {
 export function startConnection(ctx: Context, config: Config, policy: ResolvedReconnectPolicy, status: McpStatusCell): ConnectionHandle {
   const label = `mcp-client(${config.serverName})`
   const binding = new McpTemplateBinding(ctx, config)
+  const desktopOAuth = binding.desktop && config.transport === 'streamable-http' && config.desktopOAuth === true
   const diagnostic = (error: unknown, operation: string): string => binding.diagnostic(error, operation)
   const lifetime = new AbortController()
   const readiness = Promise.withResolvers<ConnectionOutcome>()
-  type Generation = { wire: McpGeneration; connectedAt?: number }
+  type Generation = { wire: McpGeneration; connectedAt?: number; authorization?: string }
   let current: Generation | undefined
   let bindingValue: { config?: Config } | undefined
   let disposed = false
@@ -187,7 +188,10 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
           serverName: config.serverName,
           toolCallTimeoutMs: config.toolCallTimeoutMs,
           signal,
-          ...config.expandTemplates ? { redact: (text: string) => binding.redact(text) } : {},
+          ...(desktopOAuth ? { onCallError: (error: unknown) => {
+            if (mcpAuthorizationRequired(error)) lost(record, diagnostic(error, 'authorization'), true)
+          } } : {}),
+          ...(config.expandTemplates || desktopOAuth ? { redact: (text: string) => binding.redact(text) } : {}),
         }, disposers, () => isCurrent(record))
       })
     })
@@ -195,7 +199,7 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
     return run
   }
 
-  function scheduleReconnect(error: string, connectedAt?: number): void {
+  function scheduleReconnect(error: string, connectedAt?: number, rejectedAuthorization?: string): void {
     if (disposed || closureFailure !== undefined) return
     if (!policy.enabled) {
       const message = connectedAt !== undefined
@@ -220,17 +224,22 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
       nextRetryAtMs: Date.now() + delayMs, lastError: error })
     reconnectTimer = setTimeout(() => {
       reconnectTimer = undefined
-      settling = connectGeneration()
+      settling = connectGeneration(rejectedAuthorization)
     }, delayMs)
     reconnectTimer.unref()
   }
 
-  function lost(record: Generation, error: string): void {
+  function lost(record: Generation, error: string, needsAuthorization = false): void {
     if (!isCurrent(record)) return
     current = undefined
-    settling = close(record).then((confirmed) => {
+    settling = close(record).then(async (confirmed) => {
       readiness.resolve({ error: new Error(error) })
-      if (confirmed) scheduleReconnect(error, record.connectedAt)
+      if (!confirmed || disposed) return
+      if (needsAuthorization) {
+        clearTools()
+        if (record.authorization) await connectGeneration(record.authorization)
+        else status.update({ state: 'waiting-credentials', lastError: error })
+      } else scheduleReconnect(error, record.connectedAt)
     })
   }
 
@@ -279,7 +288,7 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
     })
   }
 
-  async function connectGeneration(): Promise<void> {
+  async function connectGeneration(rejectedAuthorization?: string): Promise<void> {
     if (isStopped()) return
     const client = new Client({ name: 'dsh-mcp-client', version: '0.0.1' }, {
       capabilities: {}, versionNegotiation: { mode: 'auto' },
@@ -301,7 +310,8 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
           status.update({ state: 'connected', toolCount: disposers.size, connectedAt: record.connectedAt })
         }
       } catch (error) {
-        if (error instanceof McpToolRegistrationError) lost(record, diagnostic(error, 'tool synchronization'))
+        if (desktopOAuth && mcpAuthorizationRequired(error)) lost(record, diagnostic(error, 'authorization'), true)
+        else if (error instanceof McpToolRegistrationError) lost(record, diagnostic(error, 'tool synchronization'))
         else if (isCurrent(record)) ctx.logger.error(`${label}: tool re-sync failed: ${diagnostic(error, 'tool synchronization')}`)
       }
     }
@@ -309,9 +319,12 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
       const startedAt = Date.now()
       const remaining = (): number | undefined => config.startupTimeoutMs === undefined ? undefined
         : config.startupTimeoutMs - (Date.now() - startedAt)
-      const resolved = await record.wire.run(signal => binding.resolve(signal), remaining())
+      const resolved = await record.wire.run(signal => binding.resolve(signal, rejectedAuthorization), remaining())
+      if (desktopOAuth && resolved.transport === 'streamable-http' && resolved.headers.Authorization) {
+        record.authorization = resolved.headers.Authorization
+      }
       bindingValue = { config: resolved }
-      await record.wire.connect(resolved, remaining())
+      await record.wire.connect(resolved, remaining(), binding.desktop)
       if (!isCurrent(record)) return
       const text = client.getInstructions()?.trimEnd() ?? ''
       const instructions = text ? `### MCP server: ${config.serverName}\n\n${text}` : ''
@@ -331,19 +344,26 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
       if (current !== record) return
       current = undefined
       const confirmed = await close(record)
-      readiness.resolve({ error: config.expandTemplates ? new Error(diagnostic(error, 'startup')) : error })
+      if (!disposed && confirmed && desktopOAuth && mcpAuthorizationRequired(error)
+        && record.authorization && !rejectedAuthorization) {
+        clearTools()
+        await connectGeneration(record.authorization)
+        return
+      }
+      readiness.resolve({ error: config.expandTemplates || desktopOAuth ? new Error(diagnostic(error, 'startup')) : error })
       if (disposed || !confirmed) return
-      if (error instanceof MissingTemplateValue) {
+      if (error instanceof MissingTemplateValue || (desktopOAuth && mcpAuthorizationRequired(error))) {
         bindingValue = {}
+        if (desktopOAuth) clearTools()
         status.update({ state: 'waiting-credentials', lastError: diagnostic(error, 'credential resolution') })
         return
       }
       ctx.logger.warn(`${label}: connection attempt failed: ${diagnostic(error, 'startup')}`)
-      scheduleReconnect(diagnostic(error, 'startup'))
+      scheduleReconnect(diagnostic(error, 'startup'), undefined, rejectedAuthorization)
     }
   }
 
-  settling = Promise.resolve().then(connectGeneration)
+  settling = Promise.resolve().then(() => connectGeneration())
 
   return {
     ready: readiness.promise,
@@ -378,6 +398,7 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
             }
           })
         } catch (error) {
+          if (desktopOAuth && mcpAuthorizationRequired(error)) lost(record, diagnostic(error, 'authorization'), true)
           if (config.expandTemplates) throw new Error(diagnostic(error, request.method))
           throw error
         }

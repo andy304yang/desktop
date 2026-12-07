@@ -8,6 +8,7 @@ import {
   IconLinkOutlineRegular,
   IconRefreshOutlineRegular, Tooltip,
   IconRightUpOutlineRegular,
+  IconSearchOutlineRegular,
   SHIELD_OUTLINE_PATH,
   ICON_REGULAR_STROKE,
 } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -15,6 +16,7 @@ import type { InjectFace, PropsLocale, PropsRuntime, PropsStore } from '@deepsee
 import type { BrowserInjected } from '../browser/BrowserController.ts'
 import { emptyBrowserFrame } from '../browser/BrowserFrame.ts'
 import { currentBrowserTarget } from '../browser/BrowserPersistence.ts'
+import { browserSearchUrl } from '../browser/url.ts'
 import type { BrowserStore } from '../browser/store.ts'
 import css from './Browser.module.css'
 
@@ -37,15 +39,16 @@ export type BrowserBodyProps = PropsRuntime<'sidebar.right.pane.tab'>
   & PropsLocale<'sidebarBrowser'>
   & InjectFace<BrowserInjected>
 
-function useBrowserDraft(url: string | undefined, revision: number): readonly [string, (value: string) => void] {
+function useBrowserDraft(url: string | undefined, revision: number): readonly [string, (value: string) => void, boolean] {
   const [edit, setEdit] = useState<{ readonly revision: number; readonly value: string }>()
-  return [edit?.revision === revision ? edit.value : url ?? '',
-    (value) => { setEdit({ revision, value }) }]
+  const edited = edit?.revision === revision
+  return [edited ? edit.value : url ?? '',
+    (value) => { setEdit({ revision, value }) }, edited]
 }
 
 /** Render provider-neutral navigation state and optional controls. */
 export function BrowserBody(props: BrowserBodyProps): ReactNode {
-  const { mount, loadUrl, restore, goBack, goForward, reload, setSandbox, useBrowserState, useStore, useTabInfo, t } = props
+  const { mount, loadUrl, restore, goBack, goForward, reload, setSandbox, addressSearch, useBrowserState, useStore, useTabInfo, t } = props
   const { tab } = useTabInfo()
   useEffect(() => tab.actions.bindCommands({ refresh: () => { reload(tab.id) } }), [tab.actions, tab.id, reload])
   const saved = useStore(state => state.byTab[tab.id])
@@ -55,9 +58,12 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
   const [mountEpoch, setMountEpoch] = useState(0)
   const state = useBrowserState(tab.id)
   const frame = state?.frame ?? EMPTY_FRAME
+  const [revealFailure, setRevealFailure] = useState<typeof frame.download>()
+  const [resumeFailure, setResumeFailure] = useState<typeof frame.download>()
   const restoreTarget = state === undefined ? currentBrowserTarget(initial.current) : state.restoreTarget
   const target = frame.target ?? restoreTarget
-  const [draft, setDraft] = useBrowserDraft(target?.url ?? initialUrl.current, state?.addressRevision ?? 0)
+  const [draft, setDraft, edited] = useBrowserDraft(target?.url ?? initialUrl.current, state?.addressRevision ?? 0)
+  const composing = useRef(false)
 
   useLayoutEffect(() => {
     const hide = mount({
@@ -74,7 +80,13 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
   const sandboxed = frame.sandboxEnabled
   const failure = state?.addressFailure
   const error = frame.error
-  const submit = (event: FormEvent): void => { event.preventDefault(); loadUrl(tab.id, draft) }
+  const addressLabel = t(addressSearch ? 'address.searchPlaceholder' : 'address.placeholder')
+  const inferredSearch = addressSearch && edited ? browserSearchUrl(draft) : undefined
+  const explicitSearch = addressSearch && edited ? browserSearchUrl(draft, true) : undefined
+  const submit = (event: FormEvent): void => {
+    event.preventDefault()
+    if (!composing.current) loadUrl(tab.id, inferredSearch ?? draft)
+  }
 
   return (
     <div className={css.root}>
@@ -88,13 +100,22 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
           <input
             className={[css.address, unknown ? css.addressUnknown : ''].join(' ')}
             value={draft}
-            aria-label={t('address.placeholder')}
-            placeholder={t('address.placeholder')}
+            aria-label={addressLabel}
+            placeholder={addressLabel}
+            autoComplete="off"
             spellCheck={false}
+            onCompositionStart={() => { composing.current = true }}
+            onCompositionEnd={() => { composing.current = false }}
             onChange={(event) => { setDraft(event.currentTarget.value) }}
           />
           {unknown && <span className={css.addressChanged}>{t('address.changed')}</span>}
-          <button type="submit" className={[css.tool, css.addressGo].join(' ')} aria-label={t('go')} title={t('go')}><IconLinkOutlineRegular /></button>
+          {explicitSearch !== undefined && inferredSearch === undefined && <button type="button" className={css.tool}
+            aria-label={t('search.web')} title={t('search.web')}
+            onClick={() => { if (!composing.current) loadUrl(tab.id, explicitSearch) }}><IconSearchOutlineRegular /></button>}
+          <button type="submit" className={[css.tool, css.addressGo].join(' ')}
+            aria-label={t(inferredSearch ? 'search.web' : 'go')} title={t(inferredSearch ? 'search.web' : 'go')}>
+            {inferredSearch ? <IconSearchOutlineRegular /> : <IconLinkOutlineRegular />}
+          </button>
         </div>
         <button type="button" className={css.tool} aria-label={t('external')} title={t('external')} disabled={externalUrl === undefined}
           onClick={externalUrl === undefined ? undefined : () => { window.open(externalUrl, '_blank', 'noopener,noreferrer') }}
@@ -109,6 +130,24 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
         ><SandboxPolicyIcon sandboxed={sandboxed} /></button>}
       </form>
       {sandboxed === false && <div className={css.sandboxWarning} role="status">{t('sandbox.warning')}</div>}
+      {frame.download && <div className={css.downloadStatus}>
+        <span role="status">{t(`download.${frame.download.status}`, { name: frame.download.name })}
+          {frame.download.progress !== undefined && <> · {frame.download.progress}%</>}
+          {revealFailure === frame.download && <> · {t('download.revealUnavailable')}</>}
+          {resumeFailure === frame.download && <> · {t('download.resumeUnavailable')}</>}
+        </span>
+        {frame.download.status === 'interrupted' && frame.download.canResume && props.resumeDownload &&
+          <Button variant="outline" size="sm" onClick={() => {
+            void props.resumeDownload?.(tab.id).then(resumed => setResumeFailure(resumed ? undefined : frame.download))
+          }}>{t('download.resumeAction')}</Button>}
+        {(frame.download.status === 'downloading' || frame.download.status === 'interrupted') &&
+          props.cancelDownload && <Button variant="outline" size="sm"
+          onClick={() => props.cancelDownload?.(tab.id)}>{t('download.cancelAction')}</Button>}
+        {frame.download.status === 'saved' && props.revealDownload && <Button variant="outline" size="sm"
+          onClick={() => { void props.revealDownload?.(tab.id).then(found => setRevealFailure(found ? undefined : frame.download)) }}>
+          {t('download.revealAction')}
+        </Button>}
+      </div>}
       {error !== undefined && <div className={css.failure} role="status">{error.code !== undefined && error.description !== undefined
         ? t('load.failed.detail', { code: String(error.code), description: error.description })
         : t('load.failed')}</div>}
@@ -124,7 +163,7 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
           </Button>
         </section>}
         {restoreTarget === undefined && (target === undefined || frame.loading) && error === undefined && <div className={css.placeholder}>
-          <div className={css.start}>{t(target === undefined ? 'start' : 'loading')}</div>
+          <div className={css.start}>{t(target === undefined ? addressSearch ? 'start.search' : 'start' : 'loading')}</div>
         </div>}
       </div>
       {unknown && <p className={css.limit}>{t('address.unknown')}</p>}

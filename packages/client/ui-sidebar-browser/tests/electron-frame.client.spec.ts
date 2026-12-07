@@ -3,6 +3,42 @@ import { expect, it, vi } from 'vitest'
 import { ElectronWebViewImpl } from '../src/client/electron/ElectronWebViewImpl.ts'
 import { ElectronWebviewPresentation, type WebviewElement } from '../src/client/electron/ElectronWebviewPresentation.ts'
 import type { DesktopBrowserBridge, DesktopBrowserLeaseId } from '../src/types.ts'
+import { electronFixture } from './electron-harness.client.ts'
+
+it('retries the failed link rather than the previous successful page', async () => {
+  const fixture = electronFixture()
+  const original = 'https://example.test/'
+  const failed = 'https://example.test/report'
+  try {
+    fixture.mount()
+    fixture.frame.loadUrl({ kind: 'https', url: original, title: 'Example' })
+    const guest = await fixture.guest()
+    guest.emit('dom-ready')
+    guest.state.url = original
+    guest.emit('did-navigate')
+    guest.emit('did-fail-load', {
+      isMainFrame: false, validatedURL: 'https://another.test/frame', errorCode: -105, errorDescription: 'ERR_NAME_NOT_RESOLVED',
+    })
+    expect(fixture.frame.getSnapshot()).toMatchObject({ target: { url: original }, error: undefined })
+
+    guest.emit('did-start-navigation', { isMainFrame: true, url: failed })
+    guest.emit('did-fail-load', {
+      isMainFrame: true, validatedURL: failed, errorCode: -102, errorDescription: 'ERR_CONNECTION_REFUSED',
+    })
+    guest.emit('did-navigate')
+    expect(fixture.frame.getSnapshot()).toMatchObject({ address: 'requested', target: { url: failed }, error: { code: -102 } })
+    expect(fixture.persist).toHaveBeenLastCalledWith(expect.objectContaining({ entries: [expect.objectContaining({ url: failed })] }))
+    fixture.frame.reload()
+    expect(guest.loadURL.mock.calls).toEqual([[original], [failed]])
+
+    guest.state.url = failed
+    guest.state.loading = false
+    guest.emit('did-navigate')
+    expect(fixture.frame.getSnapshot()).toMatchObject({ address: 'observed', target: { url: failed }, error: undefined })
+  } finally {
+    await fixture.dispose()
+  }
+})
 
 it('clears a failed load when the main page retries without a toolbar command', async () => {
   let url = 'about:blank'
@@ -15,6 +51,7 @@ it('clears a failed load when the main page retries without a toolbar command', 
   const bridge: DesktopBrowserBridge = {
     acquire: vi.fn(async () => ({ lease: 'lease' as DesktopBrowserLeaseId, partition: 'partition' })),
     release: vi.fn(async () => {}), onOpenRequested: () => () => {},
+    onDownload: () => () => {},
   }
   const presentation = new ElectronWebviewPresentation({ mounted: () =>{  frame.attach() }, unmounted: () =>{  frame.detach() } })
   const frame = new ElectronWebViewImpl({ initial: undefined, persist: vi.fn(), openRequested: vi.fn() },

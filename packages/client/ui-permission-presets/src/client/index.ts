@@ -85,7 +85,11 @@ function optionsOf(
       id: option.value,
       label: option.value === AUTO_REVIEW_PRESET
         ? t('auto.label')
-        : displayPermissionPreset(option.value, option.name, t),
+        : catalog.scope === 'installation' && option.value === 'workspace-write'
+          ? t('installation.requestApproval')
+          : catalog.scope === 'installation' && option.value === FULL_ACCESS_PRESET
+            ? t('installation.fullAccess')
+            : displayPermissionPreset(option.value, option.name, t),
       ...(option.value === AUTO_REVIEW_PRESET ? { badge: t('auto.badge') } : {}),
       ...(option.value === AUTO_REVIEW_PRESET
         ? { detail: t('auto.description') }
@@ -94,11 +98,14 @@ function optionsOf(
       ...(option.value === FULL_ACCESS_PRESET || option.value === AUTO_REVIEW_PRESET
         ? {
           confirmation: {
-            title: t(option.value === AUTO_REVIEW_PRESET ? 'auto.confirm.title' : 'confirm.title'),
-            description: t(option.value === AUTO_REVIEW_PRESET ? 'auto.confirm.description' : 'confirm.description'),
+            title: t(option.value === AUTO_REVIEW_PRESET ? 'auto.confirm.title'
+              : catalog.scope === 'installation' ? 'installation.confirm.title' : 'confirm.title'),
+            description: t(option.value === AUTO_REVIEW_PRESET ? 'auto.confirm.description'
+              : catalog.scope === 'installation' ? 'installation.confirm.description' : 'confirm.description'),
             acknowledgeLabel: t(option.value === AUTO_REVIEW_PRESET ? 'auto.confirm.acknowledge' : 'confirm.acknowledge'),
             cancelLabel: t('confirm.cancel'),
-            confirmLabel: t(option.value === AUTO_REVIEW_PRESET ? 'auto.confirm.enable' : 'confirm.enable'),
+            confirmLabel: t(option.value === AUTO_REVIEW_PRESET ? 'auto.confirm.enable'
+              : catalog.scope === 'installation' ? 'installation.confirm.enable' : 'confirm.enable'),
           },
         }
         : {}),
@@ -158,10 +165,21 @@ export function apply(ctx: ClientContext): void {
     ctx.configForms.describe(), ctx, catalog)
   const load = (): Promise<void> => controller.load()
   const select = (preset: string): Promise<void> => controller.select(preset)
+  async function selectForInstallation(preset: string): Promise<boolean> {
+    await controller.load()
+    await controller.select(preset)
+    const state = controller.store.getSnapshot()
+    if (state.status !== 'ready' || state.currentValue !== preset) {
+      throw new Error(state.error || 'The permission setting could not be saved.')
+    }
+    catalog.refresh()
+    return (await catalog.load()).defaultPreset === preset
+  }
   const injected = (): PermissionRowInjected => ({
     hooks: { permission: controller.store },
     load,
     select,
+    installationText: t,
   })
 
   ctx.effect(() => () => { controller.dispose() }, 'ui-permission: settings row directory')
@@ -179,7 +197,8 @@ export function apply(ctx: ClientContext): void {
     locale: PERMISSION_ACCESS_NS,
     inject: (sessionId: SessionId): PermissionSelectInjected => ({
       hooks: { permissionCatalog: catalog.store },
-      select: preset => submit(sessionId, preset),
+      select: preset => catalog.store.getSnapshot().value?.scope === 'installation'
+        ? selectForInstallation(preset) : submit(sessionId, preset),
     }),
   }, PermissionSelect))
 
@@ -194,9 +213,11 @@ export function apply(ctx: ClientContext): void {
       options: async (session) => {
         const selection = selectionOf(sessionFor(session))
         if (selection === undefined) throw new Error('permission presets are not available on this host')
-        return optionsOf(await catalog.load(), selection.currentValue, t)
+        const available = await catalog.load()
+        return optionsOf(available, available.scope === 'installation' ? available.defaultPreset : selection.currentValue, t)
       },
-      onSelect: (option, session) => submit(session.sessionId, option.id).then(() => undefined),
+      onSelect: (option, session) => (catalog.store.getSnapshot().value?.scope === 'installation'
+        ? selectForInstallation(option.id) : submit(session.sessionId, option.id)).then(() => undefined),
     },
   }), 'ui-permission: /permission decoration')
 }

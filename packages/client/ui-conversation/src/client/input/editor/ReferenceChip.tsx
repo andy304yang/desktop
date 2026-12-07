@@ -13,6 +13,8 @@ import referenceCss from './composer-editor.module.css'
 /** Display inputs of one chip (the node's cached owner projections). */
 export interface ReferenceChipProps {
   readonly label: string
+  /** Full path of a local file or folder, when stored as an absolute mention. */
+  readonly title?: string | undefined
   /** Domain glyph; absent renders the trigger marker instead of an icon. */
   readonly appearance?: ReferenceIconKind | undefined
   /** Owner-resolution failure styling bit. */
@@ -24,9 +26,9 @@ export interface ReferenceChipProps {
  * @param props - label, optional domain glyph, and the invalid bit.
  * @returns the chip body (icon + truncating label).
  */
-export function ReferenceChip({ label, appearance, invalid }: ReferenceChipProps): ReactNode {
+export function ReferenceChip({ label, title = label, appearance, invalid }: ReferenceChipProps): ReactNode {
   return (
-    <span className={clsx(referenceCss.reference, css.chip, appearance === 'file' && !invalid && referenceCss.openable, invalid && css.invalid)} title={label}>
+    <span className={clsx(referenceCss.reference, css.chip, appearance === 'file' && !invalid && referenceCss.openable, invalid && css.invalid)} title={title}>
       {appearance === undefined
         ? <span className={css.marker} aria-hidden>@</span>
         : <ReferenceIconRegular kind={appearance} size={14} className={css.icon} />}

@@ -18,6 +18,15 @@
       "path": "../../fs/fs"
     },
     {
+      "path": "../../attachment/attachment"
+    },
+    {
+      "path": "../../sandbox/sandbox-policy"
+    },
+    {
+      "path": "../../interaction/user-approval"
+    },
+    {
       "path": "../../llm/llm"
     },
     {

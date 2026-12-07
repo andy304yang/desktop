@@ -22,9 +22,9 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   LAUNCHER_BIN,
@@ -39,7 +39,7 @@ import type { ConfinedArgv, ConfinedSandboxMode, RunnerFailureRule, SandboxEnfor
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { AclWriteGrant, isTempRootInsideWorkspace, registerAclDiagnosisSkill, tempWriteSid, workspaceWriteSid } from '@deepseek-ai/dsh-sandbox-windows-acl'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
-import { bwrapProfileArgs, landlockProfileArgs, seatbeltProfileArgs } from './profiles.ts'
+import { bwrapProfileArgs, desktopSeatbeltProfileArgs, landlockProfileArgs, seatbeltProfileArgs } from './profiles.ts'
 
 /**
  * Classify one failed Windows ACL preparation step; the platform failure, or an
@@ -293,6 +293,8 @@ export class LocalSandboxProvider extends SandboxProvider {
   private readonly workspaceGrants = new Map<string, AclWriteGrant>()
   private readonly tempCapabilities = new Map<string, AclTempCapability>()
 
+  private readonly desktopTemps = new Map<string, string>()
+
   constructor(ctx: Context, config: Config) {
     super(ctx)
     // The schema (static Config) defaults every field — the casts record
@@ -325,6 +327,11 @@ export class LocalSandboxProvider extends SandboxProvider {
     // provision's exact-ACE skip).
     ctx.effect(() => () => {
       this.revokeAclGrants()
+      for (const path of this.desktopTemps.values()) {
+        try { rmSync(path, { recursive: true, force: true }) }
+        catch (error) { ctx.logger.warn('Unable to clean up desktop terminal scratch directory', { error }) }
+      }
+      this.desktopTemps.clear()
     })
   }
 
@@ -342,6 +349,7 @@ export class LocalSandboxProvider extends SandboxProvider {
    */
   async confine(argv: readonly string[], policy: SandboxPolicy, signal?: AbortSignal): Promise<ConfinedArgv> {
     signal?.throwIfAborted()
+    if (policy.desktopTerminal) return this.confineDesktopTerminal(argv, policy)
     policy = { ...policy, workspaceRoot: canonicalPath(policy.workspaceRoot) }
     if (this.runnerCommand !== undefined) {
       return Promise.resolve<ConfinedArgv>({
@@ -359,6 +367,46 @@ export class LocalSandboxProvider extends SandboxProvider {
       denialSignatures: DENIAL_SIGNATURES[selected.runner],
       runnerFailureRules: RUNNER_FAILURE_RULES[selected.runner],
     })
+  }
+
+  private confineDesktopTerminal(argv: readonly string[], policy: SandboxPolicy): ConfinedArgv {
+    if (process.platform !== 'darwin' || this.runnerCommand !== undefined) {
+      throw new SandboxUnavailableError(policy.mode, 'Desktop terminal restrictions require the macOS Seatbelt backend.')
+    }
+    const workspace = canonicalPath(policy.workspaceRoot)
+    if (workspace !== policy.workspaceRoot || workspace === dirname(workspace)
+      || workspace === canonicalPath(homedir()) || !statSync(workspace, { throwIfNoEntry: false })?.isDirectory()) {
+      throw new SandboxPreparationError('Desktop terminal workspace is missing, unsafe, or redirected.',
+        'SANDBOX_PREPARATION_FAILED')
+    }
+    const temp = policy.mode === 'workspace-write' ? this.desktopTerminalTemp(policy) : undefined
+    const command = temp === undefined ? argv : ['/usr/bin/env', `TMPDIR=${temp}`, `TMP=${temp}`, `TEMP=${temp}`, ...argv]
+    return {
+      argv: [this.seatbeltExec(), ...desktopSeatbeltProfileArgs(policy, temp), '--', ...command],
+      enforcement: 'full',
+      denialSignatures: DENIAL_SIGNATURES.seatbelt,
+      runnerFailureRules: RUNNER_FAILURE_RULES.seatbelt,
+    }
+  }
+
+  private desktopTerminalTemp(policy: SandboxPolicy): string {
+    const key = JSON.stringify([policy.sessionId ?? null, policy.workspaceRoot])
+    const saved = this.desktopTemps.get(key)
+    if (saved !== undefined) {
+      if (canonicalPath(saved) !== saved || !statSync(saved, { throwIfNoEntry: false })?.isDirectory()) {
+        throw new SandboxPreparationError('Desktop terminal scratch directory is missing or redirected.',
+          'SANDBOX_PREPARATION_FAILED')
+      }
+      return saved
+    }
+    try {
+      const path = canonicalPath(mkdtempSync(join(tmpdir(), 'sprix-terminal-')))
+      this.desktopTemps.set(key, path)
+      return path
+    } catch (cause) {
+      throw new SandboxPreparationError('Unable to create desktop terminal scratch directory.',
+        'SANDBOX_PREPARATION_FAILED', { cause })
+    }
   }
 
   /** The selected rung's runner invocation (program + profile arguments) for one policy. */

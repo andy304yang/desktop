@@ -1,3 +1,4 @@
+import { isSprixDesktop } from './sprix-desktop.ts'
 import { IconEditOutlineRegular, IconTrashOutlineRegular, IconPinFillRegular, IconPinOutlineRegular, IconUnarchiveOutlineRegular, IconArchiveOutlineRegular, IconBranchOutlineRegular, IconCopyOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { SessionMenu } from './session-actions/SessionMenu.tsx'
 import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
@@ -157,6 +158,16 @@ export function apply(ctx: Context): void {
   const uiWorkspace = new UiWorkspaceService(
     ctx, ctx.remote.directoryPicker, workspaces, sessions, viewInstance.actions, notify,
   )
+  if (isSprixDesktop() && typeof window !== 'undefined') ctx.effect(() => {
+    function openWelcome(event: Event) {
+      const sessionId: unknown = (event as CustomEvent<unknown>).detail
+      if (typeof sessionId === 'string' && /^session-[0-9a-f-]{36}$/.test(sessionId)) {
+        uiWorkspace.openSession(sessionId as SessionId)
+      }
+    }
+    window.addEventListener('sprix:open-getting-started', openWelcome)
+    return () => window.removeEventListener('sprix:open-getting-started', openWelcome)
+  })
   ctx.slots.provideRoot({
     hooks: { workspaces: workspaces.list },
     keyedHooks: {
@@ -225,9 +236,11 @@ export function apply(ctx: Context): void {
     },
   })
   ctx.on('workspace/archive-followup-failed', (sessionId, text) => {
+    if (isSprixDesktop()) return
     if (archivedSet.getSnapshot().has(sessionId)) notify({ kind: 'archived', sessionId, message: text, tone: 'warning' })
   })
   ctx.on('workspace/archive-followup-settled', (sessionId) => {
+    if (isSprixDesktop()) return
     if (archivedSet.getSnapshot().has(sessionId)) notify({ kind: 'archived', sessionId })
   })
   const archiveNotice = async (sessionId: SessionId, kind: 'archived' | 'stoppedAndArchived'): Promise<void> => {
@@ -246,6 +259,11 @@ export function apply(ctx: Context): void {
     // The Host's refusal for running work is the one case that asks first:
     // the confirmation names that work and offers to stop it.
     archiveSession: (sessionId) => {
+      if (isSprixDesktop()) {
+        const displayTitle = sessions.list.getSnapshot().byId[sessionId]?.displayTitle ?? sessionId
+        archiveRequest.set({ sessionId, displayTitle, activity: [], removeConversation: true })
+        return
+      }
       uiWorkspace.archiveSession(sessionId).then(() => archiveNotice(sessionId, 'archived')).catch((reason: unknown) => {
         const activity = activeSessionRefusal(reason)
         if (activity === undefined) {
@@ -263,7 +281,11 @@ export function apply(ctx: Context): void {
   const archiveConfirmInjected = (): SessionArchiveConfirmInjected => ({
     hooks: { archiveRequest },
     settleSessionArchive: () => { archiveRequest.set(null) },
-    stopAndArchiveSession: async (sessionId) => {
+    stopAndArchiveSession: async (sessionId, options) => {
+      if (options?.removeConversation === true) {
+        await uiWorkspace.archiveSession(sessionId, { removeConversation: true })
+        return
+      }
       await uiWorkspace.archiveSession(sessionId, { stopActivity: true })
       await archiveNotice(sessionId, 'stoppedAndArchived')
     },
@@ -312,7 +334,8 @@ export function apply(ctx: Context): void {
   const requestWorkspaceAction = (workspaceId: WorkspaceId, displayTitle: string, action: 'rename' | 'delete'): void => {
     const workspace = workspaces.list.getSnapshot().items.find(row => row.workspaceId === workspaceId)
     if (workspace === undefined || !ctx.remoteAccess.source('workspace', workspaceId, `workspace/${action}`).getSnapshot()) return
-    workspaceActionRequest.set({ action, workspaceId, displayTitle, storedTitle: workspace.title })
+    const canRemove = isSprixDesktop() && ctx.remoteAccess.source('workspace', workspaceId, 'workspace/delete').getSnapshot()
+    workspaceActionRequest.set({ action, workspaceId, displayTitle, storedTitle: workspace.title, ...(canRemove ? { canRemove } : {}) })
   }
   ctx.slots.inject('contextMenu.icon', function* () {
     for (const [key, Icon] of Object.entries({
@@ -325,12 +348,26 @@ export function apply(ctx: Context): void {
   ctx.effect(() => ctx.contextMenus.register({
     id: 'workspace.rename', target: 'workspace', order: 100,
     resolve: ({ workspaceId, displayTitle }) => ctx.remoteAccess.source('workspace', workspaceId, 'workspace/rename').getSnapshot()
-      ? [{ id: 'rename', label: ctx.locale.bind(NS)('rename'), icon: { key: 'workspace.rename' }, run: () => { requestWorkspaceAction(workspaceId, displayTitle, 'rename') } }] : [],
+      ? [{ id: 'rename', label: ctx.locale.bind(NS)(isSprixDesktop() ? 'edit.project.action' : 'rename'),
+        icon: { key: 'workspace.rename' }, run: () => { requestWorkspaceAction(workspaceId, displayTitle, 'rename') } }] : [],
   }), 'workspace: rename menu action')
+  ctx.effect(() => ctx.contextMenus.register({
+    id: 'workspace.pin', target: 'workspace', order: 200,
+    observe: () => [viewInstance, workspaces.list],
+    resolve: ({ workspaceId }) => {
+      if (!isSprixDesktop() || !workspaces.list.getSnapshot().items.some(row => row.workspaceId === workspaceId && !row.isDefault)) return []
+      const pinned = viewInstance.getSnapshot().pinnedProjectIds?.includes(workspaceId) ?? false
+      return [{
+        id: 'pin', label: pinned ? '取消置顶' : '置顶', icon: { key: pinned ? 'workspace.unpin' : 'workspace.pin' },
+        run: () => { viewInstance.actions.setProjectPinned(workspaceId, !pinned) },
+      }]
+    },
+  }), 'workspace: desktop project pin menu action')
   ctx.effect(() => ctx.contextMenus.register({
     id: 'workspace.delete', target: 'workspace', order: 300,
     resolve: ({ workspaceId, displayTitle }) => ctx.remoteAccess.source('workspace', workspaceId, 'workspace/delete').getSnapshot()
-      ? [{ id: 'delete', label: ctx.locale.bind(NS)('delete.workspace'), icon: { key: 'workspace.delete' }, danger: true, separatorBefore: true,
+      ? [{ id: 'delete', label: ctx.locale.bind(NS)(isSprixDesktop() ? 'delete.project.action' : 'delete.workspace'),
+        icon: { key: 'workspace.delete' }, danger: true, separatorBefore: true,
         run: () => { requestWorkspaceAction(workspaceId, displayTitle, 'delete') } }] : [],
   }), 'workspace: delete menu action')
   const browserInjected = (): WorkspaceBrowserInjected => ({
@@ -344,7 +381,10 @@ export function apply(ctx: Context): void {
     requestSessionRename,
     notifyArchivedNotOpenable: () => { notify({ kind: 'archivedNotOpenable' }) },
     renameWorkspace: async (workspaceId, title) => { await workspaces.rename(workspaceId, title) },
-    deleteWorkspace: async (workspaceId) => { await workspaces.delete(workspaceId) },
+    deleteWorkspace: async (workspaceId) => {
+      await workspaces.delete(workspaceId, isSprixDesktop())
+      viewInstance.actions.setProjectPinned(workspaceId, false)
+    },
     insertWorkspaceBefore: async (workspaceId, beforeWorkspaceId) => {
       await workspaces.insertBefore(workspaceId, beforeWorkspaceId)
     },

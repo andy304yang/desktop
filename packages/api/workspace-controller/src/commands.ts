@@ -5,6 +5,7 @@ import type { Workspace } from '@deepseek-ai/dsh-workspace'
 import {
   WorkspaceActiveSessionError,
   WorkspaceArchivedSessionPinError,
+  WorkspaceDirectoryOverlapError,
   WorkspaceId,
   WorkspaceMoveInvalidError,
   WorkspaceOrderInvalidError,
@@ -44,14 +45,24 @@ export class WorkspaceCommands {
    */
   create(request: WorkspaceCreateRequest): Promise<WorkspaceCreateValue> {
     return this.enqueue(async () => {
+      const title = request.title?.trim()
+      if (title !== undefined && (!title || title.length > 55)) {
+        throw new RemoteError('gateway/bad-request', '项目名称必须为 1–55 个字符。', {})
+      }
       try {
         const existing = await this.ctx.workspaceRegistry.resolveByPath(request.path)
         if (existing !== undefined) {
-          return { workspace: workspaceView(existing), created: false }
+          if (title !== undefined) throw new Error('这个文件夹已绑定到另一个项目。')
+          return { workspace: workspaceView(existing, this.ctx.workspaceRegistry.defaultWorkspaceId), created: false }
         }
-        const workspace = await this.ctx.workspaceRegistry.create(request.path)
-        return { workspace: workspaceView(workspace), created: true }
+        const workspace = request.confirmedOverlaps === undefined
+          ? await this.ctx.workspaceRegistry.create(request.path, title, title !== undefined)
+          : await this.ctx.workspaceRegistry.create(request.path, title, title !== undefined, request.confirmedOverlaps)
+        return { workspace: workspaceView(workspace, this.ctx.workspaceRegistry.defaultWorkspaceId), created: true }
       } catch (error) {
+        if (error instanceof WorkspaceDirectoryOverlapError) {
+          throw new RemoteError('workspace/path-overlap', error.message, { workspaces: error.workspaces })
+        }
         if (remoteErrorOf(error) !== undefined) throw error
         throw new RemoteError(
           'workspace/invalid-path',
@@ -86,7 +97,7 @@ export class WorkspaceCommands {
         }
         await workspace.setTitle(title)
       }
-      return { workspace: workspaceView(workspace) }
+      return { workspace: workspaceView(workspace, this.ctx.workspaceRegistry.defaultWorkspaceId) }
     })
   }
 
@@ -97,7 +108,9 @@ export class WorkspaceCommands {
    */
   delete(request: WorkspaceDeleteRequest): Promise<WorkspaceDeleteValue> {
     return this.enqueue(async () => {
-      if (!await this.ctx.workspaceRegistry.delete(WorkspaceId(request.workspaceId))) {
+      if (!await this.ctx.workspaceRegistry.delete(WorkspaceId(request.workspaceId), {
+        removeConversations: request.removeConversations === true,
+      })) {
         throw workspaceNotFound(request.workspaceId)
       }
       return { deleted: true }
@@ -148,7 +161,7 @@ export class WorkspaceCommands {
         { cause: error },
       )
     }
-    return { workspace: workspaceView(workspace) }
+    return { workspace: workspaceView(workspace, this.ctx.workspaceRegistry.defaultWorkspaceId) }
   }
 
   /**
@@ -163,7 +176,8 @@ export class WorkspaceCommands {
     try {
       await this.ctx.workspaceRegistry.archiveSession(
         request.sessionId,
-        request.stopActivity === true ? { stopActivity: true } : {},
+        request.removeConversation === true ? { removeConversation: true }
+          : request.stopActivity === true ? { stopActivity: true } : {},
       )
     } catch (error) {
       if (error instanceof WorkspaceUnknownSessionError) {
@@ -190,6 +204,9 @@ export class WorkspaceCommands {
    * @returns the complete resulting archive set.
    */
   async unarchiveSession(request: WorkspaceUnarchiveSessionRequest): Promise<WorkspaceArchiveValue> {
+    if (this.ctx.workspaceRegistry.removedSessionIds?.includes(request.sessionId)) {
+      throw new RemoteError('session/not-found', 'This conversation has been removed', { sessionId: request.sessionId })
+    }
     await this.ctx.workspaceRegistry.unarchiveSession(request.sessionId)
     return { archivedSessionIds: [...this.ctx.workspaceRegistry.archivedSessionIds] }
   }

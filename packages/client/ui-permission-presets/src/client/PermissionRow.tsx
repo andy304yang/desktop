@@ -11,7 +11,7 @@ import {
   IconChevronDownOutlineRegular, Menu, RiskConfirmation,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PermissionSettingsState } from './settings-store.ts'
-import type { PermissionSettingsKey } from './locales.ts'
+import type { PermissionAccessKey, PermissionSettingsKey } from './locales.ts'
 import { displayPermissionPreset, FULL_ACCESS_PRESET } from './presentation.ts'
 import css from './PermissionRow.module.css'
 
@@ -25,6 +25,7 @@ export interface PermissionRowInjected {
   load: () => Promise<void>
   /** Persist one advertised preset. */
   select: (preset: string) => Promise<void>
+  installationText: (key: PermissionAccessKey) => string
 }
 
 /** Full component props. */
@@ -38,7 +39,7 @@ export type PermissionRowProps =
  * @param props - composed slot props.
  * @returns the row, or null when the host does not expose permission settings.
  */
-export function PermissionRow({ load, select, usePermission, t }: PermissionRowProps) {
+export function PermissionRow({ load, select, usePermission, installationText, t }: PermissionRowProps) {
   const state = usePermission(snapshot => snapshot)
   const [open, setOpen] = useState(false)
   const [confirmingFullAccess, setConfirmingFullAccess] = useState(false)
@@ -56,18 +57,20 @@ export function PermissionRow({ load, select, usePermission, t }: PermissionRowP
   }, [state.status, state.writable])
 
   if (state.status === 'unavailable') return null
+  const installation = state.scope === 'installation'
   const selected = state.options.find(option => option.id === state.currentValue)
   const busy = state.status === 'loading' || state.status === 'saving' || confirmingFullAccess
   const optionLabel = (option: PermissionSettingsState['options'][number]): string =>
-    displayPermissionPreset(option.id, option.label, t)
+    installation ? installationText(option.id === FULL_ACCESS_PRESET
+      ? 'installation.fullAccess' : 'installation.requestApproval') : displayPermissionPreset(option.id, option.label, t)
   const label = selected !== undefined ? optionLabel(selected) : (busy ? t('loading') : t('unavailable'))
-  const description: string = state.error ?? t('description')
+  const description = state.error ?? (installation ? installationText('installation.description') : t('description'))
 
   return (
     <>
       <div className={css.row}>
         <div className={css.rowText}>
-          <div className={css.title}>{t('title')}</div>
+          <div className={css.title}>{installation ? installationText('installation.title') : t('title')}</div>
           <div className={css.desc} role={state.error === null ? undefined : 'alert'}>{description}</div>
         </div>
         <Menu
@@ -104,12 +107,12 @@ export function PermissionRow({ load, select, usePermission, t }: PermissionRowP
       </div>
       <RiskConfirmation
         open={confirmingFullAccess}
-        title={t('confirm.title')}
-        description={t('confirm.description')}
+        title={installation ? installationText('installation.confirm.title') : t('confirm.title')}
+        description={installation ? installationText('installation.confirm.description') : t('confirm.description')}
         acknowledgeLabel={t('confirm.acknowledge')}
         cancelLabel={t('confirm.cancel')}
         closeLabel={t('close')}
-        confirmLabel={t('confirm.enable')}
+        confirmLabel={installation ? installationText('installation.confirm.enable') : t('confirm.enable')}
         acknowledged={acknowledged}
         disabled={!state.writable || state.status === 'saving'}
         onAcknowledgedChange={setAcknowledged}

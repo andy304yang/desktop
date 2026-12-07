@@ -3,6 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { RemoteEndpoint } from '@deepseek-ai/dsh-api-remote-access/client'
 import type { ShortcutCommandId } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type { MenuContribution, ContextMenuTargetMap } from '@deepseek-ai/dsh-client-ui-context-menu/client'
+import { isSprixDesktop } from '../sprix-desktop.ts'
 import type {
   ArchiveSessionInjected, ForkSessionInjected, PinSessionInjected, RenameSessionInjected, SessionIdInjected,
 } from '../contract/slots.ts'
@@ -37,6 +38,7 @@ export function registerSessionMenus(ctx: Context, actions: Actions): void {
   const archived = (target: ContextMenuTargetMap['session']): boolean =>
     ctx.workspaces.list.getSnapshot().archivedSessionIds.includes(target.sessionId)
   register('pin', 100, ['workspace/pinSession', 'workspace/unpinSession'], (target) => {
+    if (isSprixDesktop()) return []
     const pinned = ctx.workspaces.list.getSnapshot().pinnedSessionIds.includes(target.sessionId)
     if (archived(target) || !allowed(target, pinned ? 'workspace/unpinSession' : 'workspace/pinSession')) return []
     return [{
@@ -48,21 +50,24 @@ export function registerSessionMenus(ctx: Context, actions: Actions): void {
     id: 'rename', label: t('rename'), icon: { key: 'workspace.rename' }, commandId: 'session.rename' as ShortcutCommandId,
     run: () => { actions.requestSessionRename(target.sessionId, target.displayTitle) },
   }] : [])
-  register('fork', 300, ['session/fork'], target => allowed(target, 'session/fork') ? [{
+  register('fork', 300, ['session/fork'], target => !isSprixDesktop() && allowed(target, 'session/fork') ? [{
     id: 'fork', label: t('menu.fork'), icon: { key: 'workspace.fork' }, commandId: 'session.fork' as ShortcutCommandId,
     run: () => { actions.forkSession(target.sessionId) },
   }] : [])
-  register('id', 450, [], target => [{
+  register('id', 450, [], target => isSprixDesktop() ? [] : [{
     id: 'copy', label: t('menu.sessionId'), icon: { key: 'workspace.copy' }, separatorBefore: true,
     run: () => actions.copySessionId(target.sessionId),
   }])
   register('archive', 600, ['workspace/archiveSession', 'workspace/unarchiveSession'], (target) => {
     const restoring = archived(target)
-    if (!restoring && 'dshDesktop' in globalThis) return []
+    const removing = !restoring && isSprixDesktop()
+    if (!removing && !restoring && 'dshDesktop' in globalThis) return []
     if (!allowed(target, restoring ? 'workspace/unarchiveSession' : 'workspace/archiveSession')) return []
     return [{
-      id: 'archive', label: t(restoring ? 'menu.unarchiveSession' : 'menu.archiveSession'),
-      icon: { key: restoring ? 'workspace.unarchive' : 'workspace.archive' }, separatorBefore: true, afterContent: true,
+      id: 'archive', label: t(removing ? 'remove.chat.action' : restoring ? 'menu.unarchiveSession' : 'menu.archiveSession'),
+      icon: { key: removing ? 'workspace.delete' : restoring ? 'workspace.unarchive' : 'workspace.archive' },
+      separatorBefore: true, afterContent: true,
+      ...(removing ? { danger: true } : {}),
       ...restoring ? {} : { commandId: 'session.archive' as ShortcutCommandId },
       run: () => { (restoring ? actions.unarchiveSession : actions.archiveSession)(target.sessionId) },
     }]

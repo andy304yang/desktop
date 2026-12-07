@@ -14,7 +14,7 @@ import type { PointerEvent, RefObject } from 'react'
 import clsx from 'clsx'
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
 import {
-  HoverCard, IconArchiveOutlineRegular,
+  HoverCard, IconArchiveOutlineRegular, IconClockOutlineRegular,
   IconFolderCloseRegular, IconFolderOpenRegular,
   IconNewChatOutlineRegular, IconPinFillRegular,
   IconTriangleRightFillRegular, IconUnarchiveOutlineRegular, relativeTime, StateDot, Tooltip, useRowDragPreview,
@@ -24,6 +24,7 @@ import type { StateDotState } from '@deepseek-ai/dsh-client-ui-primitives'
 import { abbreviateHomePath } from '@deepseek-ai/dsh-util-workspace-path'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { WorkspaceBrowserProps } from '../contract/slots.ts'
+import { isSprixDesktop } from '../sprix-desktop.ts'
 import type { GroupNode, SearchResultNode, SessionNode } from '../tree.ts'
 import css from './Rows.module.css'
 
@@ -220,10 +221,13 @@ function rowHalf(e: { clientY: number; currentTarget: HTMLElement }): 'before' |
 /** Owner props of one Workspace header row; the access Hooks are the browser root's own standard seats. */
 type ProjectRowItemProps = {
   group: GroupNode
+  collapsedSettlementUnread?: boolean
+  collapsedCompletionUnread?: boolean
   newShortcut?: ShortcutCatalogEntry | undefined
   containsCurrentDescendant?: boolean
   onToggle: () => void
   onCreate: (workspaceId: WorkspaceId) => void
+  onStartOrdinary?: (() => void) | undefined
   /** Present only for real Workspace rows in the grouped view. */
   drag?: WorkspaceRowDragProps | undefined
   /** Host account home; POSIX home-rooted hover paths display as `~`. */
@@ -263,7 +267,7 @@ export function ProjectRowItem(props: ProjectRowItemProps) {
 
 /** The ungrouped bucket's header: no backing Workspace to start a Session in or reorder. */
 function UngroupedProjectRow(props: ProjectRowItemProps) {
-  return <ProjectRow {...props} actions={{ reorder: false }} />
+  return <ProjectRow {...props} actions={{ create: props.onStartOrdinary, reorder: false }} />
 }
 
 /** A real Workspace's header: every action asks that Workspace's resource. */
@@ -278,15 +282,17 @@ function WorkspaceProjectRow({ workspaceId, ...props }: ProjectRowItemProps & { 
 }
 
 function ProjectRow({
-  group, containsCurrentDescendant = false, onToggle, drag: offeredDrag, home, newShortcut, t, actions,
-  renderFactorySlot, useContextMenuTarget, useContextMenu,
+  group, containsCurrentDescendant = false, onToggle, onStartOrdinary, drag: offeredDrag, home, newShortcut, t, actions,
+  renderFactorySlot, useContextMenuTarget, useContextMenu, collapsedSettlementUnread, collapsedCompletionUnread,
 }: Omit<ProjectRowItemProps, 'onCreate'> & { actions: ProjectRowActions }) {
   const { getTriggerProps } = useContextMenu()
   const drag = actions.reorder ? offeredDrag : undefined
   const create = actions.create
   const row = group
-  // The ungrouped bucket has no workspace title: its label is dictionary copy.
-  const label = row.workspaceId === undefined ? t('group.ungrouped') : row.label
+  const recent = onStartOrdinary !== undefined
+  const label = recent ? t('group.recent') : row.workspaceId === undefined ? t('group.ungrouped') : row.label
+  const newChatLabel = recent ? t('actions.newOrdinarySession') : t('actions.newSession')
+  const newChatShortcut = recent ? undefined : newShortcut
   const active = containsCurrentDescendant || (group.expanded && group.containsCurrent)
   const menuOpen = useContextMenuTarget(target => target?.kind === 'workspace' && target.value.workspaceId === row.workspaceId)
   const dragPreview = useRowDragPreview(css.dragPreview as string, DRAG_PREVIEW_PROPERTIES)
@@ -298,7 +304,13 @@ function ProjectRow({
       data-row-key={`workspace:${group.key}`}
       role="treeitem"
       aria-expanded={row.expanded}
+      tabIndex={recent ? 0 : undefined}
       onClick={onToggle}
+      onKeyDown={recent ? event => {
+        if (event.currentTarget !== event.target || (event.key !== 'Enter' && event.key !== ' ')) return
+        event.preventDefault()
+        onToggle()
+      } : undefined}
       {...getTriggerProps(workspaceMenuTarget === undefined ? undefined : { kind: 'workspace', value: { ...workspaceMenuTarget, displayTitle: label } })}
       draggable={drag !== undefined}
       onDragStart={drag === undefined
@@ -312,7 +324,7 @@ function ProjectRow({
       onDragEnd={() => { if (dragPreview.clear()) drag?.end() }}
     >
       <span className={clsx(css.slot, css.folder, active && css.folderActive)}>
-        {row.expanded ? <IconFolderOpenRegular /> : <IconFolderCloseRegular />}
+        {recent ? <IconClockOutlineRegular /> : row.expanded ? <IconFolderOpenRegular /> : <IconFolderCloseRegular />}
       </span>
       <span className={clsx(css.slot, css.chevron)}>
         <IconTriangleRightFillRegular className={clsx(css.arrow, row.expanded && css.arrowOpen)} />
@@ -320,6 +332,8 @@ function ProjectRow({
       <span className={css.projectText}>
         <span className={css.title}>{label}</span>
       </span>
+      {(collapsedSettlementUnread || collapsedCompletionUnread) && <UnreadDot
+        label={collapsedSettlementUnread ? t('status.marketSettlementUnread') : '有新动态'} />}
       <span className={css.rowActions}>
         {workspaceMenuTarget !== undefined && (
           renderFactorySlot('contextMenu.button', {
@@ -329,12 +343,12 @@ function ProjectRow({
           })
         )}
         {create !== undefined && (
-          <Tooltip label={t('actions.newSession')} shortcutKeys={newShortcut?.keys} side="bottom" align="end" delayMs={500} portal>
+          <Tooltip label={newChatLabel} shortcutKeys={newChatShortcut?.keys} side="bottom" align="end" delayMs={500} portal>
             <button
               type="button"
               className={css.iconButton}
-              aria-keyshortcuts={newShortcut?.aria}
-              aria-label={t('actions.newSession.aria', { name: label })}
+              aria-keyshortcuts={newChatShortcut?.aria}
+              aria-label={recent ? newChatLabel : t('actions.newSession.aria', { name: label })}
               onClick={(e) => { e.stopPropagation(); create() }}
             >
               <IconNewChatOutlineRegular size={14} />
@@ -445,6 +459,10 @@ function SessionStatusDots({ statuses }: { statuses: readonly [SessionStatus, ..
   )
 }
 
+export function UnreadDot({ label }: { label: string }) {
+  return <span className={css.settlementUnread} role="img" aria-label={label} title={label} />
+}
+
 /** Non-interactive pinned-row marker; the enclosing row remains the only action. */
 function PinnedIndicator({ t }: { t: RowTranslate }) {
   const label = t('row.pinned')
@@ -521,7 +539,8 @@ export function SearchResultItem({
 } & Pick<WorkspaceBrowserProps, 'useSessionAccess'>) {
   const selected = result.id === currentId
   const canUnarchive = useSessionAccess(result.id, 'workspace/unarchiveSession')
-  const statuses = sessionStatuses(result, t)
+  const desktop = isSprixDesktop()
+  const statuses = sessionStatuses(desktop ? { ...result, completed: false } : result, t)
   const primaryStatus = statuses[0]
   return (
     <div
@@ -541,6 +560,8 @@ export function SearchResultItem({
           )}
         </span>
         <span className={css.searchResultTitle}>{result.title || t('session.untitled')}</span>
+        {!result.archived && (result.marketSettlementUnread || (desktop && result.completed)) && <UnreadDot
+          label={result.marketSettlementUnread ? t('status.marketSettlementUnread') : '有新动态'} />}
         {result.archived && canUnarchive && (
           <span className={css.rowActions}>
             <Tooltip label={t('actions.unarchive')} side="bottom" align="end" delayMs={500} portal>
@@ -623,7 +644,8 @@ export function SessionNodeItem({
   const row = node
   const title = displayTitle(node, t)
   const selected = node.id === currentId
-  const statuses = sessionStatuses(node, t)
+  const desktop = isSprixDesktop()
+  const statuses = sessionStatuses(desktop ? { ...node, completed: false } : node, t)
   const primaryStatus = statuses[0]
   const showStatus = primaryStatus.state !== 'idle'
   // Archived rows hold their in-place grayed slot, so manual reorder cannot
@@ -631,7 +653,7 @@ export function SessionNodeItem({
   // their drop targets to fellow pinned rows.
   const renamable = useSessionAccess(node.id, 'session/rename')
   const reorderable = useSessionAccess(node.id, 'workspace/insertSessionBefore')
-  const draggable = drag !== undefined && reorderable && !row.blank && !row.archived
+  const draggable = !desktop && drag !== undefined && reorderable && !row.blank && !row.archived
   const menuOpen = useContextMenuTarget(target => target?.kind === 'session' && target.value.sessionId === node.id)
   const dragPreview = useRowDragPreview(css.dragPreview as string, DRAG_PREVIEW_PROPERTIES)
   const rowRef = useRef<HTMLDivElement>(null)
@@ -730,6 +752,8 @@ export function SessionNodeItem({
       >
         {title}
       </span>
+      {!row.archived && (row.marketSettlementUnread || (desktop && row.completed)) && <UnreadDot
+        label={row.marketSettlementUnread ? t('status.marketSettlementUnread') : '有新动态'} />}
       {/* Blank rows have no first prompt, so neither trailing details nor
           actions for existing content are available. */}
       {!row.blank && (
@@ -741,7 +765,7 @@ export function SessionNodeItem({
             {primaryStatus.trailingLabel ?? timeLabel(row.updatedAt, now, t)}
           </span>
           {renderSlot('sidebar.session.row.trailing', { sessionId: node.id })}
-          {row.pinned && !row.archived && <PinnedIndicator t={t} />}
+          {row.pinned && !row.archived && !desktop && <PinnedIndicator t={t} />}
         </span>
       )}
       {/* The strip's clicks stay in the strip: the trigger and every

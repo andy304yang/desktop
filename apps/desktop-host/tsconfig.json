@@ -12,6 +12,7 @@
     { "path": "../../packages/core/agent" },
     { "path": "../../packages/jobs/jobs" },
     { "path": "../../packages/schedule/schedule" },
+    { "path": "../../packages/settings/settings" },
     { "path": "../../packages/workspace/workspace" },
     {
       "path": "../cli"

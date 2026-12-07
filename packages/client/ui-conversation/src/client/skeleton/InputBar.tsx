@@ -135,6 +135,10 @@ export const InputBar = memo(function InputBar({
       showToast(t('error.sessionInUse'))
       return
     }
+    if (error.code === 'session/attachment-invalid' && error.details.reason === 'LOCAL_FILE_UNAVAILABLE' && error.details.fileName) {
+      showToast(t('file.namedLocalUnavailable', { name: error.details.fileName }))
+      return
+    }
     showToast(error.code === 'session/attachment-invalid' || error.code === 'subagent/attachment-invalid'
       ? attachmentErrorText(t, error.details.reason, imageLimits)
       : `${error.message} (${error.code})`)

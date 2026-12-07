@@ -21,7 +21,7 @@ export type PresentedOpenOutcome =
   | { readonly kind: 'skipped' }
 
 /** State published on the owning file card. */
-export type PresentedOpenPhase = 'opening' | 'revealing' | 'error' | 'revealError' | 'nativeUnavailable'
+export type PresentedOpenPhase = 'opening' | 'revealing' | 'error' | 'revealError' | 'nativeUnavailable' | 'fileUnavailable'
 
 /** One browser plugin's file-open requests, cancelled when that plugin is disposed. */
 export class PresentedOpenController {
@@ -135,7 +135,9 @@ export class PresentedOpenController {
       const target = action === 'reveal' ? `${url}&action=reveal`
         : application === undefined ? url : `${url}&application=${encodeURIComponent(application)}`
       const response = await fetch(target, { method: 'POST', signal: this.lifetime.signal })
-      if (!response.ok) phase = response.status === 422 ? 'nativeUnavailable' : failure
+      if (!response.ok) {
+        phase = response.status === 404 ? 'fileUnavailable' : response.status === 422 ? 'nativeUnavailable' : failure
+      }
     } catch {
       // Transport failures share the retryable card state with Host open failures.
       phase = failure

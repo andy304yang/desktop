@@ -9,7 +9,7 @@ import type { PlanProjection } from '@deepseek-ai/dsh-plan-mode/types'
 import type { GoalProjection } from '@deepseek-ai/dsh-goal/types'
 import type { Context } from '@deepseek-ai/cordis'
 import type {
-  ISessions, SessionBinding, SessionFace,
+  ISessions, SessionBinding, SessionFace, SessionReference,
 } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId, SessionSeq } from '@deepseek-ai/dsh-session/types'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-locale/client'
@@ -27,6 +27,14 @@ import type { PopupDismissFace } from './facade.ts'
 import { SessionInputShell } from './facade.ts'
 import { reportMessageSubmission } from './submission-analytics.ts'
 import { readConversationDraft } from '../stores.ts'
+import { rebaseDraftFileReferences } from '../draft.ts'
+
+declare module '@deepseek-ai/dsh-api-session-controller/client' {
+  interface SessionReferenceSourceMap {
+    /** Keep the ordinary desktop draft alive across navigation. */
+    workspaceDraft: unknown
+  }
+}
 
 /** Structural command face for per-session popup resolution. */
 interface CommandFace {
@@ -49,14 +57,19 @@ interface ConversationAttachmentFace {
     mode: InputSubmitMode,
     signal?: AbortSignal,
     accept?: () => void,
+    localFiles?: readonly string[],
   ): Promise<SubmitOutcome>
   serializeDraftAttachments(attachmentIds: readonly DraftAttachmentId[]): Promise<DraftAttachmentSerializationResult>
   releaseDraftAttachment(id: DraftAttachmentId): void
+  rebindDraftFiles(sessionId: SessionId, ids: readonly DraftAttachmentId[], uploadImages: boolean): void
 }
 
 /** Session-addressed input facade registry (SessionInputResolver face + composer-layer extras). */
 export class InputHub implements SessionInputResolver {
   private readonly shells = new WeakMap<SessionBinding, SessionInputShell>()
+  private readonly inactiveAttachments = new Map<SessionId, readonly DraftAttachmentId[]>()
+  private keepInactiveAttachments = 'sprixTestMarket' in globalThis
+  private workspaceDraft: SessionReference | undefined
 
   /**
    * @param ctx - client root context (services resolved lazily per call — boot order stays free).
@@ -65,7 +78,32 @@ export class InputHub implements SessionInputResolver {
   constructor(
     private readonly rootCtx: Context,
     private readonly t: TranslateNS<'conversation'>,
-  ) {}
+  ) {
+    this.rootCtx.effect(() => {
+      const list = this.keepInactiveAttachments ? this.sessions().list : undefined
+      const disposeList = list?.subscribe(() => {
+        const snapshot = list.getSnapshot()
+        if (snapshot.phase !== 'ready') return
+        for (const [id, attachments] of this.inactiveAttachments) {
+          if (snapshot.byId[id] !== undefined) continue
+          this.inactiveAttachments.delete(id)
+          this.releaseAttachments(attachments)
+        }
+      })
+      return () => {
+        this.keepInactiveAttachments = false
+        disposeList?.()
+        this.workspaceDraft?.release()
+        for (const attachments of this.inactiveAttachments.values()) this.releaseAttachments(attachments)
+        this.inactiveAttachments.clear()
+      }
+    }, 'conversation.input: workspace draft')
+  }
+
+  private releaseAttachments(ids: readonly DraftAttachmentId[]): void {
+    const conversation = this.rootCtx.get('conversation') as ConversationAttachmentFace | undefined
+    for (const id of ids) conversation?.releaseDraftAttachment(id)
+  }
 
   /**
    * Resolve the facade for one session-scope ctx (SessionInputResolver face).
@@ -87,6 +125,51 @@ export class InputHub implements SessionInputResolver {
       throw new Error('conversation.input.requestDraftInitialization requires a retained Session binding')
     }
     return this.shellFor(binding).requestDraftInitialization(options)
+  }
+
+  requestWorkspaceDraft(binding: SessionBinding): DraftInitializationResult {
+    const state = binding.session.getSnapshot()
+    if (state.removed || state.subagent !== null || !state.blank) return 'preserved'
+    const previous = this.workspaceDraft
+    if (previous?.sessionId === binding.sessionId) return 'preserved'
+    const sessions = this.sessions()
+    const source = previous === undefined ? undefined : sessions.binding(previous.sessionId)
+    const sourceState = source?.session.getSnapshot()
+    const next = sessions.retain(binding.sessionId, { source: 'workspaceDraft' })
+    try {
+      if (source !== undefined && sourceState?.blank && !sourceState.removed
+        && !this.moveWorkspaceDraft(source, binding)) {
+        next.release()
+        return 'blocked'
+      }
+    } catch (error) {
+      next.release()
+      throw error
+    }
+    this.workspaceDraft = next
+    previous?.release()
+    return 'applied'
+  }
+
+  private moveWorkspaceDraft(source: SessionBinding, target: SessionBinding): boolean {
+    const from = this.shellFor(source)
+    const { phase, attachmentIds } = from.snapshot
+    if (phase !== 'plain' && phase !== 'claimed') return false
+    const original = from.draftSnapshot
+    if (original.text === '' && attachmentIds.length === 0) return true
+    const next = this.shellFor(target)
+    if (next.draftSnapshot.text !== '' || next.snapshot.attachmentIds.length > 0) return false
+    const summaries = this.sessions().list.getSnapshot().byId
+    const cwd = summaries[source.sessionId]?.cwd
+    const draft = cwd === undefined || cwd !== summaries[target.sessionId]?.cwd
+      ? rebaseDraftFileReferences(original, cwd)
+      : original
+    if (draft === undefined || !next.addAttachments(attachmentIds)) return false
+    this.conversation().rebindDraftFiles(target.sessionId, attachmentIds, true)
+    next.setDraft(draft)
+    from.setDraft('')
+    for (const id of attachmentIds) from.removeAttachment(id)
+    return true
   }
 
   /**
@@ -125,7 +208,8 @@ export class InputHub implements SessionInputResolver {
       inputTriggers: () => this.controller(actx),
       popup: () => this.popup(actx),
       inbox: session.projections.faceOf('inbox') as ObservableSnapshot<InboxState | undefined>,
-      defaultSink: (text, attachmentIds, mode, signal, accept) => this.sink(session, text, attachmentIds, mode, signal, accept),
+      defaultSink: (text, attachmentIds, mode, signal, accept, localFiles) =>
+        this.sink(session, text, attachmentIds, mode, signal, accept, localFiles),
       quoteRemoveLabel: () => this.t('quote.remove'),
       quoteInsertionAllowed: () => {
         const state = session.getSnapshot()
@@ -143,10 +227,7 @@ export class InputHub implements SessionInputResolver {
         // submit RPC, where session teardown may already have unloaded the
         // conversation service (the same tolerance as the scope disposer
         // above); leaked preview URLs then die with the document.
-        release: (ids) => {
-          const conversation = this.rootCtx.get('conversation') as ConversationAttachmentFace | undefined
-          for (const attachmentId of ids) conversation?.releaseDraftAttachment(attachmentId)
-        },
+        release: ids => { this.releaseAttachments(ids) },
         unsupportedNotice: token => this.t('command.attachmentsUnsupported', {
           command: token.trim().replace(/^\//u, ''),
         }),
@@ -168,10 +249,15 @@ export class InputHub implements SessionInputResolver {
       ]
       return () => {
         for (const off of offs) off()
+        const { phase } = shell.snapshot
         const drafts = shell.dispose()
         this.shells.delete(binding)
-        const conversation = this.rootCtx.get('conversation') as ConversationAttachmentFace | undefined
-        for (const attachmentId of drafts) conversation?.releaseDraftAttachment(attachmentId)
+        const state = session.getSnapshot()
+        if (drafts.length > 0 && this.keepInactiveAttachments && (phase === 'plain' || phase === 'claimed')
+          && !state.blank && !state.removed && state.subagent === null
+          && this.rootCtx.get('sessions')?.list.getSnapshot().byId[binding.sessionId] !== undefined) {
+          this.inactiveAttachments.set(binding.sessionId, drafts)
+        } else this.releaseAttachments(drafts)
       }
     }, 'conversation.input: session shell')
     actx.inject(['inputTriggers'], (scope) => {
@@ -181,6 +267,12 @@ export class InputHub implements SessionInputResolver {
       }, 'conversation.input: reference catalogs')
     })
     shell.setDraft(readConversationDraft(binding.sessionId))
+    const inactive = this.inactiveAttachments.get(binding.sessionId)
+    if (inactive !== undefined) {
+      this.inactiveAttachments.delete(binding.sessionId)
+      if (session.getSnapshot().removed || !shell.addAttachments(inactive)) this.releaseAttachments(inactive)
+      else this.conversation().rebindDraftFiles(binding.sessionId, inactive, true)
+    }
     return shell
   }
 
@@ -273,11 +365,12 @@ export class InputHub implements SessionInputResolver {
     mode: InputSubmitMode,
     signal: AbortSignal,
     accept: () => void,
+    localFiles?: readonly string[],
   ): Promise<SubmitOutcome> {
     if (text === '' && attachmentIds.length === 0) {
       return session.prompt([], mode, signal).then(result => result.ok ? { kind: 'success' } : { kind: 'error' })
     }
-    return this.conversation().sendSession(session, text, attachmentIds, mode, signal, accept)
+    return this.conversation().sendSession(session, text, attachmentIds, mode, signal, accept, localFiles)
   }
 
   /**

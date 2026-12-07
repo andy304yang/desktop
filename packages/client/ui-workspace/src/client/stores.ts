@@ -28,6 +28,8 @@ type WorkspaceViewState = {
   sessionOrderByAccount: Record<string, string[]>
   /** Archived-row visibility; omitted in pre-filter v5 snapshots and read as 'default'. */
   archivedFilter?: ArchivedFilter
+  /** Locally pinned project identities, across desktop workspace switches. */
+  pinnedProjectIds?: string[]
 }
 
 type SessionOrderSource = {
@@ -48,6 +50,7 @@ type WorkspaceViewActions = {
     initialOrders: Readonly<Record<string, readonly string[]>>,
   ) => void
   setGroupExpanded: (draft: WorkspaceViewState, key: string, expanded: boolean) => void
+  setProjectPinned: (draft: WorkspaceViewState, workspaceId: string, pinned: boolean) => void
   retainAccountKeys: (draft: WorkspaceViewState, workspaceKeys: readonly string[]) => void
   syncSessionOrders: (
     draft: WorkspaceViewState,
@@ -97,6 +100,11 @@ export function createWorkspaceViewStore(): EngineStoreHandle<WorkspaceViewState
         d.orderBy = mode
       },
       setGroupExpanded: (d, key: string, expanded: boolean) => { d.groupExpansion[key] = expanded },
+      setProjectPinned: (d, workspaceId, pinned) => {
+        const ids = d.pinnedProjectIds ?? []
+        if (ids.includes(workspaceId) === pinned) return
+        d.pinnedProjectIds = pinned ? [...ids, workspaceId] : ids.filter(id => id !== workspaceId)
+      },
       retainAccountKeys: (d, workspaceKeys: readonly string[]) => {
         const retained = new Set(workspaceKeys)
         d.groupExpansion = Object.fromEntries(

@@ -95,3 +95,20 @@ it('reacts to permission and locale updates, prevents withdrawn actions, and dis
   expect(menu.source.getSnapshot()).toEqual([])
   menu.dispose()
 })
+
+it('shows Sprix chat removal instead of archival in the desktop menu', async () => {
+  vi.stubGlobal('sprixTestMarket', {})
+  vi.stubGlobal('dshDesktop', {})
+  try {
+    const b = bench()
+    await b.fiber.await()
+    const menu = b.open()
+    const remove = menu.source.getSnapshot().find(item => item.label === 'Remove chat')
+    expect(remove).toMatchObject({ icon: { key: 'workspace.delete' }, danger: true })
+    if (!remove) throw new Error('Desktop remove action missing')
+    menu.select(remove.id)
+    expect(b.actions.archiveSession).toHaveBeenCalledExactlyOnceWith(b.target.value.sessionId)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})

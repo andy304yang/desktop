@@ -94,6 +94,20 @@ describe('UI renderer plugin', () => {
     expect(el.querySelector('[data-testid="root-probe"]')).toBeNull()
   })
 
+  it('mounts the replacement layout after a development registration gap', async () => {
+    const { ctx, slots } = await bench()
+    const unregister = slots.register({ name: 'root' }, () => <div data-testid="original-layout" />)
+    const el = container()
+    act(() => { mounted.push(ctx.get('uiRenderer')!.mount(el)) })
+    expect(el.querySelector('[data-testid="original-layout"]')).toBeTruthy()
+
+    await stabilize(() => { unregister() })
+    expect(el.querySelector('[data-slot="root"][aria-busy="true"]')).toBeTruthy()
+    await stabilize(() => { slots.register({ name: 'root' }, () => <div data-testid="new-layout" />) })
+    expect(el.querySelector('[data-testid="new-layout"]')).toBeTruthy()
+    expect(el.querySelector('[aria-busy="true"]')).toBeNull()
+  })
+
   it('retracts the service and renderer with its fiber', async () => {
     const { ctx, slots, fiber } = await bench()
     await stabilize(() => fiber.dispose())

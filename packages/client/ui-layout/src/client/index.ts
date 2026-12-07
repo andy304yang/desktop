@@ -72,7 +72,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
      * Central panel selected by sidebar entry id. The reserved `conversation`
      * key hosts the Conversation; other keys receive no Session binding.
      */
-    'main': { kind: 'keyed'; scope: 'root' }
+    'main': { kind: 'keyed'; scope: 'root'; owner: MainPanelOwnerProps }
     /**
      * The right column: a track the centre makes room for, or nothing. OCCUPIED
      * by the right Sidebar, which uses the resolved column width in normal
@@ -137,6 +137,15 @@ export interface SidebarOwnerProps {
   drawer: boolean
 }
 
+/** The outer right column offered to an active global panel. */
+export interface MainPanelOwnerProps {
+  rightWorkspace?: {
+    target: HTMLDivElement
+    canShow: boolean
+    setOpen: (open: boolean) => void
+  }
+}
+
 /** Right column owner share: resolved normal geometry and opening eligibility. */
 export interface RightbarOwnerProps {
   /** Resolved normal panel width in px, not the saved preference; zero if it cannot fit. */
@@ -189,6 +198,20 @@ export function apply(ctx: ClientContext): void {
       ctx.slots.entries('main').some(entry => entry.options.key === id), panelInfo)
     const disposePanelInfo = ctx.slots.provideRoot({ hooks: { panelInfo: layout.panelInfo } })
     const disposeService = ctx.reflect.provide('layout', layout)
+    const conversationVisibility = ctx.inject(['uiSession'], scope => {
+      scope.effect(() => {
+        function update() {
+          const { layoutInfo, panelInfo } = instance.getSnapshot()
+          scope.uiSession.setConversationShown(panelInfo.activePanelId === null && !layoutInfo.rightbarFullscreen)
+        }
+        update()
+        const unsubscribe = instance.subscribe(update)
+        return () => {
+          unsubscribe()
+          scope.uiSession.setConversationShown(false)
+        }
+      }, 'layout: report Conversation visibility')
+    })
     const disposeRegistration = ctx.slots.register({
       name: 'root',
       locale: 'common',
@@ -221,6 +244,7 @@ export function apply(ctx: ClientContext): void {
     retainMainPanels()
     return () => {
       disposeShortcut()
+      void conversationVisibility.dispose()
       layout.dispose()
       disposePanels()
       disposeRegistration()

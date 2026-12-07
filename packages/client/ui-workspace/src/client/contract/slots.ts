@@ -49,7 +49,7 @@ import type { EmptyWorkspaceOwnerProps } from '@deepseek-ai/dsh-client-ui-conver
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { SessionSearchResultItem } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { RemoteHostFacts } from '@deepseek-ai/dsh-api-remotes/client'
-import type { SessionActivity, WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
+import type { SessionActivity, WorkspaceCreateRequest, WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ShortcutCatalogEntry } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type { WorkspaceShortcutState } from '../shortcuts.ts'
@@ -70,6 +70,7 @@ export type WorkspaceActionRequest = {
   readonly workspaceId: WorkspaceId
   readonly displayTitle: string
   readonly storedTitle: string
+  readonly canRemove?: boolean
 }
 
 /**
@@ -328,7 +329,7 @@ export type WorkspaceBrowserInjected = {
   /** Remove a Session from the registry-global archived set (the search results' restore button). */
   unarchiveSession: (sessionId: SessionId) => Promise<void>
   /** Adopt a picked host directory as a real Workspace before targeting a Session. */
-  createWorkspace: (input: { path: string }) => Promise<WorkspaceView>
+  createWorkspace: (input: WorkspaceCreateRequest) => Promise<WorkspaceView>
 }
 
 /** The browser's declared viewing store handle, shared with the row actions that write view state. */
@@ -421,6 +422,8 @@ export interface SessionArchiveConfirmRequest {
   displayTitle: string
   /** What the Host reported running, in family order. */
   activity: readonly SessionActivity[]
+  /** Sprix removal uses the same dialog and does not offer recovery. */
+  removeConversation?: true
 }
 
 /**
@@ -439,7 +442,7 @@ export interface SessionArchiveConfirmInjected {
    * the archive set is durable (the stops settle in the background) and
    * raises the stopped-and-archived notice.
    */
-  stopAndArchiveSession: (sessionId: SessionId) => Promise<void>
+  stopAndArchiveSession: (sessionId: SessionId, options?: { readonly removeConversation: true }) => Promise<void>
 }
 
 /** Fork action share. */
@@ -544,7 +547,7 @@ export type WorkspaceBrowserProps =
  */
 export type WorkspacePickerInjected = DirectoryPickingInjected & {
   /** Adopt a picked host directory as a real Workspace before targeting a Session. */
-  createWorkspace: (input: { path: string }) => Promise<WorkspaceView>
+  createWorkspace: (input: WorkspaceCreateRequest) => Promise<WorkspaceView>
 }
 
 /**

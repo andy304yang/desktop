@@ -26,6 +26,8 @@ import { developerMessageDefinition, messageDefinition } from '../src/client/con
 import { inspectRequestPrompt } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { requestPromptDefinition, systemMessageDefinition } from '../src/client/conversation-nodes/request-prompt.ts'
 import { retryDefinition } from '../src/client/conversation-nodes/retry.ts'
+import { sprixSettlementDefinition } from '../src/client/conversation-nodes/sprix-settlement.ts'
+import { sprixGettingStartedDefinition } from '../src/client/conversation-nodes/sprix-getting-started.ts'
 import { toolDefinition } from '../src/client/conversation-nodes/tool.ts'
 import { turnErrorDefinition } from '../src/client/conversation-nodes/turn-error.ts'
 import { turnMaxTokensDefinition } from '../src/client/conversation-nodes/turn-max-tokens.ts'
@@ -49,6 +51,8 @@ const DEFINITIONS: readonly ConversationNodeDefinition[] = [
   commandDefinition,
   compactionDefinition,
   retryDefinition,
+  sprixGettingStartedDefinition,
+  sprixSettlementDefinition,
   turnErrorDefinition,
   turnMaxTokensDefinition,
   turnTailDefinition,
@@ -237,6 +241,31 @@ function toolResult(callId: string, text: string, isError = false) {
 }
 
 describe('built-in conversation node Definitions', () => {
+  it('replays a welcome message as one session-level chat row', () => {
+    const entries = [at(0, 'sprix/getting-started', {}), at(1, 'sprix/getting-started', {})]
+    const projected = snapshot(assembler(entries))
+    const rows = projected.nodes.values().filter(node => node.kind === 'sprix-getting-started')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ location: { kind: 'session' } })
+    expect(projected.order).toContain(rows[0]?.key)
+  })
+  it('renders an official settlement as a single session-level row on append and replay', () => {
+    const receipt = {
+      eventId: 'stable-settlement', accountId: 'owner', sourceSessionId: 'origin',
+      groupId: 'group', groupNo: 'SPX-G-SETTLED', occurredAt: 123,
+      finalResult: 'ALL_SUCCEEDED',
+    }
+    const entries = [at(0, 'sprix/market-settlement', receipt), at(1, 'sprix/market-settlement', receipt)]
+    const live = assembler()
+    for (const entry of entries) live.append(entry)
+    live.flush()
+    for (const projected of [snapshot(live), snapshot(assembler(entries))]) {
+      const rows = projected.nodes.values().filter(node => node.kind === 'sprix-settlement')
+      expect(rows).toHaveLength(1)
+      expect(rows[0]).toMatchObject({ location: { kind: 'session' }, data: receipt })
+      expect(projected.order).toContain(rows[0]?.key)
+    }
+  })
   it.each(['replay', 'live', 'prepend'] as const)('shows ordinary Context and developer tool changes in Chat order (%s)', (mode) => {
     const entries = [
       at(0, 'request/header', { reason: 'initial', header: {

@@ -657,6 +657,23 @@ describe('list lifecycle', () => {
     expect(manager.projectionValues(S1)).toMatchObject({ sessionListMetadata: { blank: false, lastPromptAt: 1200 } })
   })
 
+  it('reflects a committed reply timestamp in the sidebar snapshot before a list refresh', async ({ mock, remote }) => {
+    remote.session.list.mockResolvedValue(ok({ items: [summary(S1), summary(S2, { updatedAt: 200 })] as never[] }))
+    const manager = makeManager(mock, remote)
+    onTestFinished(() => manager.dispose())
+    await manager.refreshList()
+
+    manager.handleControlFrame({ type: 'projection', sessionId: S1, seq: 8, changes: [
+      { key: 'sessionListMetadata', val: { blank: false, lastPromptAt: 100, lastReplyAt: 300 } },
+    ] })
+    const row = () => manager.getListSnapshot().items.find(item => item.sessionId === S1)
+    await vi.waitFor(() => expect(row()?.updatedAt).toBe(300))
+    manager.handleControlFrame({ type: 'projection', sessionId: S1, seq: 9, changes: [
+      { key: 'title', val: 'Renamed' },
+    ] })
+    await vi.waitFor(() => expect(row()).toMatchObject({ title: 'Renamed', updatedAt: 300 }))
+  })
+
   it('fills cold titles from the list rows\' projections block as cached values', async ({ mock, remote }) => {
     const manager = makeManager(mock, remote)
     // A push frame landed before the list: S2's title is a sequenced value.

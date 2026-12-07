@@ -30,6 +30,30 @@ export interface McpManagedServerView {
   status: McpManagedServerStatus
 }
 
+export interface DesktopMcpApplication {
+  name: string
+  description: string
+  auth: 'none' | 'mixed' | 'oauth'
+}
+
+export interface DesktopMcpApplicationView extends DesktopMcpApplication {
+  id: string
+  status: McpManagedServerStatus['state']
+  toolCount?: number
+  canReauthorize?: boolean
+}
+
+export interface DesktopMcpConnectRequest extends DesktopMcpApplication {
+  url: string
+  riskConfirmed: boolean
+}
+
+export type DesktopMcpConnectResult =
+  | { kind: 'saved'; app: DesktopMcpApplicationView }
+  | { kind: 'existing'; app: DesktopMcpApplicationView }
+  | { kind: 'authorize'; id: string; url: string }
+  | { kind: 'rejected'; reason: 'invalid' | 'duplicate-name' | 'oauth-required' | 'connection-failed' | 'no-tools' }
+
 declare module '@deepseek-ai/cordis' {
   interface Events {
     /**

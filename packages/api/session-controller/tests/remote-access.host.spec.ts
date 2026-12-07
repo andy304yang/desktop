@@ -108,6 +108,19 @@ function message(text: string) {
 }
 
 describe('Session Controller access', () => {
+  it('rejects a direct history address for a removed project chat', async () => {
+    const { ctx } = await harness()
+    ctx.provide('workspaceRegistry', { archivedSessionIds: [SHARED], removedSessionIds: [SHARED] } as never)
+    const resolver = ctx.typert.resources.get('session')?.resolve
+    if (!resolver) throw new Error('Session resource resolver is missing')
+    const resolve = (sessionId: SessionId) => resolver({
+      args: { request: { address: { kind: 'session', sessionId } } },
+      parameters: [{ name: 'request', wire: 'request' }],
+    })
+    expect(() => resolve(SHARED)).toThrow(expect.objectContaining({ code: 'session/not-found' }))
+    expect(resolve(PRIVATE)).toBe(PRIVATE)
+  })
+
   it('owns the Session resource kind and its default resolver', async () => {
     const { ctx } = await harness()
     expect(() => ctx.typert.resources.register('session', { field: 'sessionId' })).toThrow(/already registered/)

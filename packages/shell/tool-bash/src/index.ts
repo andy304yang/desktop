@@ -24,7 +24,7 @@ import type { JobId, JobRegistry, JobView } from '@deepseek-ai/dsh-jobs'
 import type {} from '@deepseek-ai/dsh-user-approval'
 import type {} from '@deepseek-ai/dsh-shell-env'
 import type { SandboxExecutionPolicy, SandboxMode } from '@deepseek-ai/dsh-sandbox'
-import { ESCALATION_TARGETS, SandboxEscalationError, approveEscalation, sandboxPermissionsDescription, validateEscalationArgs } from '@deepseek-ai/dsh-sandbox'
+import { ESCALATION_TARGETS, SandboxEscalationError, approveEscalation, sandboxPermissionsDescription, usesDesktopTerminalPolicy, validateEscalationArgs } from '@deepseek-ai/dsh-sandbox'
 import { subprocessSpawnFailure } from '@deepseek-ai/dsh-subprocess'
 import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
 import { DSH_ENV_PREFIX } from '@deepseek-ai/dsh-shell'
@@ -246,6 +246,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     justification: string,
     exec: ToolExecution,
     standingPolicy: SandboxExecutionPolicy | undefined,
+    command: string,
   ): Promise<SandboxMode> => {
     if (escalationModes.length === 0) {
       throw new SandboxEscalationError(
@@ -255,7 +256,10 @@ export function apply(ctx: Context, config: Config = {}): void {
     }
     const effectiveMode = (standingPolicy as SandboxExecutionPolicy).mode
     return approveEscalation(
-      { requestedMode: mode, justification, effectiveMode, subject: 'command' },
+      {
+        requestedMode: mode, justification, effectiveMode, subject: 'command',
+        ...(usesDesktopTerminalPolicy(ctx) ? { desktopCommand: command } : {}),
+      },
       {
         approver: ctx.get('approval'),
         agent: exec.agent,
@@ -263,7 +267,10 @@ export function apply(ctx: Context, config: Config = {}): void {
         toolName: 'bash',
         signal: exec.signal,
       },
-    )
+    ).catch((error: unknown) => {
+      if (exec.signal?.aborted) throw toolAborted()
+      throw error
+    })
   }
 
   // Cross-call guidance belongs in the prompt rather than one-call schema prose.
@@ -504,7 +511,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         const standingPolicy = resolveSandboxPolicy(exec)
         validateBashArgs(args, standingPolicy?.mode)
         const approvedMode = args.sandbox_permissions !== undefined && args.justification !== undefined
-          ? await approveBashEscalation(args.sandbox_permissions, args.justification, exec, standingPolicy)
+          ? await approveBashEscalation(args.sandbox_permissions, args.justification, exec, standingPolicy, args.command)
           : undefined
         const policy = approvedMode === undefined
           ? standingPolicy

@@ -6,6 +6,7 @@ import type { ShortcutCommand, ShortcutCommandId } from '@deepseek-ai/dsh-client
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { UiWorkspace } from './navigation.ts'
+import { isSprixDesktop } from './sprix-desktop.ts'
 
 /** Transient requests consumed by the existing workspace browser. */
 export interface WorkspaceShortcutState {
@@ -109,7 +110,8 @@ export function installWorkspaceShortcuts(
     } }
   })
   if ('dshDesktop' in globalThis) return
-  register('session.archive', () => t('menu.archiveSession'), ['archive session'], 'KeyA', ['primary', 'shift'], ['primary', 'alt'], () => {
+  register('session.archive', () => t(isSprixDesktop() ? 'remove.chat.action' : 'menu.archiveSession'),
+    isSprixDesktop() ? ['remove chat'] : ['archive session'], 'KeyA', ['primary', 'shift'], ['primary', 'alt'], () => {
     const target = current()
     return target === undefined ? { status: 'blocked', reason: t('shortcut.noSession') }
       : { status: 'handled', run: () => {

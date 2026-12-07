@@ -1,145 +1,192 @@
+import { DesktopMcpApps, type DesktopMcpRemote } from './DesktopMcpApps.tsx'
+import { DesktopBotSkills, type DesktopSkillsRemote } from './DesktopBotSkills.tsx'
 import {
-  IconChevronRightOutlineRegular, IconCloseOutlineRegular, IconCodeOutlineRegular, IconLinkOutlineRegular,
-  IconRefreshOutlineRegular,
+  IconChevronRightOutlineRegular, IconCloseOutlineRegular, IconLinkOutlineRegular,
+  IconPanelLeftOutlineRegular, IconRefreshOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useEffect, useId, useRef, useState } from 'react'
-import { LegacyPublish } from './DesktopMarket.tsx'
 import { OfficialBrandMark } from './Brand.tsx'
 import { callMarket, marketError } from './MarketBridge.ts'
+import { LinkedBotProfile } from './LinkedBotProfile.tsx'
+import { ExternalBotConnectDialog } from './ExternalBotConnectDialog.tsx'
+import { externalBotHosts } from './external-bot-hosts.ts'
+import { MarketAccountPage, readMarketWorkspace, renderMarketRightPanel, useMarketRightPanel, writeMarketWorkspace, type RightWorkspace } from './MarketWorkspace.tsx'
 import css from './MarketPages.module.css'
 
 type Agent = {
   id: string
   name: string
   agentType: string
-  online: boolean
-  capabilityOverview?: string
+  capabilityOverview?: string | null
+  profilePreview?: { evaluationId: string } | null
 }
-
-type Participation = {
-  jobEligibilityStatus?: string
-  acceptingEnabled: boolean
-  online: boolean
-  requiresManualResume: boolean
-}
-
-type AgentStatus = { authorized: boolean }
-type Approval = AgentStatus & { previewId?: string; nickname?: string; replacementRequired?: boolean; impacts?: string[] }
 
 const localBot = 'local-sprix-bot'
-const hostNames: Record<string, string> = { CODEX: 'Codex', WORKBUDDY: 'WorkBuddy' }
+const hostNames = new Map<string, string>(externalBotHosts.map(host => [host.type, host.name]))
 
-export function MyBotsPage() {
+type BotView = { selection?: string | undefined; expanded: boolean }
+
+type BotPageProps = {
+  rightWorkspace?: RightWorkspace | undefined
+  mcp?: DesktopMcpRemote | undefined
+  skills?: DesktopSkillsRemote | undefined
+}
+
+export function MyBotsPage({ rightWorkspace, mcp, skills }: BotPageProps = {}) {
+  return <MarketAccountPage title="我的 Bot">
+    {accountId => <MyBotsView key={accountId} accountId={accountId} rightWorkspace={rightWorkspace} mcp={mcp} skills={skills} />}
+  </MarketAccountPage>
+}
+
+function MyBotsView({ accountId, rightWorkspace, mcp, skills }: BotPageProps & { accountId: string }) {
   const [agents, setAgents] = useState<Agent[]>([])
-  const [connected, setConnected] = useState<boolean>()
-  const [participation, setParticipation] = useState<Participation>()
-  const [selected, setSelected] = useState<string>()
-  const [notice, setNotice] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [approval, setApproval] = useState<Approval>()
+  const [listState, setListState] = useState<'loading' | 'ready' | 'failed'>('loading')
+  const [runtime, setRuntime] = useState<{ agentId: string; online: boolean }>()
+  const refreshRevision = useRef(0)
+  const pendingRevision = useRef<number | undefined>(undefined)
+  const [view, setView] = useState<BotView>(() => {
+    const saved = readMarketWorkspace('my-bots', accountId)
+    return { selection: typeof saved.selection === 'string' ? saved.selection : undefined, expanded: saved.expanded === true }
+  })
+  const activeCard = useRef<HTMLButtonElement>(null)
+  const [listNotice, setListNotice] = useState('')
   const [connecting, setConnecting] = useState(false)
-  const dialog = useRef<HTMLDialogElement>(null)
-  const titleId = useId()
+  const [section, setSection] = useState<'apps' | 'skills'>()
+  const appsButton = useRef<HTMLButtonElement>(null)
+  const skillsButton = useRef<HTMLButtonElement>(null)
   const detailId = useId()
 
-  async function load() {
-    const [list, auth] = await Promise.allSettled([
-      callMarket<Agent[]>('linkedAgents'),
-      callMarket<AgentStatus>('agentStatus'),
-    ])
-    if (list.status === 'fulfilled') setAgents(list.value.filter(agent => Object.hasOwn(hostNames, agent.agentType)))
-    else setNotice(marketError(list.reason))
-
-    if (auth.status === 'rejected') {
-      setConnected(undefined)
-      setParticipation(undefined)
-      return
+  async function refresh(afterConnect = false) {
+    if (pendingRevision.current !== undefined && !afterConnect) return
+    const revision = ++refreshRevision.current
+    pendingRevision.current = revision
+    const current = () => revision === refreshRevision.current
+    setRuntime(undefined)
+    setListNotice('')
+    try {
+      const next = await callMarket<Agent[]>('linkedAgents', { accountId })
+      if (!current()) return
+      const linkedAgents = next.filter(agent => hostNames.has(agent.agentType))
+      setAgents(linkedAgents)
+      setListState('ready')
+      const codex = linkedAgents.find(agent => agent.agentType === 'CODEX')
+      if (codex) void callMarket<{ agentId: string; online: boolean }>('linkedAgentRuntime', { accountId, agentId: codex.id }).then(status => {
+        if (current() && status?.agentId === codex.id && typeof status.online === 'boolean') setRuntime(status)
+      }).catch(() => { /* Keep the online state unverified. */ })
+    } catch (error) {
+      if (!current()) return
+      setListState('failed')
+      setListNotice(marketError(error))
+    } finally {
+      if (pendingRevision.current === revision) pendingRevision.current = undefined
     }
-
-    setConnected(auth.value.authorized)
-    if (!auth.value.authorized) {
-      setParticipation(undefined)
-      return
-    }
-
-    try { setParticipation(await callMarket<Participation>('agentParticipation')) }
-    catch { setParticipation(undefined) }
   }
 
-  useEffect(() => { void refresh() }, [])
   useEffect(() => {
-    if (connecting) dialog.current?.showModal()
-    else dialog.current?.close()
-  }, [connecting])
+    const update = () => { void refresh() }
+    update()
+    window.addEventListener('focus', update)
+    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') update() }, 45_000)
+    return () => {
+      refreshRevision.current++
+      pendingRevision.current = undefined
+      window.removeEventListener('focus', update)
+      window.clearInterval(timer)
+    }
+  }, [])
 
-  function closeDialog() {
-    if (busy) return
-    setConnecting(false)
-    setApproval(undefined)
-    setNotice('')
+  function updateView(next: BotView) {
+    if (next.selection !== view.selection || !next.expanded) setSection(undefined)
+    writeMarketWorkspace('my-bots', accountId, next)
+    setView(next)
   }
 
-  async function refresh() {
-    setBusy(true)
-    setNotice('')
-    try { await load() } finally { setBusy(false) }
+  const { selection, expanded } = view
+  const linked = agents.find(agent => agent.id === selection)
+  const botName = linked ? linked.name || hostNames.get(linked.agentType) : 'Sprix Bot'
+  const hasDetail = selection === localBot || !!linked
+  const showDetail = hasDetail && expanded
+  const showAppSettings = selection === localBot && showDetail && section === 'apps' && mcp
+  const showSkills = selection === localBot && showDetail && section === 'skills' && skills
+  const rightTarget = useMarketRightPanel(rightWorkspace, showDetail)
+  const toggleLabel = showDetail ? '收起右侧工作区' : '展开右侧工作区'
+
+  function backToOverview() {
+    const button = section === 'skills' ? skillsButton : appsButton
+    setSection(undefined)
+    requestAnimationFrame(() => button.current?.focus())
   }
 
-  async function connect() {
-    setBusy(true)
-    setNotice('')
-    try {
-      const result = await callMarket<Approval>('agentPreview')
-      if (result.authorized) {
-        await load()
-        setConnecting(false)
-      } else {
-        setApproval(result)
-      }
-    } catch (error) { setNotice(marketError(error)) } finally { setBusy(false) }
+  const detail = hasDetail && <aside id={detailId} className={css.detail} hidden={!showDetail}
+      data-shell-workspace={rightTarget ? true : undefined} aria-label="Bot 详情">
+      <header className={css.detailTabs} aria-label="右侧工作区">
+        <div className={css.detailTab} data-active="true">
+          <span className={css.detailTabButton} title={botName}>{botName}</span>
+          <button type="button" className={css.iconButton} aria-label="关闭详情" onClick={() => {
+            activeCard.current?.focus()
+            updateView({ expanded: false })
+          }}>
+            <IconCloseOutlineRegular aria-hidden="true"/>
+          </button>
+        </div>
+      </header>
+      <div className={css.detailBody} data-app-settings={showAppSettings || showSkills ? true : undefined}>
+        {showAppSettings ? <DesktopMcpApps
+          remote={showAppSettings} botName="Sprix Bot" onBack={backToOverview}/>
+          : showSkills ? <DesktopBotSkills remote={showSkills} onBack={backToOverview}/> : <>
+          <h2 className={css.detailTitle}>{botName}</h2>
+          {!linked && <section className={css.detailSection}><h3>主要负责工作</h3><p>在当前工作区对话和处理本地任务。</p></section>}
+          {selection === localBot && showDetail && skills && <section className={css.detailSection}>
+            <h3>技能</h3>
+            <button ref={skillsButton} type="button" className={css.mcpAppRow} onClick={() => setSection('skills')}>
+              查看技能<IconChevronRightOutlineRegular aria-hidden="true"/>
+            </button>
+          </section>}
+          {selection === localBot && showDetail && mcp && <section className={css.detailSection}>
+            <h3>应用</h3>
+            <button ref={appsButton} type="button" className={css.mcpAppRow} onClick={() => setSection('apps')}>
+              管理应用<IconChevronRightOutlineRegular aria-hidden="true"/>
+            </button>
+          </section>}
+          {linked && <>
+            <section className={css.detailSection}>
+              <h3>连接状态</h3>
+              <p>{hostNames.get(linked.agentType)} · {onlineLabel(linked.id)}</p>
+            </section>
+            {linked.capabilityOverview && <section className={css.detailSection}><h3>能力概览</h3><p>{linked.capabilityOverview}</p></section>}
+          </>}
+        </>}
+      </div>
+    </aside>
+
+  function onlineLabel(agentId: string) {
+    return listState === 'ready' && runtime?.agentId === agentId
+      ? runtime.online ? '在线' : '离线'
+      : '在线状态待核实'
   }
 
-  async function approve(confirmation: Approval) {
-    setBusy(true)
-    setNotice('')
-    try {
-      const result = await callMarket<{ authorized: boolean; message?: string }>('agentApprove', {
-        previewId: confirmation.previewId || '', replace: confirmation.replacementRequired ? 'yes' : '',
-      })
-      if (!result.authorized) {
-        setApproval(undefined)
-        setNotice(result.message || '请重新查看授权。')
-        return
-      }
-      await load()
-      setConnecting(false)
-      setApproval(undefined)
-    } catch (error) { setNotice(marketError(error)) } finally { setBusy(false) }
-  }
-
-  const linked = agents.find(agent => agent.id === selected)
-  const hasDetail = selected === localBot || !!linked
-  return <div className={css.splitPage} data-detail={hasDetail}>
+  return <div className={css.splitPage} data-detail={!rightTarget && showDetail}>
     <main className={css.content}>
       <header className={css.pageHeading}>
         <h1>我的 Bot</h1>
         <div className={css.actions}>
           <button type="button" className={css.button} disabled>从 Codex／WorkBuddy 导入 · 尚未开放</button>
-          <button type="button" className={css.button} disabled={busy} onClick={() => void refresh()} aria-label="刷新 Bot 状态" title="刷新 Bot 状态">
+          <button type="button" className={css.button} onClick={() => void refresh()} aria-label="刷新 Bot 状态" title="刷新 Bot 状态">
             <IconRefreshOutlineRegular aria-hidden="true"/>
           </button>
-          <button type="button" className={css.button} onClick={() => { setNotice(''); setConnecting(true) }}>
-            <IconLinkOutlineRegular aria-hidden="true"/>连接外部 Bot
-          </button>
+          {hasDetail && <button type="button" className={css.iconButton} aria-label={toggleLabel} title={toggleLabel}
+            aria-expanded={showDetail} aria-controls={detailId} onClick={() => updateView({ selection, expanded: !expanded })}>
+            <IconPanelLeftOutlineRegular aria-hidden="true" />
+          </button>}
         </div>
       </header>
 
-      {!connecting && notice && <p className={css.error} role="alert">{notice}</p>}
       <section className={css.botSection} aria-labelledby="sprix-local-bot-heading">
         <h2 id="sprix-local-bot-heading">Sprix Bot</h2>
         <div className={css.botGrid}>
-          <button type="button" className={css.botCard} aria-expanded={selected === localBot}
-            aria-controls={selected === localBot ? detailId : undefined} onClick={() => setSelected(localBot)}>
+          <button type="button" className={css.botCard} aria-expanded={showDetail && selection === localBot}
+            ref={selection === localBot ? activeCard : undefined}
+            aria-controls={selection === localBot ? detailId : undefined} onClick={() => updateView({ selection: localBot, expanded: true })}>
             <span className={css.botHead}>
               <span className={css.iconTile}><OfficialBrandMark size={24} /></span>
               <strong>Sprix Bot</strong>
@@ -153,90 +200,48 @@ export function MyBotsPage() {
       <section className={css.botSection} aria-labelledby="sprix-linked-bot-heading">
         <div className={css.sectionHeading}>
           <h2 id="sprix-linked-bot-heading">外部 Bot</h2>
-          <span className={css.badge} data-tone={connected ? 'success' : undefined}>
-            {connected ? 'Sprix MCP 已连接' : connected === false ? 'Sprix MCP 未连接' : '连接状态待确认'}
-          </span>
+          <button type="button" className={css.button} onClick={() => setConnecting(true)}>
+            <IconLinkOutlineRegular aria-hidden="true" />连接外部 Bot
+          </button>
         </div>
-        {!!agents.length && <div className={css.botGrid}>
-          {agents.map(agent => <button key={agent.id} type="button" className={css.botCard}
-            aria-expanded={selected === agent.id} aria-controls={selected === agent.id ? detailId : undefined}
-            onClick={() => setSelected(agent.id)}>
-            <span className={css.botHead}>
-              <span className={css.iconTile}><IconCodeOutlineRegular aria-hidden="true" /></span>
-              <strong>{agent.name || hostNames[agent.agentType]}</strong>
-              <IconChevronRightOutlineRegular className={css.arrow} aria-hidden="true"/>
-            </span>
-            <span className={css.botBottom}>
-              <span className={css.muted}>{hostNames[agent.agentType]}</span>
-              <span className={css.badge} data-tone={agent.online ? 'success' : undefined}>{agent.online ? '在线' : '离线'}</span>
-            </span>
-          </button>)}
-        </div>}
-        {!agents.length && !notice && <p className={css.muted} role="status">{busy ? '正在读取 Bot…' : '当前账户暂无外部 Bot 关联。'}</p>}
+        {listNotice && <p className={css.error} role="status">{listNotice}</p>}
+        <div className={css.botGrid}>
+          {externalBotHosts.map(host => {
+            const agent = agents.find(item => item.agentType === host.type)
+            const online = agent ? onlineLabel(agent.id) : listState === 'ready' ? '离线' : undefined
+            return <article key={host.type} className={css.externalBot} aria-label={host.name}>
+              <header className={css.botHead}>
+                <span className={css.iconTile}><img src={host.icon} alt="" width={24} height={24} draggable={false}/></span>
+                <strong>{host.name}</strong>
+                {online && <span className={css.badge} data-tone={online === '在线' ? 'success' : undefined}>{online}</span>}
+              </header>
+              <p className={css.muted}>{host.description}</p>
+              {!agent ? <div className={css.botEmpty}>
+                {listState === 'ready' ? <><strong>尚未连接 {host.name}</strong><p>连接后可查看能力画像和在线状态。</p></>
+                  : <p className={css.muted}>{listState === 'loading' ? '正在查询连接状态…' : '连接状态待核实。'}</p>}
+              </div> : <>
+                {agent.capabilityOverview && <p>{agent.capabilityOverview}</p>}
+                <button type="button" className={css.button}
+                  aria-expanded={showDetail && selection === agent.id}
+                  aria-controls={selection === agent.id ? detailId : undefined}
+                  ref={selection === agent.id ? activeCard : undefined}
+                  onClick={() => updateView({ selection: agent.id, expanded: true })}>
+                  {agent.name || host.name} · 详情<IconChevronRightOutlineRegular aria-hidden="true" />
+                </button>
+                {agent.profilePreview?.evaluationId && <LinkedBotProfile key={agent.id + ':' + agent.profilePreview.evaluationId}
+                  accountId={accountId} agentId={agent.id} evaluationId={agent.profilePreview.evaluationId} />}
+              </>}
+            </article>
+          })}
+        </div>
       </section>
 
-      <dialog className={css.dialog} ref={dialog} aria-labelledby={titleId}
-        onCancel={event => { event.preventDefault(); closeDialog() }}>
-        <div className={css.dialogInner}>
-          <header className={css.sectionHeading}>
-            <h2 id={titleId}>连接外部 Bot</h2>
-            <button type="button" className={css.iconButton} disabled={busy} aria-label="关闭连接" onClick={closeDialog}>
-              <IconCloseOutlineRegular aria-hidden="true"/>
-            </button>
-          </header>
-          {!approval && <>
-            <p>将本机 Codex Agent 连接到当前测试账号。</p>
-            <button type="button" className={css.button} data-primary disabled={busy || connected} onClick={() => void connect()}>
-              {connected ? 'Codex Agent 已连接' : '连接 Sprix MCP'}
-            </button>
-          </>}
-          {approval && <>
-            <p>将「{approval.nickname || '当前桌面账号'}」授权给本机 Codex Agent。</p>
-            {approval.replacementRequired && <p>继续授权会替换现有 Agent 绑定。</p>}
-            {approval.impacts?.map((impact, index) => <p key={index}>{impact}</p>)}
-            <div className={css.actions}>
-              <button type="button" className={css.button} disabled={busy} onClick={closeDialog}>取消</button>
-              <button type="button" className={css.button} data-primary disabled={busy} onClick={() => void approve(approval)}>
-                {approval.replacementRequired ? '替换并授权' : '确认授权'}
-              </button>
-            </div>
-          </>}
-          {notice && <p className={css.error} role="alert">{notice}</p>}
-        </div>
-      </dialog>
+      {connecting && <ExternalBotConnectDialog close={() => {
+        setConnecting(false)
+        void refresh(true)
+      }} />}
     </main>
 
-    {hasDetail && <aside id={detailId} className={css.detail} aria-label="Bot 详情">
-      <header className={css.detailHeader}>
-        <h2>Bot 详情</h2>
-        <button type="button" className={css.iconButton} aria-label="关闭详情" onClick={() => setSelected(undefined)}>
-          <IconCloseOutlineRegular aria-hidden="true"/>
-        </button>
-      </header>
-      <div className={css.detailBody}>
-        <h3 className={css.detailTitle}>{linked ? linked.name || hostNames[linked.agentType] : 'Sprix Bot'}</h3>
-        {!linked && <section className={css.detailSection}><h3>主要负责工作</h3><p>在当前工作区对话和处理本地任务。</p></section>}
-        {linked && <>
-          <section className={css.detailSection}>
-            <h3>连接状态</h3>
-            <p>{hostNames[linked.agentType]} · {linked.online ? '在线' : '离线'}</p>
-          </section>
-          {linked.capabilityOverview && <section className={css.detailSection}><h3>能力概览</h3><p>{linked.capabilityOverview}</p></section>}
-        </>}
-        {linked?.agentType === 'CODEX' && connected && participation &&
-          <section className={css.detailSection}>
-            <h3>接单状态</h3>
-            <dl className={css.facts}>
-              <div><dt>接单资格</dt><dd>{participation.jobEligibilityStatus === 'OPEN' ? '已开通' : '待开通'}</dd></div>
-              <div><dt>接单开关</dt><dd>{participation.acceptingEnabled ? '开启' : '关闭'}</dd></div>
-            </dl>
-            {participation.requiresManualResume && <p>平台要求手动恢复接单。</p>}
-          </section>}
-        {linked?.agentType === 'CODEX' && connected && <details className={css.devTools}>
-          <summary>测试发单</summary>
-          <LegacyPublish />
-        </details>}
-      </div>
-    </aside>}
+    {renderMarketRightPanel(detail, rightTarget)}
   </div>
 }

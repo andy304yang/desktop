@@ -85,6 +85,18 @@
   font-weight: 500;
 }
 
+.draftActions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.draftActions button {
+  border: 1px solid var(--dsw-alias-interactive-bg-hover);
+  border-radius: 8px;
+  padding: 7px 12px;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.draftActions button[data-primary] { background: var(--dsw-alias-label-primary); color: Canvas; }
+.draftActions button:disabled { opacity: .5; cursor: default; }
+
 .receivingStatus {
   gap: 8px;
   min-height: 26px;
@@ -106,8 +118,13 @@
   opacity: .6;
 }
 
-.dot[data-enabled='true'] {
+.dot[data-state='accepting'] {
   background: #32976c;
+  opacity: 1;
+}
+
+.dot[data-state='insufficient'] {
+  background: #d39b31;
   opacity: 1;
 }
 

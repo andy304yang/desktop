@@ -12,6 +12,8 @@ import {
 } from './MessageItem.tsx'
 import { DefaultReasoningBody, ReasoningContent } from './ReasoningContent.tsx'
 import { SystemPromptNodeView } from './SystemPromptRow.tsx'
+import { SprixGettingStartedNodeView } from './SprixGettingStartedNodeView.tsx'
+import { SprixSettlementNodeView } from './SprixSettlementNodeView.tsx'
 import { TurnProcessNodeView } from './TurnProcessNodeView.tsx'
 import { TurnTailNodeView } from './TurnTailNodeView.tsx'
 import { TurnTriggerNodeView } from './TurnTriggerNodeView.tsx'
@@ -29,6 +31,14 @@ export function registerChatNodeRenderers(
   performanceUsage: ObservableSnapshot<PerformanceUsageMode>,
   presentation: ObservableSnapshot<ChatPresentationPolicy>,
 ): void {
+  ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({
+    name: 'conversation.chat.node', key: 'sprix-getting-started',
+    inject: sessionId => ({ sessionId }),
+  }, SprixGettingStartedNodeView))
+  ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({
+    name: 'conversation.chat.node', key: 'sprix-settlement', locale: NS,
+    inject: sessionId => ({ sessionId }),
+  }, SprixSettlementNodeView))
   ctx.effect(() => ctx.slots.registerFactory({
     name: 'conversation.chat.reasoning.content',
     scope: 'root',

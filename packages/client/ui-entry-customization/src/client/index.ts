@@ -48,6 +48,7 @@ export function apply(ctx: Context): void {
       ctx.get('productAnalytics')?.track('more_menu_item_click', { region, action: 'create_plugin' })
       ctx.uiWorkspace.startSession(undefined, {
         agentPreset: 'cordis', prompt: t(`createPrompt.${region}`), whenDraftExists: 'append',
+        ...('sprixTestMarket' in globalThis ? { isolatedDraft: true } : {}),
       })
     },
   })

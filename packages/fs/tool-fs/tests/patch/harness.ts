@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { provideWorkingDirectoryFixture } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { DesktopReadAccess } from '@deepseek-ai/dsh-working-directory/src/read-access.ts'
 import { FsVersion } from '@deepseek-ai/dsh-fs'
 import type { FsObservation } from '@deepseek-ai/dsh-fs'
 import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local'
@@ -15,6 +16,7 @@ import ToolRuntime from '@deepseek-ai/dsh-tools'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import * as PtcToolExecutor from '@deepseek-ai/dsh-tool-executor-ptc'
 import type { ToolExecution, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
+import { SESSION_FORMAT_VERSION, Session, SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SandboxPolicyService from '@deepseek-ai/dsh-sandbox-policy'
 import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
@@ -31,7 +33,7 @@ export const remove = (path: string) => `*** Delete File: ${path}`
 export const move = (source: string, destination: string, before = 'old', after = 'new') =>
   `*** Update File: ${source}\n*** Move to: ${destination}\n@@\n-${before}\n+${after}`
 
-export async function setup(options: { policy?: boolean; mode?: SandboxMode; provider?: typeof LocalFileSystem; applyPatch?: boolean; toolMode?: 'native' | 'ptc' } = {}) {
+export async function setup(options: { desktop?: boolean; policy?: boolean; mode?: SandboxMode; provider?: typeof LocalFileSystem; applyPatch?: boolean; toolMode?: 'native' | 'ptc' } = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'dsh-patch-executor-')))
   onTestFinished(() => rm(root, { recursive: true, force: true }))
   const workspace = join(root, 'workspace')
@@ -39,9 +41,17 @@ export async function setup(options: { policy?: boolean; mode?: SandboxMode; pro
   await mkdir(workspace)
   await mkdir(providerRoot)
   const ctx = new Context()
+  if (options.desktop) ctx.provide('profileContext', { name: 'desktop' } as never)
   onTestFinished(() => ctx.fiber.dispose())
   onTestFinished(() => { vi.restoreAllMocks() })
-  provideWorkingDirectoryFixture(ctx, workspace)
+  if (options.desktop) {
+    ctx.provide('workingDirectory', {
+      defaultDirectory: workspace,
+      get: () => workspace,
+      ensure: () => Promise.resolve(workspace),
+      desktopReadAccess: new DesktopReadAccess(ctx),
+    })
+  } else provideWorkingDirectoryFixture(ctx, workspace)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
   await ctx.plugin((options.toolMode ?? 'native') === 'ptc' ? PtcToolExecutor : NativeToolExecutor)
@@ -54,11 +64,14 @@ export async function setup(options: { policy?: boolean; mode?: SandboxMode; pro
   const toolFiber = await ctx.plugin(ToolFs, { applyPatch: options.applyPatch ?? true })
   const fs = ctx.fs as LocalFileSystem
   const controller = new AbortController()
+  const id = SessionId('patch-test-session')
+  const session = Session.create(id, [], {
+    version: SESSION_FORMAT_VERSION, id, createdAt: 0, cwd: workspace, isSeeded: false,
+  })
   const exec: ToolExecution = {
     signal: controller.signal, callId: ToolCallId('patch-test'), rootCallId: ToolCallId('patch-test'),
     token: Symbol('patch-test') as ToolExecutionToken, name: 'apply_patch', arguments: {},
-    // Only the session header and owner identity are consumed by these services.
-    agent: { session: { header: { cwd: workspace } } } as never,
+    agent: { id, session } as never,
   }
   const sandbox = new FsSandboxController(ctx)
   const policy = options.mode === undefined ? undefined : { mode: options.mode, workspaceRoot: workspace }

@@ -336,6 +336,11 @@ declare module '@deepseek-ai/cordis' {
      */
     'agent/inbox/discarded'(this: Scoped<Agent>, payload: { agent: Agent; message: UserMessage }): void
     // ---- the machine's extension points ----
+    /** Capture work-scoped settings before the driver assembles its first step.
+     * Maintenance jobs do not enter this hook.
+     * @mode bail
+     */
+    'agent/work-starting'(this: Scoped<Agent>, payload: { agent: Agent; signal: AbortSignal }): void
     /**
      * Reject a proposed step or replace the messages that enter it. Calling
      * `next()` preserves the current messages.

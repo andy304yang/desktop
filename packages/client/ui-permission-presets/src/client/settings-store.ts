@@ -32,6 +32,7 @@ export interface PermissionSettingsState {
   error: string | null
   writable: boolean
   currentValue: string
+  scope?: PermissionCatalog['scope']
   options: readonly PermissionDefaultOption[]
   revision: number
 }
@@ -45,7 +46,10 @@ export function permissionDefaultOf(view: SettingsNamespaceView, catalog: Permis
   currentValue: string
   options: PermissionDefaultOption[]
 } {
-  const currentValue = (view.value as { defaultPreset?: string }).defaultPreset ?? catalog.defaultPreset
+  const stored = (view.value as { defaultPreset?: string }).defaultPreset
+  const currentValue = catalog.scope === 'installation'
+    && !catalog.defaultOptions.some(option => option.value === stored)
+    ? catalog.defaultPreset : stored ?? catalog.defaultPreset
   const options = catalog.defaultOptions.map(option => ({
     id: option.value, label: displayPermissionPreset(option.value, option.name),
   }))
@@ -124,6 +128,9 @@ export class PermissionPresetSettingsController {
         [{ op: 'set', path: ['defaultPreset'], value: preset }],
         view.revision,
       )
+    } catch (error) {
+      if (!this.disposed) this.fail(error)
+      return
     } finally {
       // Cleared before the fold below, whose publish reaches `derive` through
       // this row's own subscription and is skipped while a save is pending.
@@ -177,6 +184,7 @@ export class PermissionPresetSettingsController {
         state.error = null
         state.writable = writable
         state.currentValue = resolved.currentValue
+        state.scope = catalog.scope
         state.options = resolved.options
         state.revision = view.revision
       })

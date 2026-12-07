@@ -17,7 +17,7 @@ elif action == 'finish':
     r = c.finish_login(args[0])
 else:
     r = c.auth_status()
-if action in ('prepare', 'confirm', 'participation'):
+if action in ('participation', 'runtime'):
     if not r.get('authorized') or str(r.get('user', {}).get('id')) != args[0]:
         raise RuntimeError('MCP 授权账号与桌面账号不一致')
     if action == 'participation':
@@ -25,21 +25,21 @@ if action in ('prepare', 'confirm', 'participation'):
         fields = ('jobEligibilityStatus', 'acceptingEnabled', 'status', 'online', 'requiresManualResume')
         print(json.dumps({k: state.get(k) for k in fields}))
         sys.exit(0)
-    if action == 'prepare':
-        quote = c.prepare_task_confirmation(title=args[1], description=args[2])
-    else:
-        quote = c.confirm_task_confirmation(args[1], True)
-    r = {k: quote.get(k) for k in ('id', 'confirmationId', 'status', 'title', 'quotedPoints', 'taskGroupId', 'groupNo', 'orderNo', 'taskId', 'finalResponse', 'needsClarification')}
+    if action == 'runtime':
+        agent_id = r.get('agent', {}).get('id')
+        if agent_id != args[1]:
+            raise RuntimeError('本机 MCP 授权与当前 Bot 不一致')
+        state = c.runtime_status()
+        print(json.dumps({'agentId': agent_id, 'online': state.get('online')}))
+        sys.exit(0)
 user_id = r.get('user', {}).get('id')
-if isinstance(r.get('finalResponse'), dict):
-    r['finalResponse'] = r['finalResponse'].get('markdown') or r['finalResponse'].get('fallbackMarkdown')
-r = {k: r[k] for k in ('authorized','loginId','loginUrl','status','id','title','confirmationId','quotedPoints','taskGroupId','groupNo','orderNo','taskId','finalResponse','needsClarification') if k in r}
+r = {k: r[k] for k in ('authorized', 'loginId', 'loginUrl', 'status') if k in r}
 if action == 'status':
     r['userId'] = user_id
 print(json.dumps(r, ensure_ascii=False))
 `
 
-export async function legacyAgent(action: 'status' | 'begin' | 'finish' | 'prepare' | 'confirm' | 'participation', ...args: string[]) {
+export async function legacyAgent(action: 'status' | 'begin' | 'finish' | 'participation' | 'runtime', ...args: string[]) {
   const cwd = process.env.SPRIX_LEGACY_CLIENT_DIR || join(homedir(), 'Documents/ChatGPT/agent-new/sprix_ai_server-local-mcp/client')
   try {
     const { stdout } = await python(process.env.SPRIX_LEGACY_PYTHON || '/opt/homebrew/bin/python3', ['-c', driver, action, ...args], {

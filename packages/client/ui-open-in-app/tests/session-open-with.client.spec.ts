@@ -43,6 +43,15 @@ it.each([null, [], ['unlabelled']])('omits unavailable catalog %j from both menu
   for (const kind of ['session', 'sessionHeader'] as const) expect(b.resolve(kind).source.getSnapshot()).toEqual([])
 })
 
+it('keeps Open in on the Sprix conversation header only', async () => {
+  vi.stubGlobal('sprixTestMarket', {})
+  onTestFinished(() => vi.unstubAllGlobals())
+  const b = bench()
+  await b.fiber.await()
+  expect(b.resolve().source.getSnapshot()).toEqual([])
+  expect(b.resolve('sessionHeader').source.getSnapshot()[0]?.label).toBe('Open in')
+})
+
 it('omits unknown directories and follows metadata, locale and applications without labeling preferences', async () => {
   const b = bench()
   await b.fiber.await()

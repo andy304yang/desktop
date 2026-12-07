@@ -18,7 +18,7 @@ import McpServerManager from '../src/index.ts'
  * @param options - Manager entry id, base configuration, and user overrides.
  * @returns The profile and manager entry owned by the test.
  */
-export async function managerProfile(ctx: Context, options: { id?: string; base?: unknown; user?: unknown } = {}) {
+export async function managerProfile(ctx: Context, options: { id?: string; base?: unknown; user?: unknown; desktop?: boolean } = {}) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-mcp-manager-')))
   const contexts: Context[] = []
   onTestFinished(async () => {
@@ -37,7 +37,7 @@ export async function managerProfile(ctx: Context, options: { id?: string; base?
   ] }]))
   writeFileSync(join(dir, 'cordis.yml'), '[]\n')
   const profile: ProfileContext = {
-    name: 'test', startedBundles: ['test-mcp-bundle'], dir, patchPath: join(dir, 'cordis.patch.yml'),
+    name: options.desktop ? 'desktop' : 'test', startedBundles: ['test-mcp-bundle'], dir, patchPath: join(dir, 'cordis.patch.yml'),
     installAnchor: join(home, 'package.json'), cwd: home, home, overlays: [], telemetryDisabledEnv: undefined,
   }
   if (options.user !== undefined) writeFileSync(profile.patchPath, JSON.stringify([{ id, config: options.user }]))

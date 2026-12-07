@@ -285,6 +285,51 @@ export type RequestHeaderReason = 'initial' | 'resume' | 'change' | 'series'
  * compact raw streams so persistence stores one durable settlement per attempt.
  */
 export interface SessionEventMap {
+  /** Installation welcome, persisted in the account's local conversation. */
+  'sprix/getting-started': Record<string, never>
+  /** Platform-confirmed start or result of the recorded executor's attempt. */
+  'sprix/market-execution': {
+    eventId: string
+    accountId: string
+    sourceSessionId: string
+    followupSessionId?: string
+    taskId: string
+    taskNo: string
+    taskTitle?: string
+    attemptId: string
+    botId: string
+    botName?: string
+    occurredAt: number
+    outcome?: 'EXECUTION_FAILED' | 'VALIDATION_FAILED' | 'EARNINGS_POSTED'
+    reason?: string
+    cancelled?: boolean
+    rewardCny?: number
+  }
+  /** A publication confirmed by the platform after the desktop missed its original response. */
+  'sprix/market-publication': {
+    eventId: string
+    accountId: string
+    sourceSessionId: string
+    followupSessionId?: string
+    groupId: string
+    groupNo: string
+    groupTitle?: string
+    occurredAt: number
+  }
+  /** Platform settlement shown in the source desktop conversation, outside the model surface. */
+  'sprix/market-settlement': {
+    eventId: string
+    accountId: string
+    sourceSessionId: string
+    /** Present when a new conversation had to receive the result. */
+    followupSessionId?: string
+    groupId: string
+    groupNo: string
+    groupTitle?: string
+    occurredAt: number
+    finalResult: 'ALL_SUCCEEDED' | 'PARTIALLY_SUCCEEDED' | 'NONE_SUCCEEDED'
+    refundedPoints?: number
+  }
   /**
    * Opens turn `turn` before the loop claims queued input or runs pre-step.
    * Rejection, empty input, cancellation, or failure may close it with no

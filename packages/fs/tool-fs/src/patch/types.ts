@@ -9,6 +9,8 @@ export interface PatchExecutionRequest {
   patch: string
   /** Resolved per-call policy; undefined under an unconfined backend. */
   sandboxPolicy: SandboxExecutionPolicy | undefined
+  /** The exact operations shown during a one-shot approval, when required. */
+  approvedOperations?: readonly PlannedOperation[]
 }
 
 /** One file operation; unresolved paths retain their original patch spelling on resolution failure. */

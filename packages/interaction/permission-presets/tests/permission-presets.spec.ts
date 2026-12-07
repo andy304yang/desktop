@@ -1,4 +1,4 @@
-import { describe, expect, it, onTestFinished } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { Context } from '@deepseek-ai/cordis'
 import SessionStore, {
@@ -7,10 +7,13 @@ import SessionStore, {
 } from '@deepseek-ai/dsh-session'
 import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import type { ApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import CommandRuntime from '@deepseek-ai/dsh-commands'
 import PermissionPresetService, {
   AUTO_PRESET, CUSTOM_PRESET,
 } from '@deepseek-ai/dsh-permission-presets'
 import { liveConfig } from '../../../settings/settings/tests/live-config.ts'
+import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 
 const configurations = new WeakMap<Context, Awaited<ReturnType<typeof liveConfig>>>()
 
@@ -19,8 +22,10 @@ async function mounted(options: {
   bashDefault?: SandboxMode | undefined
   approvalDefault?: ApprovalPolicy | undefined
   projection?: boolean
+  desktop?: boolean
 } = {}): Promise<Context> {
   const ctx = new Context()
+  if (options.desktop) ctx.provide('profileContext', { name: 'desktop' } as never)
   onTestFinished(() => ctx.fiber.dispose())
   if (options.projection === false) {
     await ctx.plugin(SessionStore)
@@ -49,11 +54,13 @@ async function mountAuto(ctx: Context, admit: () => void = () => {}) {
   }, { inject: ['permissionPresets'] }))
 }
 
-async function mountedStore(options: { approvalDefault?: ApprovalPolicy | undefined } = {}): Promise<Context> {
+async function mountedStore(options: { approvalDefault?: ApprovalPolicy | undefined; desktop?: boolean } = {}): Promise<Context> {
   const ctx = new Context()
+  if (options.desktop) ctx.provide('profileContext', { name: 'desktop' } as never)
   onTestFinished(() => ctx.fiber.dispose())
   await mountAgentLoopTestDependencies(ctx)
   await mountAgentLoopTestHarness(ctx)
+  if (options.desktop) await ctx.plugin(CommandRuntime)
   ctx.provide('shell', {
     sandboxMode: 'workspace-write',
     resolve() { throw new Error('permission tests do not execute bash') },
@@ -86,6 +93,85 @@ describe('permission preset fold', () => {
 })
 
 describe('PermissionPresetService', () => {
+  it('captures the device choice before local work and keeps in-flight work and delegated permissions independent', async () => {
+    const ctx = await mountedStore({ desktop: true })
+    ctx.llm.registerAdapter(['test'], new MockAdapter(Array.from({ length: 4 }, () => textResponse('done'))))
+    const first = await ctx.agentLoop.create(SessionId('device-first'), { provider: 'test', model: 'test' })
+    const second = await ctx.agentLoop.create(SessionId('device-second'), { provider: 'test', model: 'test' })
+    const { agent: child } = await ctx.agents.create({
+      sessionId: SessionId('device-child'),
+      agentOptions: { provider: 'test', model: 'test' },
+      meta: { origin: 'subagent', parentSession: first.id, delegationDepth: 1 },
+    })
+    const directSwitch = await ctx.commands.execute(first, '/permission danger-full-access', [], new AbortController().signal)
+    expect(directSwitch?.result).toMatchObject({ kind: 'error', text: expect.stringContaining('确认风险') })
+    const reached = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    const off = ctx.on('agent/pre-step', async ({ agent }, next) => {
+      if (agent === first) {
+        reached.resolve()
+        await resume.promise
+      }
+      return next()
+    })
+    const send = (agent: typeof first) => agent.followup(createUserMessage({
+      content: [{ type: 'text', text: 'Isolated permission fixture' }], source: { kind: 'user' },
+    }))
+    try {
+      send(first)
+      await reached.promise
+      expect(ctx.permissionPresets.current(first.session)).toBe('workspace-write')
+      await configurations.get(ctx)!.update({ defaultPreset: 'danger-full-access' })
+      expect(ctx.permissionPresets.catalog()).toMatchObject({ scope: 'installation', defaultPreset: 'danger-full-access' })
+      send(second)
+      send(child)
+      await Promise.all([second.whenIdle(), child.whenIdle()])
+      expect(ctx.permissionPresets.current(second.session)).toBe('danger-full-access')
+      expect(ctx.permissionPresets.current(child.session)).toBe('workspace-write')
+      expect(ctx.permissionPresets.current(first.session)).toBe('workspace-write')
+      resume.resolve()
+      await first.whenIdle()
+      await configurations.get(ctx)!.update({ defaultPreset: 'workspace-write' })
+      await second.runMaintenance(async () => {
+        expect(ctx.permissionPresets.current(second.session)).toBe('danger-full-access')
+      })
+      send(second)
+      await second.whenIdle()
+      expect(ctx.permissionPresets.current(second.session)).toBe('workspace-write')
+    } finally {
+      off()
+      resume.resolve()
+    }
+  })
+  it('applies each desktop sign-out reset once while preserving later choices on ordinary restart', async () => {
+    try {
+      vi.stubEnv('SPRIX_DESKTOP_PERMISSION_EPOCH', 'logout-1')
+      const first = await mounted({ desktop: true })
+      const source = freshSession('permission-before-logout')
+      first.permissionPresets.set(source, 'danger-full-access')
+      const resumed = (await first.agents.create({
+        sessionId: SessionId('permission-after-logout'), seed: source.snapshotEvents(),
+      })).agent.session
+      expect(first.permissionPresets.current(resumed)).toBe('workspace-write')
+      expect(resumed.snapshotEvents().at(-1)).toMatchObject({
+        type: 'permission/preset', data: { preset: 'workspace-write', workspaceResetEpoch: 'logout-1' },
+      })
+      first.permissionPresets.set(resumed, 'danger-full-access')
+
+      const restarted = await mounted({ desktop: true })
+      const reopened = (await restarted.agents.create({
+        sessionId: SessionId('permission-after-restart'), seed: resumed.snapshotEvents(),
+      })).agent.session
+      expect(restarted.permissionPresets.current(reopened)).toBe('danger-full-access')
+
+      vi.stubEnv('SPRIX_DESKTOP_PERMISSION_EPOCH', 'logout-2')
+      const next = await mounted({ desktop: true })
+      const nextLogin = (await next.agents.create({
+        sessionId: SessionId('permission-after-next-logout'), seed: reopened.snapshotEvents(),
+      })).agent.session
+      expect(next.permissionPresets.current(nextLogin)).toBe('workspace-write')
+    } finally { vi.unstubAllEnvs() }
+  })
   it('does not activate without the required projection registry', async () => {
     const ctx = await mounted({ projection: false })
     expect(ctx.get('permissionPresets')).toBeUndefined()

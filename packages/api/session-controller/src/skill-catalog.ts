@@ -6,7 +6,7 @@ import { SessionQueryError } from '@deepseek-ai/dsh-session-query'
 import { isUserInvocable } from '@deepseek-ai/dsh-skill'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import type { ScopeKey } from '@deepseek-ai/dsh-scope'
-import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import { principalOf, Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { SkillListRequest, SkillListValue } from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -88,6 +88,42 @@ export class SessionSkillCatalog extends TypertRemoteService {
     } catch (error: unknown) {
       throw new RemoteError('gateway/internal', `skill listing failed: ${String(error)}`, {})
     }
+  }
+
+  /** Read the default desktop Bot's non-project skill catalog. */
+  @Remote
+  async desktopSkillList(signal: AbortSignal): Promise<readonly { name: string; description: string }[]> {
+    const registry = this.desktopRegistry()
+    signal.throwIfAborted()
+    await using lease = await this.scopeFor(undefined)
+    const entries = await registry.list({ scope: lease?.key, signal })
+    signal.throwIfAborted()
+    return entries.filter(isUserInvocable).map(({ name, description }) => ({ name, description }))
+  }
+
+  /** Read one skill body from that same catalog, addressed by name. */
+  @Remote
+  async desktopSkillDetail(name: string, signal: AbortSignal): Promise<{ content: string } | null> {
+    const registry = this.desktopRegistry()
+    signal.throwIfAborted()
+    await using lease = await this.scopeFor(undefined)
+    const lookup = { scope: lease?.key, signal }
+    const entry = (await registry.list(lookup)).find(skill => skill.name === name && isUserInvocable(skill))
+    signal.throwIfAborted()
+    if (!entry) return null
+    const skill = await registry.get(name, lookup)
+    signal.throwIfAborted()
+    return skill && isUserInvocable(skill) ? { content: skill.content } : null
+  }
+
+  private desktopRegistry() {
+    const profile: unknown = this.ctx.root.get('profileContext')
+    const registry = this.ctx.get('skills')
+    if (typeof profile !== 'object' || profile === null || !('name' in profile) || profile.name !== 'desktop'
+      || principalOf(this.ctx.invocation) !== undefined || !registry) {
+      throw new RemoteError('gateway/internal', 'Desktop skills are unavailable in this session.', {})
+    }
+    return registry
   }
 
   /** Resolve a live or standing preset scope without creating an Agent. */

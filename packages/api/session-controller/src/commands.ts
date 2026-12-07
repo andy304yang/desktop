@@ -26,6 +26,7 @@ import { SessionTitleInvalidError } from '@deepseek-ai/dsh-session-title'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { RemoteError, remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import type { Workspace } from '@deepseek-ai/dsh-workspace'
+import { boundWorkspaceDirectoryStatus } from '@deepseek-ai/dsh-workspace'
 import {
   ApiSessionAgentController,
   ApiSessionCwdConflict,
@@ -86,6 +87,7 @@ function latestCompletedPrefixBoundary(events: readonly SessionEvent[]): Session
 
 /** Implements Session business commands delegated by the Session Controller Remote service. */
 export class SessionCommandController {
+  private readonly desktop: boolean
   /** First-insertion facts cached per exact Session; the log remains the recovery source. */
   private readonly promptReceipts = new WeakMap<Session, {
     offset: SessionLogOffset
@@ -109,7 +111,10 @@ export class SessionCommandController {
     private readonly ctx: Context,
     private readonly agents: ApiSessionAgentController,
     private readonly defaultCwd: string,
-  ) {}
+  ) {
+    const profile: unknown = ctx.root.get('profileContext')
+    this.desktop = typeof profile === 'object' && profile !== null && 'name' in profile && profile.name === 'desktop'
+  }
 
   /**
    * Create one ordinary Session for a new conversation, reusing the named
@@ -131,11 +136,21 @@ export class SessionCommandController {
       }
     }
     const cwd = workspace?.path ?? request.cwd ?? this.defaultCwd
+    const workspaceId = workspace?.id
+    const registry = this.ctx.workspaceRegistry
+    const verifyWorkspaceDirectory = this.desktop && workspace !== undefined
+      ? this.workspaceDirectoryCheck(workspace) : undefined
+    if (verifyWorkspaceDirectory !== undefined) await verifyWorkspaceDirectory()
     let created: ApiSessionCreated
     try {
       created = await this.agents.createSession({
         ...(request.sessionId === undefined ? {} : { sessionId: request.sessionId }),
         cwd,
+        ...(verifyWorkspaceDirectory === undefined ? {} : { verifyWorkspaceDirectory }),
+        ...(!this.desktop || workspaceId === undefined || workspaceId !== registry.defaultWorkspaceId ? {} : { desktopChatDirectory: {
+          path: (id: SessionId) => registry.desktopChatDirectory(workspaceId, id),
+          prepare: (id: SessionId) => registry.prepareDesktopChatDirectory(workspaceId, id),
+        } }),
         ...(request.agentPreset === undefined ? {} : { agentPreset: request.agentPreset }),
         reusable: sessionId => !this.ctx.workspaceRegistry.archivedSessionIds.includes(sessionId)
           && (workspace === undefined || workspace.sessionIds.includes(sessionId)),
@@ -275,20 +290,27 @@ export class SessionCommandController {
     const childId = brandString<SessionId>(`session-${randomUUID()}`)
     const composition = await this.agents.composeAgent(this.agents.presetForObservation(source))
     try {
+      const desktopDirectory = !this.desktop || workspace === undefined || workspace.id !== this.ctx.workspaceRegistry.defaultWorkspaceId ? undefined
+        : await this.ctx.workspaceRegistry.prepareDesktopChatDirectory(workspace.id, childId)
+      const cwd = desktopDirectory ?? source.header.cwd
       const { provider, model } = this.ctx.agentDefaultModel.currentSelection()
       await this.ctx.agents.create({
         sessionId: childId,
         seed,
         inheritedEventCount: SessionLogOffset(boundary + 1),
         meta: {
-          ...(source.header.cwd === undefined ? {} : { cwd: source.header.cwd }),
+          ...(cwd === undefined ? {} : { cwd }),
           isSeeded: true,
           ...(composition.agentPreset === undefined
             ? {}
             : { agentPreset: composition.agentPreset }),
         },
         agentOptions: { provider, model },
-        setup: composition.setup,
+        setup: desktopDirectory === undefined ? composition.setup : async (ctx, agent) => {
+          const commit = await composition.setup(ctx, agent)
+          agent.session.append('working-directory/change', { cwd: desktopDirectory })
+          return commit
+        },
       })
     } catch (error) {
       throw new RemoteError(
@@ -359,9 +381,16 @@ export class SessionCommandController {
             }
           }
         }
+        const paths = this.desktop && source.kind === 'user' && !('principal' in source)
+          ? await this.localReadPaths(agent, request.localFiles)
+          : []
+        if (this.hasPromptRequest(agent.session, request.requestId)) return { accepted: true }
         const content = await this.ctx.attachments.admitPromptContent(admission.content)
         if (this.hasPromptRequest(agent.session, request.requestId)) return { accepted: true }
-        const message: UserMessage = createUserMessage({ content, source })
+        const message: UserMessage = createUserMessage({
+          content,
+          source: paths.length > 0 ? { ...source, localReadPaths: paths } : source,
+        })
         if (this.ctx.agents.get(agent.id) !== agent) {
           throw new RemoteError(
             'session/not-found',
@@ -384,6 +413,34 @@ export class SessionCommandController {
       return { accepted: true }
     }
     return hasImage ? this.agents.serializeImageAdmission(agent, admit) : admit()
+  }
+
+  /** Bind selected file chips to the real, existing files for this prompt. */
+  private async localReadPaths(agent: Agent, paths: readonly string[] | undefined): Promise<string[]> {
+    if (!Array.isArray(paths)) return []
+    const { fs } = this.ctx
+    const cwd = agent.session.header.cwd ?? this.defaultCwd
+    const resolved = new Set<string>()
+    for (const path of new Set(paths)) {
+      let fileName: string | undefined
+      try {
+        if (typeof path === 'string' && path.trim() && !/[/\\]$/u.test(path)) {
+          fileName = path.split(/[/\\]/u).at(-1)?.replace(/[\p{Cc}\p{Cf}]/gu, '').slice(0, 180)
+          const target = await fs.resolve(path, { cwd })
+          if ((await fs.stat(target))?.type === 'file') {
+            await fs.readByteRange(target, { offset: 0, length: 1 })
+            resolved.add(fs.processPath(target))
+            continue
+          }
+        }
+      } catch {
+        // The renderer can repair the draft before starting a turn.
+      }
+      throw new RemoteError('session/attachment-invalid', 'Unable to read the selected local file.', {
+        reason: 'LOCAL_FILE_UNAVAILABLE', ...(fileName ? { fileName } : {}),
+      })
+    }
+    return [...resolved]
   }
 
   /** Recover first input acceptance, including claimed or removed messages, from unseen log entries. */
@@ -564,6 +621,17 @@ export class SessionCommandController {
       throw apiSessionSubagentOwnershipError(error.sessionId)
     }
     throw new RemoteError('gateway/internal', `failed to create session: ${String(error)}`, {})
+  }
+
+  private workspaceDirectoryCheck({ id, path }: Workspace): () => Promise<void> {
+    return async () => {
+      const status = await boundWorkspaceDirectoryStatus(path)
+      if (status === 'available') return
+      const guidance = status === 'missing'
+        ? '原工作目录已失效，请恢复原路径后重试'
+        : '无法访问工作目录，请检查系统权限后重试'
+      throw new RemoteError('session/workspace-directory-unavailable', `${guidance}：${path}`, { workspaceId: id, path, status })
+    }
   }
 
   private async forkWorkspace(source: SessionHeader): Promise<Workspace | undefined> {

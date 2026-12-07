@@ -1,0 +1,14 @@
+import { useId, type SVGProps } from 'react'
+
+export function SprixBrandMark({ size, ...props }: SVGProps<SVGSVGElement> & { size: number }) {
+  const gradient = useId()
+  return <svg width={size} height={size} {...props} viewBox="0 0 64 64" fill="none" aria-hidden="true">
+    <path d="M42.0432 21.2447L45.6871 9.6325L38.3399 21.2447L35.3477 26.0018H52.3233L50.0421 29.6066V44.4691L43.9392 48.1034L27.4673 57.8541L42.2802 34.3638L45.2724 29.6066H33.0666V29.6362H28.2079L46.9018 0H36.5328L8.83268 16.3989V33.7138L6.13673 37.9982L3.14453 42.7258H21.9569L18.3129 54.3675L25.6601 42.7258L28.6523 37.9982H11.6767L13.9579 34.3638V19.5309L20.0608 15.8966L36.5328 6.14589L21.7199 29.6362L18.7277 34.3638H30.9335H35.7921L17.0983 64H27.4673L55.1674 47.6011V30.2862L57.8633 26.0018L60.8555 21.2447H42.0432Z" fill={`url(#${gradient})`} />
+    <defs>
+      <linearGradient id={gradient} x1="3.1552" y1="31.996" x2="60.8448" y2="31.996" gradientUnits="userSpaceOnUse">
+        <stop stopColor="#BACCFC" />
+        <stop offset="1" stopColor="#8479F3" />
+      </linearGradient>
+    </defs>
+  </svg>
+}

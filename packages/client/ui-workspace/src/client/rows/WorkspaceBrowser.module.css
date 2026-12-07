@@ -468,6 +468,52 @@
   margin-top: 4px;
 }
 
+.pinnedSectionLabel {
+  padding: 7px 10px 4px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.projectsToggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 7px 10px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.projectsHeader {
+  display: flex;
+  align-items: center;
+}
+
+.projectsHeader .projectsToggle {
+  flex: 1;
+  width: auto;
+}
+
+.projectsHeader .projectAdd {
+  flex: none;
+  margin-inline-end: 4px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.projectsHeader:hover .projectAdd,
+.projectsHeader:focus-within .projectAdd {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.projectsToggle[aria-expanded='true'] > svg {
+  rotate: 90deg;
+}
+
 .listTopDropIndicator,
 .workspaceDropBefore::before,
 .workspaceDropAfter::after {
@@ -529,6 +575,12 @@
 
 .groupSection > .sessionOverflowButton {
   margin-top: 0;
+}
+
+.sessionOverflowButton:has(> [role='img']) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 @media (hover: hover) {
@@ -595,6 +647,23 @@
   margin-top: 8px;
   font-size: 12px;
   line-height: 18px;
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.projectFolder {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  margin-top: 14px;
+  overflow-wrap: anywhere;
+}
+
+.projectFolder code {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.projectRemoveAction {
+  margin-inline-end: auto;
   color: var(--dsw-alias-state-error-primary);
 }
 

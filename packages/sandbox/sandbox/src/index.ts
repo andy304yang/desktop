@@ -25,6 +25,7 @@ export type {
   EscalationApprover,
   EscalationOutcome,
   EscalationRequest,
+  EscalationTarget,
   SandboxEscalationErrorCode,
 } from './escalation.ts'
 export { canonicalPath, workspaceWritableRoots, writableRoots, SandboxInvalidRootError } from './roots.ts'
@@ -86,6 +87,20 @@ export type SandboxEnforcement = 'full' | 'partial'
 export interface SandboxPolicy extends SandboxExecutionPolicy {
   /** The file-effect mode this execution runs under. */
   mode: ConfinedSandboxMode
+  /** Use the macOS desktop terminal's filesystem and network restrictions. */
+  desktopTerminal?: true
+}
+
+/** Whether this process is hosting the macOS desktop terminal. */
+export function usesDesktopTerminalPolicy(ctx: Context): boolean {
+  const profile: unknown = ctx.root.get('profileContext')
+  return process.platform === 'darwin' && typeof profile === 'object'
+    && profile !== null && 'name' in profile && profile.name === 'desktop'
+}
+
+/** Apply the macOS desktop product policy to a terminal invocation. */
+export function terminalSandboxPolicy(ctx: Context, policy: SandboxPolicy): SandboxPolicy {
+  return usesDesktopTerminalPolicy(ctx) ? { ...policy, desktopTerminal: true } : policy
 }
 
 /**

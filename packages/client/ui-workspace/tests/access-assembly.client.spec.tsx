@@ -82,6 +82,25 @@ async function bench(access: ClientAccessState, options: { ungroupedSession?: Se
 }
 
 describe('Workspace header actions under the page access snapshot', () => {
+  it('offers Rename and Remove in the Sprix conversation menu', async () => {
+    vi.stubGlobal('sprixTestMarket', {})
+    const sessionId = 's1' as SessionId
+    const runtime = await bench(new ClientAccessState({ type: 'baseline', owner: true }), { ungroupedSession: sessionId })
+    try {
+      runtime.renderRoot()
+      const menu = runtime.ctx.contextMenus.resolve({ kind: 'session', value: { sessionId, displayTitle: 'Chat' } })
+      try {
+        await menu.ready
+        expect(menu.source.getSnapshot().map(item => item.id)).toEqual(['session.rename/rename', 'session.archive/archive'])
+      } finally {
+        menu.dispose()
+      }
+    } finally {
+      await runtime.dispose()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('offers New Session, the Workspace menu, and the drag handle only where the snapshot grants them', async () => {
     const access = new ClientAccessState({
       type: 'baseline',

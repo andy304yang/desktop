@@ -65,17 +65,19 @@ type SurfacePlan = (state: LayoutState, mint: Mint, makeTab: (id: TabId) => TabR
  * Decide whether an explicit close may remove a tab.
  * @param surface - current surface.
  * @param tabId - tab requested for closing.
- * @returns false for a missing tab or the guide standing as the only docked tab.
+ * @param allowClosingGuide - the guide is optional when a different default is registered.
+ * @returns whether the tab can be closed.
  */
-export function canCloseTab(surface: SurfaceState, tabId: TabId): boolean {
+export function canCloseTab(surface: SurfaceState, tabId: TabId, allowClosingGuide = false): boolean {
   const tab = surface.layout.tabs[tabId]
-  return tab !== undefined && !(tab.kind === GUIDE_KIND && soleDockedTab(surface.layout, tabId))
+  return tab !== undefined && (allowClosingGuide || tab.kind !== GUIDE_KIND || !soleDockedTab(surface.layout, tabId))
 }
 
 /** Build the currently selected default tab. */
 function seedRecord(id: TabId, seed: () => SidebarRightSeed): TabRecord {
   const initial = seed()
-  return { id, kind: initial.kind, title: initial.title, contentId: pageAddress(initial.kind) }
+  const page = pageAddress(initial.kind)
+  return { id, kind: initial.kind, title: initial.title, contentId: initial.multiple ? `${page}/${id}` : page }
 }
 
 /**
@@ -441,14 +443,11 @@ export function createSidebarRightStore(
       },
       // A tab already gone — closed twice by a racing callback and the user — is
       // left alone rather than handed to the kit, which refuses an unknown tab.
-      // The docked surface's last tab follows the close rule, whoever asks: the
-      // guide stays (the kit hides its close routes through `canCloseTab`, and
-      // this plan refuses the programmatic path), and anything else closes
-      // together with the column, which stays empty until an expansion seeds
-      // the then-current default page.
+      // A required sole guide stays. Closing the final closable tab leaves
+      // the column empty until the next expansion.
       closeTab: (d, sessionId: string, tabId: TabId) => {
         d.bySession = seat(d, sessionId, s => advance(s, (state) => {
-          if (!canCloseTab(s, tabId)) return []
+          if (!canCloseTab(s, tabId) && (state.tabs[tabId]?.kind !== GUIDE_KIND || seed().multiple !== true)) return []
           if (!soleDockedTab(state, tabId)) return [{ type: 'closeTab', tabId }]
           // The collapse also leaves fullscreen: the reopened column shows only
           // the reseeded default page, which never earns the whole window.

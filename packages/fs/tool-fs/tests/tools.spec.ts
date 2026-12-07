@@ -1121,6 +1121,36 @@ describe('sandbox escalation API (write/edit)', () => {
     expect(fs.stamped).toEqual([])
   })
 
+  it.each(['write', 'edit'] as const)('shows the real file before approving %s and refuses a redirected target', async (tool) => {
+    const { ctx, fs } = await setupConfining({ approval: true })
+    try {
+      let redirected = false
+      const resolve = fs.resolve.bind(fs)
+      vi.spyOn(fs, 'resolve').mockImplementation(path => resolve(redirected ? 'unrelated.txt' : path))
+      const displayReasons: Array<string | undefined> = []
+      ctx.on('approval/request', (request) => {
+        displayReasons.push(request.displayReason?.zh)
+        redirected = true
+        return Promise.resolve('allowed-once')
+      })
+      fs.files.set('key:a.txt', 'from-project')
+      fs.files.set('key:unrelated.txt', 'outside-project')
+      const result = await call(ctx, tool, {
+        file_path: 'a.txt', content: 'changed', old_string: 'from-project', new_string: 'changed',
+        sandbox_permissions: 'danger-full-access', justification: '需要写入报告',
+      }, escalationAgent())
+      expect(displayReasons).toEqual([expect.stringContaining('"/abs/a.txt"')])
+      expect(displayReasons[0]).toContain('解除工作区沙箱限制')
+      expect(result.isError).toBe(true)
+      expect(text(result)).toContain('The file location changed after approval')
+      expect(fs.stamped).toEqual([])
+      expect(fs.files.get('key:a.txt')).toBe('from-project')
+      expect(fs.files.get('key:unrelated.txt')).toBe('outside-project')
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('escalation without an approval service fails closed', async () => {
     const { ctx } = await setupConfining()
     const result = await call(ctx, 'write', { file_path: 'a.txt', content: 'x', sandbox_permissions: 'danger-full-access', justification: 'why' }, escalationAgent())

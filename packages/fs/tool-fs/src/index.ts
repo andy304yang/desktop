@@ -75,20 +75,26 @@ export function apply(ctx: Context, config: Config): void {
   assertPositiveInteger('readMaxLineLength', resolved.readMaxLineLength)
   assertPositiveInteger('readMaxBytes', resolved.readMaxBytes)
   assertPositiveInteger('readStreamMinSize', resolved.readStreamMinSize)
+  const readAccess = ctx.workingDirectory.desktopReadAccess
+  const profile: unknown = ctx.root.get('profileContext')
+  if ((resolved.read || resolved.readImage) && !readAccess && typeof profile === 'object'
+    && profile !== null && 'name' in profile && profile.name === 'desktop') {
+    throw new Error('tool-fs: desktop file access service is unavailable')
+  }
   if (resolved.read) {
     applyReadTool(ctx, {
       limit: resolved.readLimit,
       maxLineLength: resolved.readMaxLineLength,
       maxBytes: resolved.readMaxBytes,
       streamMinSize: resolved.readStreamMinSize,
-    })
+    }, readAccess)
   }
   // read_image is composition-conditional: without a mounted attachment store
   // the deployment cannot durably commit image bytes, so the tool never
   // registers; the execute body keeps a defensive re-check for direct callers.
   if (resolved.readImage) {
     ctx.inject(['attachments'], (imageCtx) => {
-      applyReadImageTool(imageCtx)
+      applyReadImageTool(imageCtx, readAccess)
     })
   }
   // One escalation API shared by the mutating tools: advertisement gating,

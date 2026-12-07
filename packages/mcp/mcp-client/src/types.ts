@@ -77,6 +77,7 @@ export interface McpProbeSuccess {
 export interface McpProbeFailure {
   ok: false
   stage: McpProbeStage
+  authorizationRequired?: true
   /** Diagnostic text of the failure. */
   message: string
   /** Wall-clock duration until the failure in milliseconds. */

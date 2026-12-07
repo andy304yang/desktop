@@ -3,6 +3,7 @@ import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createServer } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
@@ -60,6 +61,56 @@ async function runConfined(sandbox: LocalSandboxProvider, command: string, polic
 }
 
 describe.skipIf(!seatbeltUsable)('sandbox-local: real Seatbelt confinement through sandbox-exec', () => {
+  it('desktop terminal keeps ordinary workspace operations but blocks outside reads by child processes', async () => {
+    const workspace = realpathSync(await tempDir(tmpdir()))
+    const external = join(realpathSync(await tempDir(tmpdir())), 'outside.txt')
+    writeFileSync(external, 'test only')
+    const sandbox = await provider()
+    const policy: SandboxPolicy = { mode: 'workspace-write', workspaceRoot: workspace, desktopTerminal: true }
+    const ordinary = await runConfined(sandbox,
+      `printf local > ${quote(join(workspace, 'local.txt'))} && /bin/cat ${quote(join(workspace, 'local.txt'))}
+       /usr/bin/mktemp "$TMPDIR/sprix-test.XXXXXX" > /dev/null`, policy)
+    expect(ordinary.result).toMatchObject({ status: 0, stdout: 'local' })
+    const nested = await runConfined(sandbox, `/bin/bash -c '/bin/cat "$1"' _ ${quote(external)}`, policy)
+    expect(nested.result).toMatchObject({ status: 1, stdout: '' })
+    expect(nested.result.stderr).toContain('Operation not permitted')
+  })
+
+  it('desktop terminal supports installed shared Node and Python toolchains', async () => {
+    const workspace = realpathSync(await tempDir(tmpdir()))
+    const sandbox = await provider()
+    const policy: SandboxPolicy = { mode: 'workspace-write', workspaceRoot: workspace, desktopTerminal: true }
+    for (const [path, args] of [
+      ['/opt/homebrew/bin/node', "-e 'process.stdout.write(String(6*7))'"],
+      ['/opt/homebrew/bin/python3', "-c 'import sys; sys.stdout.write(str(6*7))'"],
+    ] as const) {
+      if (!existsSync(path)) continue
+      const { result } = await runConfined(sandbox, `${quote(path)} ${args}`, policy)
+      expect(result.stderr, path).toBe('')
+      expect(result).toMatchObject({ status: 0, stdout: '42' })
+    }
+  })
+
+  it('desktop terminal prevents connections to a running loopback listener', async () => {
+    const service = createServer(socket => socket.end())
+    await new Promise<void>((resolve, reject) => { service.once('error', reject); service.listen(0, '127.0.0.1', resolve) })
+    try {
+      const endpoint = service.address()
+      if (!endpoint || typeof endpoint === 'string') throw new Error('No test socket')
+      const command = `/usr/bin/nc -vz -w 1 127.0.0.1 ${endpoint.port}`
+      expect(spawnSync('/bin/bash', ['-c', command], { timeout: 3_000 }).status).toBe(0)
+      const workspace = realpathSync(await tempDir(tmpdir()))
+      const sandbox = await provider()
+      const { result } = await runConfined(sandbox, command, {
+        mode: 'workspace-write', workspaceRoot: workspace, desktopTerminal: true,
+      })
+      expect(result.status).not.toBe(0)
+      expect(result.stderr).toContain('Operation not permitted')
+    } finally {
+      await new Promise<void>(resolve => service.close(() => resolve()))
+    }
+  })
+
   it('grants explicit directories while denying unrelated and read-only writes', async () => {
     await checkExtraWrites(await provider(), tempDir)
   })

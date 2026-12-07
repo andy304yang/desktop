@@ -11,6 +11,7 @@ export interface DevelopmentAppOptions {
   readonly directory: string
   readonly home: string
   readonly userData: string
+  readonly primaryRuntimeDir: string
   readonly mainPort: number
   readonly rendererPort: number
   readonly hostPort: number
@@ -73,7 +74,9 @@ export function prepareDevelopmentApp(options: DevelopmentAppOptions): string {
 export function developmentLauncher(options: DevelopmentAppOptions, bundle: string): string {
   const environment = {
     DSH_HOME: options.home,
+    DSH_DESKTOP_PRIMARY_RUNTIME_DIR: options.primaryRuntimeDir,
     DSH_DESKTOP_DEV_APP: '1',
+    DSH_DESKTOP_DEV_LAUNCHER: join(bundle, 'Contents', 'MacOS', 'HarnessDev'),
     DSH_DESKTOP_HOST_INSPECT_PORT: String(options.hostPort),
     DSH_DESKTOP_OPEN_DEVTOOLS: options.openDevtools,
     ELECTRON_ENABLE_LOGGING: '1',

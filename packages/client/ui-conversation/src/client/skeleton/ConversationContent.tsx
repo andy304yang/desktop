@@ -106,6 +106,10 @@ export function ConversationContent(props: ConversationContentProps) {
   const chipTitle = storedChipTitle === undefined
     ? undefined
     : workspaceDisplayTitle(storedChipTitle, t('workspace.defaultName'))
+  const heroWorkspace = pendingWorkspace ?? sessionWorkspace
+  const hasProject = 'sprixTestMarket' in globalThis
+    ? heroWorkspace !== undefined && !heroWorkspace.isDefault
+    : chipTitle !== t('workspace.defaultName')
 
   const heroWorkspaceRow = (
     <div className={css.heroWorkspaceRow}>
@@ -165,7 +169,7 @@ export function ConversationContent(props: ConversationContentProps) {
   const composerBar = (
     <div className={clsx(css.composerStack, hero && css.composerHero)}>
       {hero && <HeroShell t={t} renderSlot={renderSlot} actions={sessionId === undefined || session === undefined ? undefined : renderSlot('conversation.hero.actions', {
-        ...(chipTitle && chipTitle !== t('workspace.defaultName') ? { projectName: chipTitle } : {}),
+        ...(hasProject && chipTitle ? { projectName: chipTitle } : {}),
       })} />}
       {hero && heroWorkspaceRow}
       {zone !== undefined && renderSlot('conversation.input.dock', zone)}

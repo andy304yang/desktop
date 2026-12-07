@@ -168,6 +168,10 @@
   cursor: default;
 }
 
+.projectCrumb {
+  cursor: default;
+}
+
 .headerActions {
   display: flex;
   flex: none;

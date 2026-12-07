@@ -105,6 +105,8 @@ export interface RipgrepRun {
   noMatches: boolean
   /** The resolved working directory the command ran in (the display-relativization base). */
   workdir: string
+  /** Resolved search root when desktop access rules supplied one. */
+  searchRoot?: string
 }
 
 /**
@@ -155,6 +157,11 @@ function completeStdout(toolName: string, stdout: SubprocessOutputRead, rawOutpu
   )
 }
 
+interface SearchInvocation {
+  readonly path?: string
+  readonly command: (path?: string) => readonly string[]
+}
+
 /**
  * Run the packaged ripgrep binary with a plain argv vector and return its
  * complete raw stdout. The working directory is the calling agent's session
@@ -185,7 +192,7 @@ function completeStdout(toolName: string, stdout: SubprocessOutputRead, rawOutpu
  * @param ctx - the plugin context; execution uses its `subprocess` service.
  * @param exec - the tool-execution context; supplies the owning Agent and the abort signal.
  * @param toolName - `glob` or `grep`, used in error messages.
- * @param argv - the ripgrep arguments (every model value an unquoted argv element; no shell layer exists).
+ * @param invocation - fixed arguments, or the tool builder and requested root to check before spawning.
  * @param rawOutputMaxBytes - cap on the complete raw stdout the tool will parse.
  * @param graceMs - the seam's terminate-escalation grace period.
  * @param stderrMaxBytes - cap on the retained stderr diagnostic tail.
@@ -195,7 +202,7 @@ export async function runRipgrep(
   ctx: Context,
   exec: ToolExecution,
   toolName: string,
-  argv: readonly string[],
+  invocation: readonly string[] | SearchInvocation,
   rawOutputMaxBytes: number,
   graceMs: number,
   stderrMaxBytes: number,
@@ -206,6 +213,31 @@ export async function runRipgrep(
   const workdir = exec.agent === undefined
     ? process.cwd()
     : await ctx.workingDirectory.ensure(exec.agent, exec.signal)
+  const profile: unknown = ctx.root.get('profileContext')
+  const desktop = typeof profile === 'object' && profile !== null && 'name' in profile && profile.name === 'desktop'
+  const access = desktop ? ctx.get('workingDirectory')?.desktopReadAccess : undefined
+  let search: Awaited<ReturnType<NonNullable<typeof access>['search']>> | undefined
+  let argv: readonly string[]
+  if ('command' in invocation) {
+    if (desktop) {
+      if (!access) throw new SearchError('Desktop file access is unavailable.', 'SEARCH_FAILED')
+      search = await access.search(invocation.path ?? '.', workdir, exec)
+    }
+    const path = search?.path ?? invocation.path
+    argv = invocation.command(invocation.path === undefined && path === workdir ? undefined : path)
+    if (search?.restricted && toolName === 'grep') {
+      // Restrict traversal without loading ignore files from outside the search scope.
+      const separator = argv.indexOf('--')
+      const endOfOptions = separator === -1 ? argv.length : separator
+      argv = [
+        ...argv.slice(0, endOfOptions), '--no-ignore', '--glob=!**/.git', '--glob=!**/.git/**',
+        ...argv.slice(endOfOptions),
+      ]
+    }
+  } else {
+    if (desktop) throw new SearchError('Desktop search requires a checked root.', 'SEARCH_FAILED')
+    argv = invocation
+  }
   let handle: SubprocessHandle
   try {
     handle = await spawnRipgrep(ctx.subprocess, {
@@ -248,6 +280,7 @@ export async function runRipgrep(
   if (exec.signal.aborted) {
     throw new SearchError(`${toolName} was aborted before completion (tool timeout or caller cancellation)`, 'SEARCH_ABORTED')
   }
+  await search?.verify()
   if (outcome.signal !== null || outcome.exitCode === null) {
     throw new SearchError(`${toolName} search command was killed by signal ${outcome.signal ?? '(unknown)'}`, 'SEARCH_FAILED')
   }
@@ -255,7 +288,7 @@ export async function runRipgrep(
     throw classifyRunFailure(toolName, outcome.exitCode, stderr.text, stderr.lossy)
   }
   const text = completeStdout(toolName, stdout, rawOutputMaxBytes)
-  return { stdout: text, noMatches: outcome.exitCode === 1, workdir }
+  return { stdout: text, noMatches: outcome.exitCode === 1, workdir, ...(search ? { searchRoot: search.path } : {}) }
 }
 
 /**

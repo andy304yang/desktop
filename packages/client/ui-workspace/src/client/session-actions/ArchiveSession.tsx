@@ -75,14 +75,18 @@ function ArchiveConfirmForm({ request, stopAndArchiveSession, onSettle, t }: {
 }) {
   const [archiving, setArchiving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const removing = request.removeConversation === true
   const close = () => {
     if (archiving) return
     onSettle()
   }
   const confirm = () => {
+    if (archiving) return
     setArchiving(true)
     setError(null)
-    stopAndArchiveSession(request.sessionId).then(() => {
+    const completion = removing ? stopAndArchiveSession(request.sessionId, { removeConversation: true })
+      : stopAndArchiveSession(request.sessionId)
+    completion.then(() => {
       setArchiving(false)
       onSettle()
     }).catch((reason: unknown) => {
@@ -95,8 +99,8 @@ function ArchiveConfirmForm({ request, stopAndArchiveSession, onSettle, t }: {
       open
       onClose={close}
       closeLabel={t('close')}
-      title={t('archive.confirm.title')}
-      description={t('archive.confirm.desc', { title: request.displayTitle })}
+      title={t(removing ? 'remove.chat.title' : 'archive.confirm.title')}
+      description={t(removing ? 'remove.chat.desc' : 'archive.confirm.desc', { title: request.displayTitle })}
       footer={(
         <>
           <Button variant="outline" disabled={archiving} onClick={close}>{t('cancel')}</Button>
@@ -106,17 +110,19 @@ function ArchiveConfirmForm({ request, stopAndArchiveSession, onSettle, t }: {
             disabled={archiving}
             onClick={confirm}
           >
-            {t('archive.confirm.action')}
+            {t(removing ? 'remove.chat.action' : 'archive.confirm.action')}
           </Button>
         </>
       )}
     >
-      <ul className={browserCss.archiveActivity} aria-label={t('archive.confirm.activity')}>
+      {request.activity.length > 0 && <ul className={browserCss.archiveActivity} aria-label={t('archive.confirm.activity')}>
         {request.activity.map((entry, index) => (
           <li key={`${entry.kind}-${String(index)}`}>{activityLine(entry, t)}</li>
         ))}
-      </ul>
-      {archiving && <div className={browserCss.deleteStatus} role="status">{t('archive.confirm.pending')}</div>}
+      </ul>}
+      {archiving && <div className={browserCss.deleteStatus} role="status">
+        {t(removing ? 'remove.chat.pending' : 'archive.confirm.pending')}
+      </div>}
       {error !== null && <div className={browserCss.renameError} role="alert">{error}</div>}
     </Modal>
   )

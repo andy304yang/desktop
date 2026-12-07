@@ -1,5 +1,6 @@
 /** Carrier-neutral page navigation and observable state. */
 import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
+import type { DesktopBrowserDownload } from '../../types.ts'
 import type { BrowserTarget } from './url.ts'
 
 /** A loading failure, optionally carrying the underlying browser's diagnostic. */
@@ -16,6 +17,7 @@ export interface BrowserFrameState {
   readonly canGoBack: boolean
   readonly canGoForward: boolean
   readonly error: BrowserLoadError | undefined
+  readonly download?: Omit<DesktopBrowserDownload, 'lease'> | undefined
   /** Undefined when this provider does not expose a sandbox control. */
   readonly sandboxEnabled: boolean | undefined
 }
@@ -37,6 +39,9 @@ export interface BrowserFrame extends HostObservable<BrowserFrameState> {
   goForward(): void
   /** Reload the current address without creating a new history entry. */
   reload(): void
+  cancelDownload?(): void
+  resumeDownload?(): Promise<boolean>
+  revealDownload?(): Promise<boolean>
   /** @returns after the page, listeners and pending initialization have been released; repeated calls join disposal. */
   dispose(): Promise<void>
 }

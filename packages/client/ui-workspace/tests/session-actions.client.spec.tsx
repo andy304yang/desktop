@@ -333,14 +333,29 @@ describe('SessionArchiveConfirmDialog', () => {
         stopAndArchiveSession={stopAndArchiveSession}
       />,
     )
-    const ask = (activity: SessionArchiveConfirmRequest['activity']): void => {
-      act(() => { request.set({ sessionId: sid('one'), displayTitle: 'Busy session', activity }) })
+    const ask = (activity: SessionArchiveConfirmRequest['activity'], removeConversation?: true): void => {
+      act(() => { request.set({ sessionId: sid('one'), displayTitle: 'Busy session', activity,
+        ...(removeConversation ? { removeConversation } : {}),
+      }) })
     }
     return { settleSessionArchive, ask }
   }
 
   it('renders nothing until a confirmation is requested', () => {
     archiveDialog(vi.fn(async () => {}))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('requires confirmation for desktop removal even when the chat has no running work', async () => {
+    const remove = vi.fn(async () => {})
+    const { ask } = archiveDialog(remove)
+    ask([], true)
+    expect(screen.getByRole('dialog', { name: '移除这个聊天？' }).textContent).toContain('原始文件和已生成的成果仍保留')
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    expect(remove).not.toHaveBeenCalled()
+    ask([], true)
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '移除聊天' })))
+    expect(remove).toHaveBeenCalledExactlyOnceWith(sid('one'), { removeConversation: true })
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 

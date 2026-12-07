@@ -12,7 +12,10 @@ import {
 import type { PermissionCatalogState } from '../src/client/catalog.ts'
 import { accessZh } from '../src/client/locales.ts'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
 
 const CATALOG: PermissionCatalog = {
   defaultPreset: 'read-only', defaultOptions: [{ value: 'read-only', name: 'read-only' }, { value: 'workspace-write', name: 'workspace-write' }, { value: 'danger-full-access', name: 'danger-full-access' }],
@@ -138,6 +141,52 @@ describe('PermissionSelect', () => {
     fireEvent.click(screen.getByRole('button', { name: '启用完全权限' }))
     expect(select).toHaveBeenCalledExactlyOnceWith('danger-full-access')
     await act(async () => {})
+  })
+
+  it('keeps the desktop summary unchanged until the Host confirms the new permission', async () => {
+    vi.stubGlobal('sprixTestMarket', {})
+    const submitted = Promise.withResolvers<boolean>()
+    const { selection } = setup({ select: () => submitted.promise })
+    fireEvent.click(trigger())
+    fireEvent.click(screen.getByRole('menuitem', { name: '完全权限' }))
+    fireEvent.click(screen.getByRole('checkbox'))
+    fireEvent.click(screen.getByRole('button', { name: '启用完全权限' }))
+    expect(trigger().textContent).toBe('工作区内修改')
+    expect(trigger().disabled).toBe(true)
+    await act(async () => { submitted.resolve(true) })
+    expect(trigger().textContent).toBe('工作区内修改')
+    act(() => selection.set({ value: { currentValue: 'danger-full-access' } }))
+    expect(trigger().textContent).toBe('完全权限')
+  })
+
+  it('shows the saved device permission across sessions and waits for confirmation before updating', async () => {
+    const options = CATALOG.options.filter(option => ['workspace-write', 'danger-full-access'].includes(option.value))
+    const device: PermissionCatalog = {
+      scope: 'installation', defaultPreset: 'workspace-write', defaultOptions: options, options,
+    }
+    const submitted = Promise.withResolvers<boolean>()
+    const { catalog, select } = setup({
+      catalog: device,
+      selection: { currentValue: 'danger-full-access' },
+      select: () => submitted.promise,
+    })
+    const workPermission = () => screen.getByRole('button', { name: /^工作权限/ })
+    expect(workPermission().textContent).toBe('请求批准')
+    fireEvent.click(workPermission())
+    expect(screen.getAllByRole('menuitem').map(item => item.textContent))
+      .toEqual(['请求批准', '完全访问权限'])
+    fireEvent.click(screen.getByRole('menuitem', { name: '完全访问权限' }))
+    const confirm = screen.getByRole('button', { name: '允许完全访问' }) as HTMLButtonElement
+    expect(confirm.disabled).toBe(true)
+    expect(select).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('checkbox'))
+    fireEvent.click(confirm)
+    expect(select).toHaveBeenCalledExactlyOnceWith('danger-full-access')
+    expect(workPermission().textContent).toBe('请求批准')
+    await act(async () => { submitted.resolve(true) })
+    expect(workPermission().textContent).toBe('请求批准')
+    act(() => catalog.set({ value: { ...device, defaultPreset: 'danger-full-access' } }))
+    expect(workPermission().textContent).toBe('完全访问权限')
   })
 
   it('marks Auto experimental and uses the current-session risk copy', async () => {

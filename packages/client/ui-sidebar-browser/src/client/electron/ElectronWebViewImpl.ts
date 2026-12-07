@@ -11,6 +11,7 @@ interface NavigationEvent extends Event { readonly isMainFrame: boolean }
 interface LoadFailureEvent extends NavigationEvent {
   readonly errorCode: number
   readonly errorDescription: string
+  readonly validatedURL: string
 }
 
 /** Owns native history and translates Electron observations into common frame state. */
@@ -46,6 +47,15 @@ export class ElectronWebViewImpl implements BrowserFrame {
 
   /** @returns immutable carrier-neutral navigation state. */
   getSnapshot = (): BrowserFrameState => this.store.getSnapshot()
+  cancelDownload(): void {
+    if (this.lease) void this.bridge.cancelDownload?.(this.lease).catch(error => { console.error(error) })
+  }
+  resumeDownload(): Promise<boolean> {
+    return this.lease ? this.bridge.resumeDownload?.(this.lease).catch(() => false) ?? Promise.resolve(false) : Promise.resolve(false)
+  }
+  revealDownload(): Promise<boolean> {
+    return this.lease ? this.bridge.revealDownload?.(this.lease).catch(() => false) ?? Promise.resolve(false) : Promise.resolve(false)
+  }
   /** @param listener - state invalidation. @returns unsubscribe callback. */
   subscribe = (listener: () => void): (() => void) => this.store.subscribe(listener)
 
@@ -156,6 +166,12 @@ export class ElectronWebViewImpl implements BrowserFrame {
       if (this.element === element && !signal.aborted) this.options.openRequested(url)
     })
     signal.addEventListener('abort', unsubscribeOpen, { once: true })
+    const unsubscribeDownload = this.bridge.onDownload(reservation.lease, ({ lease: _lease, ...download }) => {
+      if (this.element === element && !signal.aborted) {
+        this.store.set({ ...this.store.getSnapshot(), download })
+      }
+    })
+    signal.addEventListener('abort', unsubscribeDownload, { once: true })
     element.addEventListener('dom-ready', () => {
       this.ready = true
       this.observe(this.store.getSnapshot().address !== 'requested')
@@ -178,7 +194,7 @@ export class ElectronWebViewImpl implements BrowserFrame {
     element.addEventListener('did-fail-load', (event) => {
       const failure = event as LoadFailureEvent
       if (failure.isMainFrame && failure.errorCode !== -3) {
-        this.failed({ code: failure.errorCode, description: failure.errorDescription })
+        this.failed({ code: failure.errorCode, description: failure.errorDescription }, failure.validatedURL)
       }
     }, { signal })
     for (const name of ['render-process-gone', 'destroyed']) {
@@ -208,7 +224,7 @@ export class ElectronWebViewImpl implements BrowserFrame {
 
   private observeReady(element: WebviewElement, committed: boolean): void {
     const current = this.store.getSnapshot()
-    const parsed = committed ? parseBrowserAddress(element.getURL()) : undefined
+    const parsed = committed && current.error === undefined ? parseBrowserAddress(element.getURL()) : undefined
     if (parsed?.ok && this.firstDocument) {
       // The lease-bearing bootstrap document is not a user history entry.
       element.clearHistory()
@@ -237,11 +253,16 @@ export class ElectronWebViewImpl implements BrowserFrame {
     this.options.persist(browserAddressCheckpoint(target, this.revision))
   }
 
-  private failed(error: BrowserLoadError = { code: undefined, description: undefined }): void {
+  private failed(error: BrowserLoadError = { code: undefined, description: undefined }, failedUrl?: string): void {
     if (this.lifetime.signal.aborted) return
     const current = this.store.getSnapshot()
-    this.store.set({ ...current, loading: false, error,
+    const failed = failedUrl === undefined ? undefined : parseBrowserAddress(failedUrl)
+    // Chromium may leave the old document visible. Retry the failed main-frame
+    // URL instead of the document that happened to load successfully before it.
+    const target = failed?.ok && failed.target.url !== current.target?.url ? failed.target : current.target
+    this.store.set({ ...current, target, address: failed?.ok ? 'requested' : current.address, loading: false, error,
       canGoBack: this.ready && current.canGoBack, canGoForward: this.ready && current.canGoForward })
+    if (failed?.ok && target !== undefined) this.persist(target)
   }
 
   private commandFailed(error: unknown): void {
@@ -252,6 +273,8 @@ export class ElectronWebViewImpl implements BrowserFrame {
   private dropGuest(): Promise<void> {
     this.guestLifetime?.abort()
     this.guestLifetime = undefined
+    const current = this.store.getSnapshot()
+    if (current.download) this.store.set({ ...current, download: undefined })
     this.presentation.clear()
     this.element = undefined
     this.ready = false

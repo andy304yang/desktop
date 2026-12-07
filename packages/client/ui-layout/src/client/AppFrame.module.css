@@ -269,6 +269,13 @@
   overflow: visible;
 }
 
+.globalRightWorkspace:not([hidden]) {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+}
+
 .frame[data-sidebar-drawer] {
   --dsh-frame-leading-clearance: 84px;
   overflow: clip;

@@ -2,7 +2,7 @@
 import { apply as applyMenus, inject as injectMenus } from '@deepseek-ai/dsh-client-ui-context-menu/client'
 /** Sidebar presentation and tab subscriptions through the production slot renderer. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { SlotTestRuntime, type SlotView } from '@deepseek-ai/dsh-client-test-runtime'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
@@ -212,6 +212,37 @@ it('keeps duplicate Session Tabs independent and preserves a body through dockin
   expect(h.controller.isExpanded()).toBe(true)
   expect(body.closest('[aria-hidden="true"]')).toBeNull()
   expect(body.closest('[data-dockkit-host]')).toBe(cell)
+})
+
+it('opens a blank preferred tab on expand and add, while keeping the tools guide accessible', async () => {
+  const h = await mountSeat()
+  await act(async () => {
+    h.runtime.ctx.sidebarRightTabs.register({ id: 'test/browser', kind: 'browser', multiple: true,
+      defaultNewTab: true, title: () => 'Browser' })
+    h.runtime.slots.register({ name: 'sidebar.right.pane.tab', key: 'test/browser' }, () => <input aria-label="Browser address" />)
+  })
+  expect(h.controller.tabsIn(SESSION)).toHaveLength(0)
+  act(() => { h.controller.toggleExpanded() })
+  const first = h.controller.active()!
+  expect(first.kind).toBe('browser')
+  fireEvent.click(element(h.view.container, '[data-dockkit-add-tab]'))
+  const second = h.controller.active()!
+  expect(second.kind).toBe('browser')
+  expect(second.contentId).not.toBe(first.contentId)
+  expect(h.controller.tabsIn(SESSION)).toHaveLength(2)
+  act(() => { h.controller.toggleExpanded(); h.controller.toggleExpanded() })
+  expect(h.controller.active()?.id).toBe(second.id)
+
+  h.runtime.renderSlot('shell.overlay', {})
+  fireEvent.contextMenu(element(h.view.container, `[data-dockkit-tab="${second.id}"]`))
+  fireEvent.click(await screen.findByText(/Open tools|打开工具页/u))
+  const guide = h.controller.active()!
+  expect(guide.kind).toBe('guide')
+  act(() => { h.controller.close(first.id); h.controller.close(second.id); h.controller.close(guide.id) })
+  expect(h.layout().expanded).toBe(false)
+  expect(h.controller.tabsIn(SESSION)).toHaveLength(0)
+  act(() => { h.controller.toggleExpanded() })
+  expect(h.controller.tabsIn(SESSION).map(tab => tab.kind)).toEqual(['browser'])
 })
 
 it('never detaches a retained page\'s embedded element across floating replacements, page opens, moves, and collapsing', async () => {

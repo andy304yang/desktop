@@ -1,7 +1,9 @@
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { installProxyFromEnvironment } from '@deepseek-ai/dsh-http-proxy'
+import { Config } from '@deepseek-ai/dsh-mcp-client'
+import { createTransport } from '../src/transport.ts'
 
 let seen: string[] = []
 let proxy: Server
@@ -37,5 +39,32 @@ describe('mcp streamable-http egress', () => {
     const t = new StreamableHTTPClientTransport(new URL('http://mcp-probe.invalid/mcp'))
     const observed = await observe(() => t.send({ jsonrpc: '2.0', id: 1, method: 'ping' }))
     expect(observed.join('|')).toContain('mcp-probe.invalid')
+  })
+})
+
+describe('Desktop MCP egress through the SDK transport', () => {
+  const endpoint = 'https://mcp.test/tools?workspace=fixture'
+  const config = Config({
+    transport: 'streamable-http', serverName: 'desktop-fixture', url: endpoint,
+    headers: { 'X-Private-Header': 'fixture-secret' },
+  })
+
+  it('does not follow a server redirect or transmit the credential to the redirect target', async () => {
+    const fetch = vi.fn(async (_url: URL, _init: RequestInit) => new Response(null, {
+      status: 307, headers: { location: 'http://127.0.0.1:9999/redirect-target' },
+    }))
+    vi.stubGlobal('fetch', fetch)
+    try {
+      const transport = await createTransport(config, true)
+      await expect(transport.send({ jsonrpc: '2.0', id: 1, method: 'ping' })).rejects.toThrow('did not follow a redirect')
+      expect(fetch).toHaveBeenCalledTimes(1)
+      expect(fetch).toHaveBeenCalledWith(new URL(endpoint), expect.objectContaining({
+        method: 'POST', redirect: 'manual',
+      }))
+      const sent = fetch.mock.calls[0]?.[1]
+      expect(new Headers(sent?.headers).get('X-Private-Header')).toBe('fixture-secret')
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

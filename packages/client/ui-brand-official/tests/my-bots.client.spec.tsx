@@ -1,0 +1,238 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { MyBotsPage } from '../src/client/MyBotsPage.tsx'
+import type { DesktopMcpRemote } from '../src/client/DesktopMcpApps.tsx'
+import type { DesktopSkillsRemote } from '../src/client/DesktopBotSkills.tsx'
+import { marketSessionChanged } from '../src/client/MarketBridge.ts'
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  localStorage.clear()
+})
+
+it('opens the default Bot’s desktop skills and searches only the announced metadata', async () => {
+  vi.stubGlobal('sprixTestMarket', { call: async (action: string) =>
+    action === 'accountProfile' ? { id: 'skill-list-user' } : [],
+  })
+  const skills: DesktopSkillsRemote = {
+    desktopSkillList: vi.fn<DesktopSkillsRemote['desktopSkillList']>().mockResolvedValue({ ok: true, value: [
+      { name: 'write-plan', description: '整理项目计划' }, { name: 'review', description: '检查变更' },
+    ] }),
+    desktopSkillDetail: vi.fn<DesktopSkillsRemote['desktopSkillDetail']>()
+      .mockResolvedValue({ ok: true, value: { content: '## 执行步骤\n\n首先列出目标。' } }),
+  }
+  render(<MyBotsPage skills={skills}/>)
+  fireEvent.click(await screen.findByRole('button', { name: /Sprix Bot/ }))
+  fireEvent.click(screen.getByRole('button', { name: '查看技能', exact: true }))
+  expect(screen.getByRole('heading', { name: 'Sprix Bot / 技能' })).toBeTruthy()
+  expect(await screen.findByRole('button', { name: '查看技能 review' })).toBeTruthy()
+  expect(skills.desktopSkillDetail).not.toHaveBeenCalled()
+  const search = screen.getByRole('searchbox', { name: '搜索技能' }) as HTMLInputElement
+  fireEvent.change(search, { target: { value: '项目' } })
+  expect(screen.queryByRole('button', { name: '查看技能 review' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '查看技能 write-plan' }))
+  const detail = within(screen.getByRole('dialog', { name: 'write-plan' }))
+  expect(await detail.findByRole('heading', { name: '执行步骤' })).toBeTruthy()
+  expect(skills.desktopSkillDetail).toHaveBeenCalledWith('write-plan', expect.any(AbortSignal))
+  fireEvent.click(detail.getByRole('button', { name: '关闭技能详情' }))
+  expect(search.value).toBe('项目')
+  fireEvent.click(screen.getByRole('button', { name: '返回 Bot 总览' }))
+  expect(screen.getByRole('heading', { name: '主要负责工作' })).toBeTruthy()
+})
+
+it('opens the application pages inside Bot details and keeps the list search across child views', async () => {
+  vi.stubGlobal('sprixTestMarket', { call: async (action: string) => {
+    if (action === 'accountProfile') return { id: 'app-list-user' }
+    if (action === 'linkedAgents') return []
+    return { authorized: false }
+  } })
+  const mcp: DesktopMcpRemote = {
+    desktopApplications: vi.fn<DesktopMcpRemote['desktopApplications']>().mockResolvedValue({ ok: true, value: [
+      { id: 'docs', name: 'Docs', description: '团队资料', auth: 'oauth', status: 'connected', toolCount: 3 },
+      { id: 'desk', name: 'Desk', description: '工单', auth: 'none', status: 'failed' },
+    ] }),
+    connectDesktopApplication: vi.fn(), completeDesktopMcpAuthorization: vi.fn(),
+    cancelDesktopMcpAuthorization: vi.fn(), reauthorizeDesktopMcpApplication: vi.fn(), restart: vi.fn(),
+  }
+  render(<MyBotsPage mcp={mcp}/>)
+  fireEvent.click(await screen.findByRole('button', { name: /Sprix Bot/ }))
+  fireEvent.click(screen.getByRole('button', { name: '管理应用' }))
+  expect(screen.getByRole('heading', { name: 'Sprix Bot / 应用' })).toBeTruthy()
+  expect(screen.queryByRole('heading', { name: '主要负责工作' })).toBeNull()
+  const search = screen.getByRole('searchbox', { name: '搜索应用' }) as HTMLInputElement
+  fireEvent.change(search, { target: { value: '+.' } })
+  expect(await screen.findByText('暂无匹配的应用。')).toBeTruthy()
+  fireEvent.change(search, { target: { value: 'DOC' } })
+  const docs = screen.getByRole('button', { name: '查看应用 Docs' })
+  expect(screen.queryByRole('button', { name: '查看应用 Desk' })).toBeNull()
+  fireEvent.click(docs)
+  const details = within(screen.getByRole('dialog', { name: 'Docs' }))
+  expect(details.getByText('OAuth')).toBeTruthy()
+  expect(details.getByText('已连接 · 3 个工具')).toBeTruthy()
+  fireEvent.click(details.getByRole('button', { name: '关闭应用详情' }))
+  expect(document.activeElement).toBe(docs)
+  const list = screen.getByRole('list')
+  list.scrollTop = 22
+  fireEvent.click(screen.getByRole('button', { name: '连接应用' }))
+  expect(screen.getByRole('heading', { name: 'Sprix Bot / 连接应用' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: '查看应用 Docs' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '返回应用' }))
+  expect(search.value).toBe('DOC')
+  expect(screen.getByRole('button', { name: '查看应用 Docs' })).toBe(docs)
+  expect(list.scrollTop).toBe(22)
+  fireEvent.click(screen.getByRole('button', { name: '返回 Bot 总览' }))
+  expect(screen.getByRole('heading', { name: '主要负责工作' })).toBeTruthy()
+  expect(mcp.connectDesktopApplication).not.toHaveBeenCalled()
+})
+
+it('restores a collapsed Bot tab for the same account and clears it when the account changes', async () => {
+  let user = 'bots-user'
+  const linked = { id: 'agent-id', name: '已关联助手', agentType: 'CODEX', online: true }
+  vi.stubGlobal('sprixTestMarket', { call: async (action: string) => {
+    if (action === 'accountProfile') return { id: user }
+    if (action === 'linkedAgents') return [linked]
+    return { authorized: false }
+  } })
+  const target = document.body.appendChild(document.createElement('div'))
+  const setOpen = vi.fn()
+  const panel = <MyBotsPage rightWorkspace={{ target, canShow: true, setOpen }} />
+  try {
+    const first = render(panel)
+    fireEvent.click(await screen.findByRole('button', { name: /已关联助手/ }))
+    expect(within(target).getByRole('complementary', { name: 'Bot 详情' })).toBeTruthy()
+    expect(setOpen).toHaveBeenLastCalledWith(true)
+    fireEvent.click(screen.getByRole('button', { name: '收起右侧工作区' }))
+    expect(setOpen).toHaveBeenLastCalledWith(false)
+    first.unmount()
+
+    render(panel)
+    fireEvent.click(await screen.findByRole('button', { name: '展开右侧工作区' }))
+    expect(within(target).getByRole('heading', { name: linked.name })).toBeTruthy()
+    user = 'other-bots-user'
+    await act(async () => { window.dispatchEvent(new Event(marketSessionChanged)) })
+    expect(await screen.findByRole('button', { name: /已关联助手/ })).toBeTruthy()
+    expect(within(target).queryByRole('complementary')).toBeNull()
+    expect(screen.queryByRole('button', { name: '展开右侧工作区' })).toBeNull()
+    expect(setOpen).toHaveBeenLastCalledWith(false)
+  } finally {
+    cleanup()
+    target.remove()
+  }
+})
+
+it('refreshes external Bot links when the connection dialog closes and ignores a slow older list', async () => {
+  const linked = { id: 'new-link', agentType: 'WORKBUDDY', name: '新关联助手' }
+  let reads = 0
+  let resolveOlder!: (agents: unknown[]) => void
+  const older = new Promise<unknown[]>(resolve => { resolveOlder = resolve })
+  const call = vi.fn(async (action: string) => {
+    if (action === 'accountProfile') return { id: 'external-connection-test' }
+    if (action === 'externalBotInstruction') return '打开宿主后发送连接指令。'
+    if (action === 'linkedAgents') {
+      reads++
+      return reads === 1 ? [] : reads === 2 ? older : [linked]
+    }
+    return undefined
+  })
+  vi.stubGlobal('sprixTestMarket', { call })
+  render(<MyBotsPage />)
+  expect(await screen.findByText('尚未连接 WorkBuddy')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '连接外部 Bot' }))
+  expect(await screen.findByText('打开宿主后发送连接指令。')).toBeTruthy()
+  fireEvent.focus(window)
+  expect(reads).toBe(2)
+  fireEvent.click(screen.getByRole('button', { name: '关闭连接' }))
+  expect(await screen.findByRole('button', { name: /新关联助手.*详情/ })).toBeTruthy()
+  await act(async () => { resolveOlder([]) })
+  expect(screen.getByRole('button', { name: /新关联助手.*详情/ })).toBeTruthy()
+})
+
+it('checks runtime separately, retries the current report, and keeps verified data after a failed refresh', async () => {
+  let fail = false
+  let accountId = 'little-test-account'
+  let profileReads = 0
+  const linked = { id: 'bot-one', name: '工程助手', agentType: 'CODEX', online: true,
+    capabilityOverview: '擅长工程任务', profilePreview: { evaluationId: 'report-one' } }
+  const call = vi.fn(async (action: string, input?: Record<string, string>) => {
+    if (action === 'accountProfile') return { id: accountId }
+    if (action === 'linkedAgents') {
+      if (fail) throw new Error('连接列表暂不可用')
+      return accountId === 'little-test-account' ? [linked] : []
+    }
+    if (action === 'linkedAgentRuntime') {
+      expect(input?.agentId).toBe(linked.id)
+      return { agentId: linked.id, online: false }
+    }
+    if (action === 'linkedAgentProfile') {
+      if (++profileReads === 1) return null
+      return { taskTypes: [null, { label: '编写回归测试' }] }
+    }
+    return { authorized: false }
+  })
+  vi.stubGlobal('sprixTestMarket', { call })
+  render(<MyBotsPage />)
+  const codex = within(await screen.findByRole('article', { name: 'Codex' }))
+  const buddy = within(screen.getByRole('article', { name: 'WorkBuddy' }))
+  expect(await codex.findByText('离线')).toBeTruthy()
+  expect(codex.queryByText('在线')).toBeNull()
+  expect(await buddy.findByText('尚未连接 WorkBuddy')).toBeTruthy()
+  fireEvent.click(codex.getByRole('button', { name: '查看完整画像' }))
+  fireEvent.click(await codex.findByRole('button', { name: '重新读取画像' }))
+  expect(await codex.findByText('编写回归测试')).toBeTruthy()
+  expect(call).toHaveBeenCalledWith('linkedAgentProfile', {
+    accountId, agentId: linked.id, evaluationId: 'report-one',
+  })
+  fireEvent.click(codex.getByRole('button', { name: /工程助手.*详情/ }))
+  const detail = within(screen.getByRole('complementary', { name: 'Bot 详情' }))
+  expect(detail.getByRole('heading', { name: '连接状态' })).toBeTruthy()
+  expect(detail.getByText('擅长工程任务')).toBeTruthy()
+  expect(detail.queryByText('测试发单')).toBeNull()
+  expect(detail.queryByText('接单开关')).toBeNull()
+  expect(call.mock.calls.map(([action]) => action)).not.toContain('agentParticipation')
+  fail = true
+  fireEvent.click(screen.getByRole('button', { name: '刷新 Bot 状态' }))
+  expect(await screen.findByText('连接列表暂不可用')).toBeTruthy()
+  expect(codex.getByText('擅长工程任务')).toBeTruthy()
+  expect(codex.getByText('在线状态待核实')).toBeTruthy()
+  fail = false
+  accountId = 'other-account'
+  await act(async () => { window.dispatchEvent(new Event(marketSessionChanged)) })
+  expect(await screen.findByText('尚未连接 Codex')).toBeTruthy()
+  expect(screen.queryByText('编写回归测试')).toBeNull()
+})
+
+it('copies the published instruction and opens only the selected host on request', async () => {
+  const instruction = '使用 https://a2a-test.shandian.work/downloads/sprix-agent-installer.zip 安装。'
+  const writeText = vi.fn(async (_text: string) => {})
+  const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+  const call = vi.fn(async (action: string, input?: Record<string, string>) => {
+    if (action === 'accountProfile') return { id: 'copy-test-account' }
+    if (action === 'linkedAgents') return []
+    if (action === 'externalBotInstruction') return instruction
+    if (action === 'openExternalBot') return input?.host === 'workbuddy' ? 'open-requested' : 'prefill-requested'
+    return { authorized: false }
+  })
+  vi.stubGlobal('sprixTestMarket', { call })
+  try {
+    render(<MyBotsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: '连接外部 Bot' }))
+    const dialog = within(screen.getByRole('dialog', { name: '连接外部 Bot' }))
+    expect(await dialog.findByText(instruction)).toBeTruthy()
+    expect(call).not.toHaveBeenCalledWith('openExternalBot', expect.anything())
+    fireEvent.click(dialog.getByRole('button', { name: '复制指令' }))
+    expect(await dialog.findByRole('button', { name: '已复制' })).toBeTruthy()
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(instruction)
+    fireEvent.click(dialog.getByRole('radio', { name: 'WorkBuddy' }))
+    expect(dialog.getByRole('button', { name: '复制指令' })).toBeTruthy()
+    fireEvent.click(dialog.getByRole('button', { name: '打开 WorkBuddy' }))
+    expect(await dialog.findByText(/在 WorkBuddy 的对话输入框粘贴/)).toBeTruthy()
+    expect(call).toHaveBeenLastCalledWith('openExternalBot', { host: 'workbuddy' })
+    expect(writeText).toHaveBeenCalledTimes(1)
+  } finally {
+    if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard)
+    else Reflect.deleteProperty(navigator, 'clipboard')
+  }
+})

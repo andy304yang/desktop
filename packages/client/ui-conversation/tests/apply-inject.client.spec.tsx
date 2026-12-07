@@ -625,6 +625,42 @@ describe('Conversation inject API', () => {
     expect(view.container.querySelector('[data-ref-chip="folder"]')?.getAttribute('title')).toBe('@"my project/"')
   })
 
+  it('stores the original native path for Sprix desktop draft files even inside the current project', async () => {
+    vi.stubGlobal('sprixTestMarket', {})
+    vi.stubGlobal('__DSH_HOST_PATHS__', { pathFor: (file: File) => `/proj/${file.name}` })
+    onTestFinished(() => { vi.unstubAllGlobals() })
+    const b = await bench()
+    onTestFinished(() => b.runtime.dispose())
+    const file = new File([], 'same name.txt')
+    expect(b.composerApi(ROOT).addFiles?.([file])).toBeNull()
+    expect(b.inputApi(ROOT).state.getSnapshot().draft).toBe('@"/proj/same name.txt" ')
+  })
+
+  it('restores unsent attachments only when returning to the same desktop chat', async () => {
+    vi.stubGlobal('sprixTestMarket', {})
+    onTestFinished(() => { vi.unstubAllGlobals() })
+    const b = await bench()
+    onTestFinished(() => b.runtime.dispose())
+    await b.runtime.sessions.updateSessionSnapshot(ROOT, state => { state.blank = false })
+    expect(b.composerApi(ROOT).addFiles?.([new File(['draft content'], 'unsent.txt', { type: 'text/plain' })])).toBeNull()
+    await vi.waitFor(() => expect(b.rootUpload).toHaveBeenCalledOnce())
+    const attachments = b.inputApi(ROOT).state.getSnapshot().attachmentIds
+    expect(attachments).toHaveLength(1)
+    b.rootReference.release()
+    expect(b.runtime.sessions.binding(ROOT)).toBeUndefined()
+
+    const other = 'unrelated-existing-chat' as SessionId
+    await b.runtime.sessions.add({ id: other, snapshot: { blank: false }, session: {} })
+    using otherReference = b.runtime.sessions.retain(other, { source: 'mainView' })
+    expect(b.inputApi(other).state.getSnapshot().attachmentIds).toEqual([])
+    using reopened = b.runtime.sessions.retain(ROOT, { source: 'mainView' })
+    expect(b.inputApi(ROOT).state.getSnapshot().attachmentIds).toEqual(attachments)
+    await vi.waitFor(() => expect(b.rootUpload).toHaveBeenCalledTimes(2))
+    reopened.release()
+    await b.runtime.sessions.remove(ROOT)
+    expect(b.composerApi(other).resolveDraftAttachments?.(attachments)).toEqual([])
+  })
+
   it('rejects the whole file batch before changing the draft when a later path is unrepresentable', async () => {
     vi.stubGlobal('__DSH_HOST_PATHS__', { pathFor: (file: File) => `/proj/${file.name}` })
     onTestFinished(() => { vi.unstubAllGlobals() })
@@ -737,6 +773,39 @@ describe('Conversation inject API', () => {
     expect(b.inputApi(ROOT).state.getSnapshot().draft).toBe('')
     expect(b.inputApi(ROOT).state.getSnapshot().occurrences).toEqual([])
     await b.runtime.dispose()
+  })
+
+  it('keeps one ordinary desktop draft across visited chats and preserves original file paths when moving it', async () => {
+    const b = await bench()
+    onTestFinished(() => b.runtime.dispose())
+    const first = 'first-workspace-draft' as SessionId
+    const second = 'second-workspace-draft' as SessionId
+    await b.runtime.sessions.add({ id: first, snapshot: { blank: true }, summary: { blank: true, cwd: '/first workspace' }, session: {} })
+    await b.runtime.sessions.add({ id: second, snapshot: { blank: true }, summary: { blank: true, cwd: '/second' }, session: {} })
+    b.uploads.set(first, b.rootUpload)
+    const targetUpload = vi.fn(() => b.rootUpload())
+    b.uploads.set(second, targetUpload)
+    const input = b.runtime.ctx.conversation.input
+    const source = b.runtime.sessions.retain(first, { source: 'mainView' })
+    expect(input.requestWorkspaceDraft(source.binding)).toBe('applied')
+    b.inputApi(first).actions.setDraft({ text: 'Review @notes.txt next', references: [
+      { source: 'reference', ref: '@notes.txt', label: 'notes.txt', appearance: 'file', clipboardText: '@notes.txt', offset: 7, length: 10 },
+    ] })
+    expect(b.composerApi(first).addFiles?.([new File(['draft'], 'upload.txt', { type: 'text/plain' })])).toBeNull()
+    await vi.waitFor(() => expect(b.rootUpload).toHaveBeenCalledOnce())
+    const carriedIds = b.inputApi(first).state.getSnapshot().attachmentIds
+    expect(carriedIds).toHaveLength(1)
+    source.release()
+    expect(b.runtime.sessions.binding(first)).toBeDefined()
+    const destination = b.runtime.sessions.retain(second, { source: 'mainView' })
+    onTestFinished(() => destination.release())
+    expect(input.requestWorkspaceDraft(destination.binding)).toBe('applied')
+    expect(b.inputApi(second).state.getSnapshot()).toMatchObject({
+      draft: 'Review @"/first workspace/notes.txt" next',
+      occurrences: [{ ref: '@"/first workspace/notes.txt"', appearance: 'file', offset: 7 }],
+      attachmentIds: carriedIds,
+    })
+    await vi.waitFor(() => expect(targetUpload).toHaveBeenCalledOnce())
   })
 
   it('supports no-Session navigation and propagates Workspace connection failure', async () => {

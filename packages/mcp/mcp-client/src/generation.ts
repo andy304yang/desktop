@@ -28,12 +28,13 @@ export class McpGeneration {
    * Connect within the caller's remaining startup or probe budget.
    * @param config - resolved transport configuration.
    * @param timeoutMs - remaining operation budget; undefined leaves the SDK default.
+   * @param desktop - whether this transport uses desktop endpoint restrictions.
    * @returns completion of negotiation, or cancellation/deadline rejection.
    */
-  async connect(config: Config, timeoutMs: number | undefined): Promise<void> {
+  async connect(config: Config, timeoutMs: number | undefined, desktop = false): Promise<void> {
     this.lifetime.signal.throwIfAborted()
     const startedAt = Date.now()
-    const transport = await this.run(() => createTransport(config), timeoutMs)
+    const transport = await this.run(() => createTransport(config, desktop), timeoutMs)
     this.lifetime.signal.throwIfAborted()
     this.transport = transport
     const remaining = timeoutMs === undefined ? undefined : timeoutMs - (Date.now() - startedAt)

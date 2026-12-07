@@ -22,6 +22,18 @@ export const zh = {
 /** The settings.permission namespace key union. */
 export type PermissionSettingsKey = keyof typeof zh
 
+const installationAccessEn = {
+  'installation.title': 'Work permission',
+  'installation.description': 'Applies to new local tasks on this device.',
+  'installation.mode': 'Work permission, current: {name}',
+  'installation.requestApproval': 'Request approval',
+  'installation.fullAccess': 'Full access',
+  'installation.confirm.title': 'Enable full access for new local work?',
+  'installation.confirm.description': 'On this device, new local tasks can access more files, run terminal commands, and reach the Internet, local machine and network within system limits. This can expose sensitive data, lose files, or change system settings. Running tasks keep their original permissions. Automatic market work uses its own permissions.',
+  'installation.confirm.enable': 'Allow full access',
+  'installation.saveFailed': 'Could not save the work permission. The previous permission is still in effect.',
+}
+
 /** English dictionary, checked complete against the zh key set. */
 export const en = {
   'title': 'Permission',
@@ -40,6 +52,15 @@ export const en = {
 
 /** Simplified Chinese dictionary for the current-session popup gate. */
 export const accessZh = {
+  'installation.title': '工作权限',
+  'installation.description': '适用于此设备上之后启动的本地任务。',
+  'installation.mode': '工作权限，当前：{name}',
+  'installation.requestApproval': '请求批准',
+  'installation.fullAccess': '完全访问权限',
+  'installation.confirm.title': '确认开启完全访问权限？',
+  'installation.confirm.description': '开启后，本设备接下来启动的本地任务可以在系统允许的范围内访问和修改更多文件、运行终端命令，以及访问互联网、本机和局域网。可能造成文件丢失、敏感信息暴露或系统环境变化。正在执行的任务保留原权限，平台自动接单使用自己的权限范围。',
+  'installation.confirm.enable': '允许完全访问',
+  'installation.saveFailed': '工作权限保存失败，当前权限保持原样。',
   'mode': '访问模式，当前：{name}',
   'close': '关闭',
   'preset.readOnly': '仅可查看',
@@ -64,6 +85,7 @@ export type PermissionAccessKey = keyof typeof accessZh
 
 /** English dictionary for the current-session popup gate. */
 export const accessEn = {
+  ...installationAccessEn,
   'mode': 'Access mode, current: {name}',
   'close': 'Close',
   'preset.readOnly': 'Read Only',
@@ -181,6 +203,7 @@ export const pt = {
 
 /** Japanese copy, checked against the English keys. */
 export const accessJa = {
+  ...installationAccessEn,
   'mode': 'アクセスモード、現在: {name}',
   'close': '閉じる',
   'preset.readOnly': '読み取り専用',
@@ -202,6 +225,7 @@ export const accessJa = {
 
 /** Spanish dictionary, checked against the English keys. */
 export const accessEs = {
+  ...installationAccessEn,
   'mode': 'Modo de acceso, actual: {name}',
   'close': 'Cerrar',
   'preset.readOnly': 'Sólo lectura',
@@ -223,6 +247,7 @@ export const accessEs = {
 
 /** French dictionary, checked against the English keys. */
 export const accessFr = {
+  ...installationAccessEn,
   'mode': "Mode d'accès, actuel : {name}",
   'close': 'Fermer',
   'preset.readOnly': 'Lecture seule',
@@ -244,6 +269,7 @@ export const accessFr = {
 
 /** German dictionary, checked against the English keys. */
 export const accessDe = {
+  ...installationAccessEn,
   'mode': 'Zugriffsmodus, aktuell: {name}',
   'close': 'Schließen',
   'preset.readOnly': 'Nur lesen',
@@ -265,6 +291,7 @@ export const accessDe = {
 
 /** Russian dictionary, checked against the English keys. */
 export const accessRu = {
+  ...installationAccessEn,
   'mode': 'Режим доступа, текущий: {name}',
   'close': 'Закрыть',
   'preset.readOnly': 'Только чтение',
@@ -286,6 +313,7 @@ export const accessRu = {
 
 /** Portuguese dictionary, checked against the English keys. */
 export const accessPt = {
+  ...installationAccessEn,
   'mode': 'Modo de acesso, atual: {name}',
   'close': 'Fechar',
   'preset.readOnly': 'Somente leitura',

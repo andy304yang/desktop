@@ -42,6 +42,8 @@ export function registerSessionOpenWith(
     }]
   }
   for (const target of ['session', 'sessionHeader'] as const) {
+    // Sprix keeps external app opening in the conversation header.
+    if (target === 'session' && 'sprixTestMarket' in globalThis) continue
     ctx.effect(() => ctx.contextMenus.register({
       id: 'open-in-app.openWith', target, order: 500,
       observe: () => [controller.apps, controller.operation, ctx.sessions.list, ctx.locale],

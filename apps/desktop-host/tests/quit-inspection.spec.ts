@@ -4,9 +4,9 @@ import type { JobStatus, JobView } from '@deepseek-ai/dsh-jobs'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SessionActivity } from '@deepseek-ai/dsh-workspace'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { installDesktopQuitInspection } from '../src/quit-inspection.ts'
+import { installDesktopQuitInspection, settleDesktopReceivingForExit } from '../src/quit-inspection.ts'
 
-type AgentState = { id: SessionId; status: 'idle' | 'running'; inbox: { nextTurn: object[]; nextStep: object[] } }
+type AgentState = { id: SessionId; status: 'idle' | 'running'; cancel?(): void; inbox: { nextTurn: object[]; nextStep: object[] } }
 
 let ctx: Context
 let inspect: ReturnType<typeof installDesktopQuitInspection>
@@ -33,7 +33,14 @@ class RosterOnlyJobRegistry extends JobRegistry {
   get(): never { throw new Error('unsupported') }
   read(): never { throw new Error('unsupported') }
   readAt(): never { throw new Error('unsupported') }
-  kill(): never { throw new Error('unsupported') }
+  kill(id: JobId, caller?: SessionId): 'requested' {
+    const index = Number(id.split('-')[1]) - 1
+    const owned = jobs.get(caller)
+    if (!owned || owned[index] !== 'running') throw new Error('unexpected job cancellation')
+    owned[index] = 'stopping'
+    setTimeout(() => { owned[index] = 'killed' }, 5)
+    return 'requested'
+  }
   wait(): never { throw new Error('unsupported') }
   remove(): never { throw new Error('unsupported') }
   attachController(): () => void { return () => {} }
@@ -86,6 +93,51 @@ describe('Desktop Host quit inspection', () => {
     agents.push(agent('both', 'running'))
     activity.set(SessionId('both'), [{ kind: 'job', items: [{ id: 'bash-1' }] }, { kind: 'schedule', items: [{ id: 'reminder-2' }] }])
     expect(await inspect()).toEqual({ activeTasks: true, scheduledTasks: true })
+  })
+
+  it('ignores listening-only work and deduplicates actual market executions and local jobs', async () => {
+    const pending = [{ sessionId: 'market', id: 'execution-1' }]
+    const management = ['listening', 'eligibility', 'delivery-ack']
+    ctx.provide('sprixReceivingActivity', {
+      snapshot: () => ({ managementSessions: management, executions: pending }),
+      settleForExit: async () => {},
+    })
+    for (const id of [...management, 'market', 'local']) agents.push(agent(id, 'running'))
+    jobs.set(SessionId('local'), ['running', 'stopping'])
+    jobs.set(SessionId('market'), ['running'])
+    pending.push({ sessionId: 'market', id: 'execution-1' })
+    expect(await inspect()).toEqual({ activeTasks: true, scheduledTasks: false,
+      sprixWork: { localTasks: 1, marketExecutions: 1 } })
+
+    pending.length = 0
+    jobs.clear()
+    agents.splice(3)
+    expect(await inspect()).toEqual({ activeTasks: false, scheduledTasks: false,
+      sprixWork: { localTasks: 0, marketExecutions: 0 } })
+  })
+
+  it('waits for the affected order session and its jobs to stop before confirming interruption', async () => {
+    const market = agent('market', 'running')
+    const unrelated = agent('unrelated', 'running')
+    market.cancel = () => { setTimeout(() => { market.status = 'idle' }, 5) }
+    agents.push(market, unrelated)
+    jobs.set(market.id, ['running'])
+    jobs.set(unrelated.id, ['running'])
+    let settled = false
+    ctx.provide('sprixReceivingActivity', {
+      snapshot: () => ({ managementSessions: [], executions: [] }),
+      async settleForExit(stopSession, accountId) {
+        expect(accountId).toBe('1234567890')
+        expect(await stopSession(market.id)).toBe(true)
+        expect(market.status).toBe('idle')
+        expect(jobs.get(market.id)).toEqual(['killed'])
+        expect(unrelated.status).toBe('running')
+        expect(jobs.get(unrelated.id)).toEqual(['running'])
+        settled = true
+      },
+    })
+    await settleDesktopReceivingForExit(ctx, '1234567890')
+    expect(settled).toBe(true)
   })
 
   it('does not classify unavailable task services as idle', async () => {

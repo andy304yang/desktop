@@ -116,6 +116,17 @@ async function nextFrame(
 }
 
 describe('WorkspaceController commands', () => {
+  it('creates a named project without reusing an occupied folder', async () => {
+    const { controller, root } = await harness()
+    const path = stageDir(root, 'real-folder')
+    const created = await controller.create({ path, title: '项目名称' })
+    expect(created).toMatchObject({ created: true, workspace: { path, title: '项目名称' } })
+    await expect(controller.create({ path, title: '另一个项目' })).rejects.toThrow('文件夹已绑定')
+    await expect(controller.create({ path })).resolves.toMatchObject({
+      created: false, workspace: { workspaceId: created.workspace.workspaceId, title: '项目名称' },
+    })
+  })
+
   it('serializes concurrent path adoption and preserves an existing title', async () => {
     const { controller, root } = await harness()
     const path = stageDir(root, 'alpha')
@@ -228,6 +239,48 @@ describe('WorkspaceController commands', () => {
     await blocker
     await expect(deletion).resolves.toEqual({ deleted: true })
     await expect(staleRename).rejects.toMatchObject({ code: 'workspace/not-found' })
+  })
+
+  it('accepts the desktop project removal option and refuses to restore its chats', async () => {
+    const { controller, ctx, root } = await harness()
+    const path = stageDir(root, 'sprix-project')
+    const created = await controller.create({ path })
+    const workspace = ctx.workspaceRegistry.get(created.workspace.workspaceId)
+    if (!workspace) throw new Error('created project unavailable')
+    const session = ctx.sessions.create(SessionId('project-chat'), { meta: { cwd: path } })
+    await workspace.attachSession(session.id)
+
+    await expect(controller.delete({ workspaceId: workspace.id, removeConversations: true }))
+      .resolves.toEqual({ deleted: true })
+    expect(ctx.workspaceRegistry.removedSessionIds).toEqual([session.id])
+    await expect(controller.unarchiveSession({ sessionId: session.id }))
+      .rejects.toMatchObject({ code: 'session/not-found' })
+  })
+
+  it('removes just the confirmed chat and requests its local work to stop once', async () => {
+    const { controller, ctx, root } = await harness()
+    const cwd = stageDir(root, 'single-chat-removal')
+    const created = await controller.create({ path: cwd })
+    const workspace = ctx.workspaceRegistry.get(created.workspace.workspaceId)
+    if (!workspace) throw new Error('created project unavailable')
+    const removed = ctx.sessions.create(SessionId('removed-chat'), { meta: { cwd } })
+    const kept = ctx.sessions.create(SessionId('other-chat'), { meta: { cwd } })
+    await workspace.attachSession(removed.id)
+    await workspace.attachSession(kept.id)
+    const stop = vi.fn()
+    ctx.on('workspace/session-stop', ({ sessionId }) => {
+      expect(ctx.workspaceRegistry.removedSessionIds).toContain(sessionId)
+      stop(sessionId)
+    })
+
+    const request = { sessionId: removed.id, removeConversation: true }
+    await expect(controller.archiveSession(request)).resolves.toEqual({ archivedSessionIds: [removed.id] })
+    await expect(controller.archiveSession(request)).resolves.toEqual({ archivedSessionIds: [removed.id] })
+    expect(stop).toHaveBeenCalledExactlyOnceWith(removed.id)
+    expect(workspace.sessionIds).toContain(kept.id)
+    expect(ctx.workspaceRegistry.removedSessionIds).toEqual([removed.id])
+    await expect(controller.unarchiveSession({ sessionId: removed.id }))
+      .rejects.toMatchObject({ code: 'session/not-found' })
   })
 
   it('reorders Workspaces and Sessions and archives only known Sessions', async () => {
@@ -582,6 +635,24 @@ describe('WorkspaceController follow', () => {
 })
 
 describe('first-use Remote', () => {
+  it('initializes the ordinary Desktop workspace under its account home after a project already exists', async () => {
+    const { controller, ctx, root } = await harness()
+    const project = await ctx.workspaceRegistry.create(root, DEFAULT_WORKSPACE_DIRECTORY)
+    const home = join(root, 'desktop-account')
+    vi.stubEnv('DSH_DESKTOP_USER_DATA_DIR', join(root, 'electron'))
+    vi.stubEnv('DSH_HOME', home)
+    try {
+      const result = await controller.initializeDefault(new AbortController().signal)
+      expect(result?.workspace).toMatchObject({ isDefault: true, path: join(home, DEFAULT_WORKSPACE_DIRECTORY) })
+      expect(result?.workspace.workspaceId).not.toBe(project.id)
+      const renamed = await controller.rename({ workspaceId: result!.workspace.workspaceId, title: 'Ordinary' })
+      expect(renamed.workspace).toMatchObject({ title: 'Ordinary', isDefault: true })
+      expect(await controller.initializeDefault(new AbortController().signal)).toEqual(renamed)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('reuses an initialized Workspace without looking up system Documents', async () => {
     const { controller, ctx, root } = await harness({ systemDocuments: true })
     const workspace = await ctx.workspaceRegistry.initializeDefault(async () => root)

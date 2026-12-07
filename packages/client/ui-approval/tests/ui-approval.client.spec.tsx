@@ -399,6 +399,19 @@ describe('ApprovalPanel', () => {
     expect(pending.reason).toBe('audit reason')
   })
 
+  it('renders the entire Host-resolved file location in the approval detail', () => {
+    const path = '/Users/test/Projects/a directory name/subfolder/very-long-file-name.xlsx'
+    const displayReason = `Edit file. Allow this operation once.\n"${path}"`
+    const pending = new PendingApproval(id('s1'), {
+      toolName: 'edit',
+      displayReason: { en: displayReason },
+    })
+    render(<ApprovalPanel {...panelProps(pending)} />)
+    expect(screen.getByRole('group', { name: 'Approval details' }).textContent).toBe(displayReason)
+    expect(screen.getByRole('button', { name: 'Reject' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Allow once' })).toBeTruthy()
+  })
+
   it.each([['Enter', 'allowed-once'], ['Escape', 'rejected']] as const)(
     'answers the focused container with %s through the pending request', async (key, outcome) => {
       const pending = new PendingApproval(id('s1'), { toolName: 'bash' })

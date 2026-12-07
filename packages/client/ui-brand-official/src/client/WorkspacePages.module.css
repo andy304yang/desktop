@@ -13,7 +13,22 @@
 .tabs { display: flex; gap: .5rem; }
 .tabs button { color: inherit; background: transparent; font: inherit; padding: .4rem .8rem; border: 1px solid transparent; border-radius: 6px; cursor: pointer; }
 .tabs button[aria-pressed=true] { border-color: currentColor; }
+.discoverBanner {
+  display: flex;
+  align-items: center;
+  gap: clamp(12px, 3vw, 26px);
+  min-height: 100px;
+  margin-block-end: 28px;
+  padding: clamp(16px, 4vw, 32px);
+  border: 1px solid var(--market-line);
+  border-radius: 18px;
+  background: linear-gradient(110deg, color-mix(in srgb, #9580ff 16%, transparent), var(--market-surface));
+}
+.discoverBanner > :first-child { flex: none; }
+.discoverBanner h2 { margin: 0; font-size: clamp(18px, 3vw, 27px); }
+.discoverBanner p { margin: 8px 0 0; color: var(--market-muted); }
 .login { position:fixed; inset:0; z-index:9999; overflow:auto; display:flex; flex-direction:column; color:#252525; background:#f7f7f7; font:14px system-ui,sans-serif; pointer-events:auto; }
+.login { box-sizing:border-box; width:100%; height:100%; max-width:none; max-height:none; margin:0; border:0; padding:0; }
 .login header { height:49px; flex:none; display:flex; align-items:center; gap:9px; padding:0 20px 0 82px; border-bottom:1px solid #dedede; -webkit-app-region:drag; }
 .login header small { border-left:1px solid #ccc; padding-left:8px; }
 .login form { width:min(calc(100% - 34px),415px); box-sizing:border-box; margin:auto; padding:26px; border:1px solid #dedede; border-radius:14px; background:white; }
@@ -28,4 +43,5 @@
 .login button {cursor:pointer}
 .login button:disabled {opacity:.5; cursor:default}
 .login .submit {width:100%; background:#222; color:white}
+.loginActions {display:grid; grid-template-columns:max-content 1fr; gap:8px}
 .login footer {text-align:center; padding:14px; font-size:11px}

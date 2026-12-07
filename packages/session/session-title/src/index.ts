@@ -271,9 +271,18 @@ export const titleProjectionDefinition = {
   stateVersion: 1,
   stateSchema: titleViewSchema,
   init: () => null,
-  apply: (state, event) => (event.type === 'session/title'
-    ? event.data.title
-    : state),
+  apply: (state, event) => {
+    if (event.type === 'session/title') return event.data.title
+    if (state === null && event.type === 'sprix/getting-started') return '新手指引'
+    if (state === null && event.type === 'sprix/market-execution' && event.data.followupSessionId) {
+      return event.data.taskTitle || event.data.taskNo
+    }
+    if (state === null && (event.type === 'sprix/market-settlement' || event.type === 'sprix/market-publication')
+      && event.data.followupSessionId) {
+      return event.data.groupTitle || event.data.groupNo
+    }
+    return state
+  },
   wire: {
     viewSchema: titleViewSchema,
     view: state => state,

@@ -236,6 +236,8 @@ export interface SessionInputResolver {
    * @throws when binding is not the currently retained Session generation.
    */
   requestDraftInitialization(binding: SessionBinding, options: DraftInitializationOptions): DraftInitializationResult
+  /** Select the desktop's ordinary draft owner before navigation commits. */
+  requestWorkspaceDraft(binding: SessionBinding): DraftInitializationResult
 }
 
 /** Initial text for a target Session; attachments remain under their existing owner. */
@@ -284,6 +286,8 @@ export interface InputActions {
   persistDraft(): void
   /** Append ordered browser-owned attachment ids; busy admission phases refuse. */
   addAttachments(ids: readonly DraftAttachmentId[]): boolean
+  /** Open the mounted composer's file picker. Returns false if intake is unavailable. */
+  pickFiles(): boolean
   /** Remove one browser-owned attachment id; busy admission phases refuse. */
   removeAttachment(id: DraftAttachmentId): void
   /** Drop ids whose browser-owned objects no longer exist. */

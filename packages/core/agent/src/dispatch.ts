@@ -68,6 +68,8 @@ export interface AgentEventDispatch {
    * @returns the serial chain's result (the first bail value, if any).
    */
   serial<K extends AgentSubjectEvent>(name: K, payload: PayloadRest<K>): Promise<Awaited<Return<Events[K]>>>
+  /** Dispatch a synchronous admission hook in the agent's scope. */
+  bail(name: 'agent/work-starting', payload: PayloadRest<'agent/work-starting'>): void
   /**
    * Around-middleware dispatch (Cordis `waterfall`) in the agent's scope. The
    * declared event parameters already end with the `next` callback, so `rest`
@@ -139,6 +141,9 @@ export function agentEvents(ctx: Context, agent: Agent, carrier: Scoped<Agent> =
       // oxlint-disable-next-line typescript/unbound-method -- the events mixin accessor returns a pre-bound function
       const serial = ctx.serial as (thisArg: Scoped<Agent>, name: string, ...args: unknown[]) => Promise<never>
       return await serial(carrier, name, fused(payload))
+    },
+    bail(name, payload) {
+      ctx.bail(carrier, name, fused(payload))
     },
     waterfall(name, payload, ...rest) {
       // oxlint-disable-next-line typescript/unbound-method -- the events mixin accessor returns a pre-bound function

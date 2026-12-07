@@ -154,14 +154,16 @@ const harness = await vi.hoisted(async () => {
     }
   }
   class FakeHost {
+    readonly collectBootInjections = vi.fn(async (): Promise<readonly unknown[]> => [])
     readonly updateTasks = vi.fn(async (_action: 'inspect' | 'lock' | 'unlock') => false)
     readonly inspectQuit = vi.fn(async () => ({ activeTasks: false, scheduledTasks: false }))
+    readonly finalizeQuit = vi.fn(async (_accountId?: string) => {})
     url = 'http://127.0.0.1:3080/?token=test'
     fetch = vi.fn(async () => Response.json({ hasApiKey: true, writable: true, localePreference: null, themePreference: 'system' }))
     readonly ready = deferred()
     readonly exited = deferred()
     readonly stopping = deferred()
-    readonly start = vi.fn(() => { hostStarted.resolve(); return this.ready.promise.then(() => ({ url: this.url, injections: [] })) })
+    readonly start = vi.fn(() => { hostStarted.resolve(); return this.ready.promise.then(() => ({ url: this.url })) })
     readonly stop = vi.fn(() => {
       this.stopping.resolve()
       this.ready.reject(new Error('child stopped'))
@@ -1004,6 +1006,8 @@ describe('desktop main startup', () => {
       expect(harness.dialog.showMessageBox).toHaveBeenCalledWith(expect.objectContaining({
         message: en.policyLoginRequired, buttons: [en.policyLogin, en.later], cancelId: 1,
       }))
+      // Send from the loaded application frame while leaving the Host pending.
+      await harness.windows[0]!.loadURL('dsh-app://app/')
       checks.push(Promise.resolve(invoke(DESKTOP_IPC.updatesOpen, 'app')))
       expect(harness.dialog.showMessageBox).toHaveBeenCalledOnce()
       expect(testAuth.login).not.toHaveBeenCalled()
@@ -1567,6 +1571,12 @@ describe('desktop main startup', () => {
     expect(settled).toBe(false)
     harness.hosts[0]!.ready.resolve()
     await expect(boot).resolves.toEqual({ injections: [], streamBaseUrl: 'http://127.0.0.1:3080' })
+    const refreshed = [{ kind: 'script', src: 'plugins/??client-modules/client.js&rev=new' }]
+    harness.hosts[0]!.collectBootInjections.mockResolvedValueOnce(refreshed)
+    await expect(handler({ senderFrame: { url: 'dsh-app://app/' } })).resolves.toEqual({
+      injections: refreshed, streamBaseUrl: 'http://127.0.0.1:3080',
+    })
+    expect(harness.hosts[0]!.collectBootInjections).toHaveBeenCalledTimes(2)
     expect(harness.windows[0]!.urls).toEqual(['dsh-app://app/'])
   })
 
@@ -1837,6 +1847,7 @@ describe('desktop main startup', () => {
     }))
     expect(window.hide).not.toHaveBeenCalled()
     expect(host.stop).not.toHaveBeenCalled()
+    expect(host.finalizeQuit).not.toHaveBeenCalled()
     expect(harness.trays[0]!.destroy).not.toHaveBeenCalled()
     // A second request while the box is open joins it instead of stacking another.
     const pending = Promise.withResolvers<Electron.MessageBoxReturnValue>()
@@ -1850,6 +1861,7 @@ describe('desktop main startup', () => {
     pending.resolve({ response: 0, checkboxChecked: false })
     await vi.advanceTimersByTimeAsync(0)
     expect(window.hide).toHaveBeenCalledOnce()
+    expect(host.finalizeQuit).toHaveBeenCalledOnce()
     await host.stopping.promise
     host.exited.resolve()
     await harness.quitCompleted.promise
@@ -3041,6 +3053,53 @@ describe('desktop main startup', () => {
     const options = harness.dialog.showMessageBox.mock.calls[0]![0] as MessageBoxOptions
     expect(options.detail).toContain('DSH_DESKTOP_PRIMARY_RUNTIME_DIR is required for an unpackaged launch')
     expect(harness.hosts).toHaveLength(0)
+  })
+
+  it('starts the macOS development Host with its prepared runtime when the launcher environment is absent', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-mac-cold-start-'))
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }))
+    vi.spyOn(harness.app, 'getAppPath').mockReturnValue(root)
+    harness.app.isPackaged = false
+    vi.stubGlobal('process', { ...process, platform: 'darwin', arch: 'arm64' })
+    vi.stubEnv('DSH_DESKTOP_PRIMARY_RUNTIME_DIR', undefined)
+    const runtime = join(root, '.desktop-build', 'targets', 'mac-arm64', 'runtime', 'primary-runtime')
+    mkdirSync(runtime, { recursive: true })
+    writeFileSync(join(runtime, 'runtime.json'), '{}')
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ dshDesktopAppId: 'com.deepseek.dsh' }))
+
+    await import('../src/main.ts')
+    await Promise.race([
+      harness.preparing.promise,
+      harness.dialogShown.promise.then(() => {
+        throw new Error((harness.dialog.showMessageBox.mock.calls[0]?.[0] as MessageBoxOptions).detail)
+      }),
+    ])
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    expect(harness.hosts[0]).toMatchObject({ primaryRuntime: runtime })
+    harness.hosts[0]!.ready.resolve()
+    await harness.navigated.promise
+    expect(harness.dialog.showMessageBox).not.toHaveBeenCalled()
+  })
+
+  it.each([true, false])('restarts the macOS development app through its launcher (exported: %s)', async (exported) => {
+    const directory = mkdtempSync(join(tmpdir(), 'dsh-mac-restart-'))
+    onTestFinished(() => rmSync(directory, { recursive: true, force: true }))
+    harness.app.isPackaged = false
+    vi.stubGlobal('process', { ...process, platform: 'darwin', arch: 'arm64', execPath: join(directory, 'Electron') })
+    vi.stubEnv('DSH_DESKTOP_DEV_APP', '1')
+    const launcher = join(directory, 'HarnessDev')
+    writeFileSync(launcher, '', { mode: 0o755 })
+    vi.stubEnv('DSH_DESKTOP_DEV_LAUNCHER', exported ? launcher : undefined)
+    const host = await readyWorkspace()
+
+    const restart = applicationMenuItems().find(item => item.label === en.restartAppHostMenu)!
+    ;(restart as { click: () => void }).click()
+
+    expect(harness.app.relaunch).toHaveBeenCalledExactlyOnceWith({ execPath: launcher, args: [] })
+    await host.stopping.promise
+    host.exited.resolve()
+    await harness.quitCompleted.promise
   })
 
   it('keeps startup errors in the existing window without a retry handler', async () => {

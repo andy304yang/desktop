@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { unsupportedModel, provideWorkingDirectoryFixture, unsupportedInbox } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
@@ -17,6 +17,7 @@ import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import { resolvePwshPath } from '@deepseek-ai/dsh-pwsh-local/src/resolve.ts'
 import * as ptyLocal from '@deepseek-ai/dsh-terminal-bash'
+import LocalSandboxProvider from '../../../sandbox/sandbox-local/src/index.ts'
 
 const roots: string[] = []
 const contexts: Context[] = []
@@ -56,8 +57,9 @@ async function harness(
   mode: 'danger-full-access' | 'workspace-write',
   timing: { idleSilenceMs?: number; handoffGraceMs?: number; timeoutMs?: number } = {},
   dialect: 'bash' | 'pwsh' = 'bash',
+  desktop = false,
 ) {
-  const root = mkdtempSync(join(tmpdir(), 'dsh-pty-local-'))
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-pty-local-')))
   roots.push(root)
   const ctx = new Context()
   provideWorkingDirectoryFixture(ctx)
@@ -65,7 +67,10 @@ async function harness(
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(TerminalSessionService)
-  await ctx.plugin(PassthroughSandbox)
+  if (desktop) {
+    ctx.provide('profileContext', { name: 'desktop' } as never)
+    await ctx.plugin(LocalSandboxProvider)
+  } else await ctx.plugin(PassthroughSandbox)
   await ctx.plugin(SandboxPolicyService, { mode, workspaceRoot: root })
   await ctx.plugin(LocalSubprocessRuntime)
   const fiber = await ctx.plugin(ptyLocal, {
@@ -138,6 +143,28 @@ function canReadLinuxProcessSyscall(pid: number): boolean {
 // The real-shell suite drives a POSIX bash over the actual node-pty terminal;
 // Windows has no bash, and its pwsh counterpart lives in the describe below.
 describe.skipIf(process.platform === 'win32')('terminal-bash real shell', () => {
+  it.skipIf(process.platform !== 'darwin')('applies the desktop sandbox to the real persistent shell', async () => {
+    const { ctx, root, agent } = await harness('workspace-write', { timeoutMs: 8_000 }, 'bash', true)
+    const outside = realpathSync(mkdtempSync(join(tmpdir(), 'sprix-pty-outside-')))
+    roots.push(outside)
+    const file = join(outside, 'outside.txt')
+    writeFileSync(file, 'OUTSIDE_FILE_CONTENT')
+    const terminal = await ctx.terminals.spawn(agent, { type: 'shell', cwd: root })
+    const local = ctx.terminals.startSend(agent, terminal.sessionId, {
+      text: 'printf "%s" in-workspace > inside.txt && /bin/cat inside.txt', submit: true,
+    })
+    expect((await local.done).viewport).toContain('in-workspace')
+    expect(readFileSync(join(root, 'inside.txt'), 'utf8')).toBe('in-workspace')
+
+    const denied = ctx.terminals.startSend(agent, terminal.sessionId, {
+      text: `/bin/cat ${JSON.stringify(file)}`, submit: true,
+    })
+    const { viewport } = await denied.done
+    expect(viewport).toContain('Operation not permitted')
+    expect(viewport).not.toContain('OUTSIDE_FILE_CONTENT')
+    await ctx.terminals.kill(agent, terminal.sessionId)
+  }, 20_000)
+
   it('persists cwd and environment across sends, scrubs secrets, and closes', async () => {
     const previous = process.env.DSH_TEST_SECRET
     process.env.DSH_TEST_SECRET = 'must-not-leak'

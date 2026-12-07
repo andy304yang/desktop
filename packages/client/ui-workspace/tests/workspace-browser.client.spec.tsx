@@ -158,9 +158,10 @@ function mount(overrides: Partial<WorkspaceBrowserProps> = {}) {
     ...overrides,
   }
   const view = render(<WorkspaceBrowser {...props} />)
-  return { view, props, store, controls, openDialog: (workspaceId: WorkspaceId, displayTitle: string, action: 'rename' | 'delete') => {
+  return { view, props, store, controls, openDialog: (workspaceId: WorkspaceId, displayTitle: string,
+    action: 'rename' | 'delete', canRemove = false) => {
     const storedTitle = props.useWorkspaces(state => state.items.find(row => row.workspaceId === workspaceId)?.title ?? displayTitle)
-    act(() => { request.set({ action, workspaceId, displayTitle, storedTitle }) })
+    act(() => { request.set({ action, workspaceId, displayTitle, storedTitle, canRemove }) })
   } }
 }
 
@@ -205,6 +206,200 @@ describe('WorkspaceBrowser', () => {
     expect(bindScrollerRef).toHaveBeenLastCalledWith(list)
     browser.view.unmount()
     expect(bindScrollerRef).toHaveBeenLastCalledWith(null)
+  })
+
+  it('puts default-workspace and ungrouped chats in the desktop Recent section by durable identity', () => {
+    vi.stubGlobal('sprixTestMarket', {})
+    try {
+      const startSession = vi.fn()
+      const preferences = createWorkspaceViewStore().create()
+      preferences.actions.setGroupExpanded('project', true)
+      mount({
+        startSession,
+        useSessions: hook(sessionState([summary('ordinary', 20), summary('unassigned', 30), summary('project-chat', 40)])),
+        useWorkspaces: hook(workspaceState([
+          { ...workspace('internal', ['ordinary'], 'Renamed ordinary folder'), isDefault: true },
+          workspace('project', ['project-chat'], 'Real project'),
+        ])),
+      })
+      const recent = screen.getByRole('treeitem', { name: /最近/ })
+      expect(recent.getAttribute('aria-expanded')).toBe('true')
+      expect(screen.queryByText('Renamed ordinary folder')).toBeNull()
+      const rows = screen.getAllByRole('treeitem').filter(row => row.hasAttribute('aria-selected'))
+      expect(rows.map(row => row.dataset.rowKey)).toEqual(['session:project-chat', 'session:unassigned', 'session:ordinary'])
+      fireEvent.click(within(recent).getByRole('button', { name: '新聊天（不在项目中）' }))
+      expect(startSession).toHaveBeenCalledExactlyOnceWith(undefined, { ordinary: true })
+      fireEvent.keyDown(recent, { key: 'Enter' })
+      expect(screen.queryByText('ordinary')).toBeNull()
+      expect(screen.getByText('project-chat')).toBeTruthy()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('moves pinned desktop conversations out of Recent and their project without duplicating unread dots', () => {
+    vi.stubGlobal('sprixTestMarket', {})
+    try {
+      const projectChat = sid('project-chat')
+      const ordinaryChat = sid('ordinary-chat')
+      const open = vi.fn()
+      const source = workspaceState([workspace('project', [projectChat], 'Project')])
+      const pinned = hook({ ...source, pinnedSessionIds: [projectChat, ordinaryChat] })
+      const b = mount({
+        useSessions: hook(sessionState([summary(projectChat, 20), summary(ordinaryChat, 30)])),
+        useWorkspaces: pinned,
+        useSessionStatus: hook<SessionStatusSnapshot>(new Map([[projectChat, {
+          running: false, pendingInteraction: undefined, completionUnread: false, marketSettlementUnread: true,
+        }]])),
+        open,
+      })
+      const section = screen.getByRole('group', { name: '置顶' })
+      expect(within(section).getAllByRole('treeitem').map(row => row.dataset.rowKey))
+        .toEqual(['session:ordinary-chat', 'session:project-chat'])
+      const project = screen.getByText('Project').closest('[role=treeitem]') as HTMLElement
+      expect(within(project).queryByRole('img', { name: '有新的任务动态' })).toBeNull()
+      fireEvent.click(project)
+      expect(screen.getAllByText(projectChat)).toHaveLength(1)
+      fireEvent.click(within(section).getByText(projectChat))
+      expect(open).toHaveBeenCalledExactlyOnceWith(projectChat)
+
+      rerender(b, { useWorkspaces: hook(source) })
+      expect(screen.queryByRole('group', { name: '置顶' })).toBeNull()
+      expect(screen.getAllByRole('treeitem').filter(row => row.hasAttribute('aria-selected')).map(row => row.dataset.rowKey))
+        .toEqual(['session:project-chat', 'session:ordinary-chat'])
+      expect(screen.getAllByRole('img', { name: '有新的任务动态' })).toHaveLength(1)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('shows five recent desktop project conversations by default and reveals all on request', () => {
+    vi.stubGlobal('sprixTestMarket', {})
+    try {
+      const items = Array.from({ length: 12 }, (_, index) => summary(`project-chat-${index + 1}`, 20 - index))
+      const oldest = items.at(-1)!.id
+      mount({
+        useSessions: hook(sessionState(items, { main: oldest })),
+        useWorkspaces: hook(workspaceState([workspace('project', items.map(item => item.id), 'Project')])),
+        useSessionStatus: hook<SessionStatusSnapshot>(new Map([[oldest, {
+          running: false, pendingInteraction: undefined, completionUnread: true,
+        }]])),
+      })
+      const project = screen.getByRole('treeitem', { name: /Project/ })
+      if (project.getAttribute('aria-expanded') !== 'true') fireEvent.click(project)
+      const rows = () => within(screen.getByRole('group', { name: '项目' })).getAllByRole('treeitem')
+        .filter(row => row.hasAttribute('aria-selected')).map(row => row.dataset.rowKey)
+      expect(rows()).toEqual(items.slice(0, 5).map(item => 'session:' + item.id))
+      const showAll = screen.getByRole('button', { name: /查看全部/ })
+      expect(within(showAll).getByRole('img', { name: '有新动态' })).toBeTruthy()
+      fireEvent.click(showAll)
+      expect(rows()).toEqual(items.map(item => 'session:' + item.id))
+      expect(screen.getByRole('treeitem', { name: /project-chat-12/ }).getAttribute('aria-selected')).toBe('true')
+      fireEvent.click(screen.getByRole('button', { name: '收起' }))
+      expect(rows()).toHaveLength(5)
+      fireEvent.change(screen.getByPlaceholderText('搜索会话名称'), { target: { value: oldest } })
+      fireEvent.click(screen.getByRole('treeitem', { name: /project-chat-12/ }))
+      expect(rows()).toContain('session:' + oldest)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('moves ordinary desktop reply dots between the Projects header, a project, and its conversation', () => {
+    vi.stubGlobal('sprixTestMarket', {})
+    try {
+      const open = vi.fn()
+      const id = sid('project-reply')
+      const b = mount({
+        useSessions: hook(sessionState([summary(id, 20)])),
+        useWorkspaces: hook(workspaceState([workspace('project', [id], 'Project')])),
+        useSessionStatus: hook<SessionStatusSnapshot>(new Map([[id, {
+          running: false, pendingInteraction: undefined, completionUnread: true,
+        }]])),
+        open,
+      })
+      const projects = screen.getByRole('button', { name: /^项目/ })
+      const unread = { name: '有新动态' }
+      expect(within(screen.getByRole('treeitem', { name: /Project/ })).getByRole('img', unread)).toBeTruthy()
+      fireEvent.click(projects)
+      expect(within(projects).getByRole('img', unread)).toBeTruthy()
+      expect(screen.queryByText('Project')).toBeNull()
+      fireEvent.click(projects)
+      fireEvent.click(screen.getByText('Project'))
+      expect(within(projects).queryByRole('img', unread)).toBeNull()
+      expect(within(screen.getByRole('treeitem', { name: /project-reply/ })).getByRole('img', unread)).toBeTruthy()
+      expect(open).not.toHaveBeenCalled()
+      rerender(b, { useSessionStatus: hook(noPendingInteraction) })
+      expect(screen.queryByRole('img', unread)).toBeNull()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('moves a desktop project with its expanded conversations into the pinned group and back', () => {
+    vi.stubGlobal('sprixTestMarket', {})
+    try {
+      const project = workspace('project', ['project-chat'], 'Project')
+      const b = mount({
+        useSessions: hook(sessionState([summary('project-chat', 20)])),
+        useWorkspaces: hook(workspaceState([project])),
+      })
+      fireEvent.click(screen.getByText('Project'))
+      expect(screen.getByText('project-chat')).toBeTruthy()
+      act(() => { b.store.actions.setProjectPinned(project.workspaceId, true) })
+      const pinned = screen.getByRole('group', { name: '置顶' })
+      expect(within(pinned).getByText('Project')).toBeTruthy()
+      expect(within(pinned).getByText('project-chat')).toBeTruthy()
+      expect(screen.getAllByText('Project')).toHaveLength(1)
+      fireEvent.click(within(pinned).getByText('Project'))
+      expect(screen.queryByText('project-chat')).toBeNull()
+      act(() => { b.store.actions.setProjectPinned(project.workspaceId, false) })
+      expect(screen.queryByRole('group', { name: '置顶' })).toBeNull()
+      expect(screen.getByRole('treeitem', { name: /Project/ }).getAttribute('aria-expanded')).toBe('false')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it.each(['workspace', 'workspace-tree'] as const)('only shows a Sprix conversation row after the draft becomes a conversation in %s view', (mode) => {
+    vi.stubGlobal('sprixTestMarket', {})
+    try {
+      const preferences = createWorkspaceViewStore().create()
+      preferences.actions.setGroupBy(mode)
+      preferences.actions.setGroupExpanded('alpha', true)
+      const draft = summary('draft', 100, { blank: true })
+      const b = mount({
+        useSessions: hook(sessionState([draft], { main: draft.id })),
+        useWorkspaces: hook(workspaceState([workspace('alpha', ['draft'])])),
+      })
+      expect(b.view.container.querySelector('[data-row-key="session:draft"]')).toBeNull()
+      rerender(b, { useSessions: hook(sessionState([{ ...draft, blank: false, displayTitle: 'Sent' }], { main: draft.id })) })
+      expect(b.view.container.querySelector('[data-row-key="session:draft"]')).not.toBeNull()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it.each(['workspace', 'workspace-tree'] as const)('uses recent activity and disables conversation drag in the Sprix %s view', (mode) => {
+    vi.stubGlobal('sprixTestMarket', {})
+    try {
+      const preferences = createWorkspaceViewStore().create()
+      preferences.actions.setGroupBy(mode)
+      preferences.actions.setGroupExpanded('alpha', true)
+      preferences.actions.setSessionOrder('alpha', ['older', 'newer'], {})
+      preferences.actions.setSessionOrder(FLAT_SESSION_ORDER_KEY, ['older', 'newer'], {})
+      mount({
+        useSessions: hook(sessionState([summary('older', 20), summary('newer', 100)])),
+        useWorkspaces: hook(workspaceState([workspace('alpha', ['older', 'newer'])])),
+      })
+      const rows = screen.getAllByRole('treeitem').filter(row => row.hasAttribute('aria-selected'))
+      expect(rows.map(row => row.dataset.rowKey)).toEqual(['session:newer', 'session:older'])
+      expect(rows.every(row => row.getAttribute('draggable') === 'false')).toBe(true)
+      fireEvent.click(screen.getByRole('button', { name: '视图选项' }))
+      expect(screen.queryByText('手动排序')).toBeNull()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it.each(['workspace', 'flat', 'ungrouped'] as const)('keeps %s recency independent of arrival order and saved manual positions', (mode) => {
@@ -297,7 +492,7 @@ describe('WorkspaceBrowser', () => {
     })
     const rows = () => screen.getAllByRole('treeitem').filter(row => row.getAttribute('aria-expanded') === null)
     expect(rows().map(row => row.textContent)).toEqual([
-      expect.stringContaining('新会话'), expect.stringContaining('tie-a'), expect.stringContaining('tie-b'),
+      expect.stringContaining('新聊天'), expect.stringContaining('tie-a'), expect.stringContaining('tie-b'),
     ])
     expect(b.store.getSnapshot().sessionOrderByAccount).toEqual({})
     rerender(b, { useSessions: hook(sessionState([
@@ -414,7 +609,7 @@ describe('WorkspaceBrowser', () => {
       useSessions: hook(sessionState([old, blank], { main: blank.id })),
       useWorkspaces: hook({ ...groups(['old', 'blank']), state: 'loading' }),
     })
-    expect(names()).toEqual([expect.stringContaining('新会话'), expect.stringContaining('old')])
+    expect(names()).toEqual([expect.stringContaining('新聊天'), expect.stringContaining('old')])
     expect(b.store.getSnapshot().sessionOrderByAccount[account]).toEqual(['blank', 'old', 'absent'])
 
     rerender(b, {
@@ -890,6 +1085,28 @@ describe('WorkspaceBrowser', () => {
     expectVisible(8)
   })
 
+  it('moves the settlement blue dot between a folded project and the unread pinned conversation', () => {
+    const id = sid('unread-settlement')
+    const open = vi.fn()
+    mount({
+      useSessions: hook(sessionState([summary(id, 5)])),
+      useWorkspaces: hook({ ...workspaceState([workspace('alpha', [id])]), pinnedSessionIds: [id] }),
+      useSessionStatus: hook<SessionStatusSnapshot>(new Map([[id, {
+        running: false, pendingInteraction: undefined, completionUnread: false, marketSettlementUnread: true,
+      }]])),
+      openSession: open,
+    })
+    const label = '有新的任务动态'
+    const project = screen.getByText('alpha').closest('[role=treeitem]') as HTMLElement
+    expect(within(project).getByRole('img', { name: label })).toBeTruthy()
+    expect(open).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('alpha'))
+    expect(within(project).queryByRole('img', { name: label })).toBeNull()
+    const chat = screen.getByText(id).closest('[role=treeitem]') as HTMLElement
+    expect(within(chat).getByRole('img', { name: label })).toBeTruthy()
+    expect(open).not.toHaveBeenCalled()
+  })
+
   it('keeps the raised row count, not the Session, when a new Session pushes it down', () => {
     const items = Array.from({ length: 12 }, (_, index) => summary(`session-${index + 1}`, 20 - index))
     const b = mount({
@@ -984,7 +1201,7 @@ describe('WorkspaceBrowser', () => {
         expect(screen.queryByText(item.displayTitle) !== null).toBe(index < count)
       }
       expect(screen.getAllByRole('treeitem')).toHaveLength(count + 1 + Number(withBlank))
-      expect(screen.queryByText('新会话') !== null).toBe(withBlank)
+      expect(screen.queryByText('新聊天') !== null).toBe(withBlank)
     }
     expectVisible(5)
     const labels: string[] = []
@@ -1052,7 +1269,7 @@ describe('WorkspaceBrowser', () => {
       useSessions: hook(sessionState([blank, ...ordinary], { main: blank.id })),
       useWorkspaces: hook(workspaceState([workspace('alpha', [blank.id, ...ordinary.map(item => item.id)])])),
     })
-    expect(screen.getByText('新会话')).toBeTruthy()
+    expect(screen.getByText('新聊天')).toBeTruthy()
     for (const item of ordinary.slice(0, 5)) expect(screen.getByText(item.displayTitle)).toBeTruthy()
     expect(screen.queryByText('session-6')).toBeNull()
     expect(screen.getByRole('button', { name: '展开其余 1 个会话' })).toBeTruthy()
@@ -1082,7 +1299,7 @@ describe('WorkspaceBrowser', () => {
         .toEqual(['blank', 'session-1', 'session-2', 'session-3', 'session-4', 'session-5', 'session-6'])
     })
 
-    const blankRow = screen.getByText('新会话').closest('[role="treeitem"]') as HTMLElement
+    const blankRow = screen.getByText('新聊天').closest('[role="treeitem"]') as HTMLElement
     expect(blankRow.draggable).toBe(false)
     fireEvent.dragStart(blankRow, { dataTransfer: dragData() })
     expect(b.store.getSnapshot().sessionOrderByAccount.alpha)
@@ -1124,7 +1341,7 @@ describe('WorkspaceBrowser', () => {
       'session-10', 'session-6', 'session-7', 'session-8', 'session-9', 'session-11', 'session-12',
     ])
     expect(screen.getAllByRole('treeitem').slice(1).map(row => row.querySelector('[class*="title"]')?.textContent)).toEqual([
-      '新会话', 'session-1', 'session-2', 'session-3', 'session-4', 'session-5',
+      '新聊天', 'session-1', 'session-2', 'session-3', 'session-4', 'session-5',
       'session-10', 'session-6', 'session-7', 'session-8', 'session-9',
     ])
     expect(screen.queryByText('session-11')).toBeNull()
@@ -1410,21 +1627,21 @@ describe('WorkspaceBrowser', () => {
         workspace('alpha', ['alpha-blank']), workspace('beta', ['beta-blank']),
       ])),
     })
-    expect(screen.getByText('新会话')).toBeTruthy()
+    expect(screen.getByText('新聊天')).toBeTruthy()
     expect(screen.queryByText('alpha-blank')).toBeNull()
     expect(screen.queryByText('beta-blank')).toBeNull()
 
     rerender(b, { useSessions: hook({ ...sessions, main: staleBlank.id }) })
-    expect(screen.getAllByText('新会话')).toHaveLength(1)
+    expect(screen.getAllByText('新聊天')).toHaveLength(1)
     b.store.actions.setGroupBy('flat')
     rerender(b, {})
-    expect(screen.getAllByText('新会话')).toHaveLength(1)
+    expect(screen.getAllByText('新聊天')).toHaveLength(1)
     // Search excludes blank rows entirely — neither the canonical stored
     // title nor the localized display label participates in matching.
     fireEvent.change(screen.getByPlaceholderText('搜索会话名称'), { target: { value: 'new session' } })
-    expect(screen.queryByText('新会话')).toBeNull()
-    fireEvent.change(screen.getByPlaceholderText('搜索会话名称'), { target: { value: '新会话' } })
-    expect(screen.queryByText('新会话')).toBeNull()
+    expect(screen.queryByText('新聊天')).toBeNull()
+    fireEvent.change(screen.getByPlaceholderText('搜索会话名称'), { target: { value: '新聊天' } })
+    expect(screen.queryByText('新聊天')).toBeNull()
   })
 
   it.each(['workspace', 'flat', 'ungrouped'] as const)('keeps a new blank first across %s mode switches and enables drag after the first prompt', (mode) => {
@@ -1452,12 +1669,12 @@ describe('WorkspaceBrowser', () => {
       ], { main: sid('blank') })),
       useWorkspaces: groups(['old', 'mid', 'blank']),
     })
-    expect(names()).toEqual(['新会话', 'mid', 'old'])
+    expect(names()).toEqual(['新聊天', 'mid', 'old'])
     expect(b.store.getSnapshot().orderBy).toBe('updated')
     pick('手动排序')
-    expect(names()).toEqual(['新会话', 'mid', 'old'])
+    expect(names()).toEqual(['新聊天', 'mid', 'old'])
     pick('最近更新')
-    const blank = screen.getByText('新会话').closest('[role="treeitem"]') as HTMLElement
+    const blank = screen.getByText('新聊天').closest('[role="treeitem"]') as HTMLElement
     expect(blank.draggable).toBe(false)
     const old = screen.getByText('old').closest('[role="treeitem"]') as HTMLElement
     old.getBoundingClientRect = () => ({
@@ -1465,10 +1682,10 @@ describe('WorkspaceBrowser', () => {
     })
     fireEvent.dragStart(blank, { dataTransfer: dragData() })
     fireDrag(old, 'drop', 180)
-    expect(names()).toEqual(['新会话', 'mid', 'old'])
+    expect(names()).toEqual(['新聊天', 'mid', 'old'])
     b.view.unmount()
     const restored = mount({ useSessions: b.props.useSessions, useWorkspaces: b.props.useWorkspaces })
-    expect(names()).toEqual(['新会话', 'mid', 'old'])
+    expect(names()).toEqual(['新聊天', 'mid', 'old'])
     rerender(restored, { useSessions: hook(sessionState([
       summary('old', 100), summary('mid', 200), summary('blank', 300),
     ], { main: sid('blank') })) })
@@ -1486,11 +1703,11 @@ describe('WorkspaceBrowser', () => {
       ], { main: sid('new-blank') })),
       useWorkspaces: groups(['old', 'mid', 'blank', 'new-blank']),
     })
-    expect(names()).toEqual(['新会话', 'mid', 'old', 'blank'])
+    expect(names()).toEqual(['新聊天', 'mid', 'old', 'blank'])
     pick('最近更新')
-    expect(names()).toEqual(['新会话', 'blank', 'mid', 'old'])
+    expect(names()).toEqual(['新聊天', 'blank', 'mid', 'old'])
     pick('手动排序')
-    expect(names()).toEqual(['新会话', 'blank', 'mid', 'old'])
+    expect(names()).toEqual(['新聊天', 'blank', 'mid', 'old'])
   })
 
   it('shows local metadata matches immediately, then clears back to the grouped tree', async () => {
@@ -2537,6 +2754,63 @@ describe('WorkspaceBrowser', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
+  it('shows the desktop project root and rechecks the same folder after it is restored', async () => {
+    vi.stubGlobal('sprixTestMarket', {})
+    const status = vi.fn().mockResolvedValueOnce('missing').mockResolvedValue('available')
+    vi.stubGlobal('__DSH_DIRECTORY_PICKER__', { status })
+    try {
+      const project = workspace('alpha', ['session'], 'Alpha')
+      const renameWorkspace = vi.fn()
+      const deleteWorkspace = vi.fn()
+      const browser = mount({ useWorkspaces: hook(workspaceState([project])), renameWorkspace, deleteWorkspace })
+      browser.openDialog(wid('alpha'), 'Alpha', 'rename', true)
+      expect(screen.getByRole('dialog', { name: '编辑项目' })).toBeTruthy()
+      expect(screen.getByText(project.path)).toBeTruthy()
+      expect(await screen.findByText('原文件夹已失效。请恢复原路径后重新检查。')).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: '检查原文件夹' }))
+      expect(await screen.findByText('本机文件夹可访问')).toBeTruthy()
+      expect(status.mock.calls).toEqual([[project.path], [project.path]])
+      fireEvent.change(screen.getByLabelText('项目名称'), { target: { value: '草稿名称' } })
+      fireEvent.click(screen.getByRole('button', { name: '移除本地项目' }))
+      expect(screen.getByRole('dialog', { name: '移除项目' })).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: '取消' }))
+      expect(screen.getByLabelText<HTMLInputElement>('项目名称').value).toBe('草稿名称')
+      expect(renameWorkspace).not.toHaveBeenCalled()
+      expect(deleteWorkspace).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('confirms a desktop project path before creating any files or workspace', async () => {
+    vi.stubGlobal('sprixTestMarket', {})
+    const path = '/Users/test/Documents/SprixAI/Projects/Alpha1'
+    const planProjectFolder = vi.fn(async () => path)
+    const createProjectFolder = vi.fn(async () => path)
+    vi.stubGlobal('__DSH_DIRECTORY_PICKER__', { pick: vi.fn(), status: vi.fn(), planProjectFolder, createProjectFolder })
+    try {
+      const project = workspace('alpha', [], 'Alpha')
+      const createWorkspace = vi.fn(async () => project)
+      const browser = mount({ createWorkspace })
+      const projects = screen.getByRole('group', { name: '项目' })
+      const add = within(projects).getByRole('button', { name: '新建项目' })
+      expect(screen.queryByRole('button', { name: '添加工作区' })).toBeNull()
+      fireEvent.click(add)
+      fireEvent.change(screen.getByLabelText('项目名称'), { target: { value: 'Alpha' } })
+      fireEvent.click(screen.getByRole('button', { name: '创建项目' }))
+      expect(await screen.findByText(path)).toBeTruthy()
+      expect(planProjectFolder).toHaveBeenCalledExactlyOnceWith('Alpha')
+      expect(createProjectFolder).not.toHaveBeenCalled()
+      expect(createWorkspace).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button', { name: '确认并创建' }))
+      await waitFor(() => expect(browser.props.startSession).toHaveBeenCalledWith(project.workspaceId, { clearPreviousDraft: false }))
+      expect(createProjectFolder).toHaveBeenCalledExactlyOnceWith('Alpha', path)
+      expect(createWorkspace).toHaveBeenCalledExactlyOnceWith({ title: 'Alpha', path })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('reports non-Error rename failures as text', async () => {
     const renameWorkspace = vi.fn(async () => { throw 'denied' })
     const browser = mount({
@@ -2580,6 +2854,24 @@ describe('WorkspaceBrowser', () => {
     expect(screen.getByRole('dialog', { name: '删除工作区' })).toBeTruthy()
     rerender(browser, { useWorkspaces: hook(workspaceState([])) })
     expect(screen.queryByRole('dialog', { name: '删除工作区' })).toBeNull()
+  })
+
+  it('explains that Sprix desktop removes project chats and keeps local files', () => {
+    vi.stubGlobal('sprixTestMarket', {})
+    try {
+      const project = workspace('alpha', ['session'], 'Alpha')
+      const deleteWorkspace = vi.fn()
+      const browser = mount({ useWorkspaces: hook(workspaceState([project])), deleteWorkspace })
+      browser.openDialog(wid('alpha'), 'Alpha', 'delete')
+      const dialog = screen.getByRole('dialog', { name: '移除项目' })
+      expect(dialog.textContent).toContain('它的历史聊天')
+      expect(dialog.textContent).toContain('停止这些聊天中正在运行的本地工作')
+      expect(dialog.textContent).toContain('仍保留在磁盘上')
+      expect(dialog.textContent).toContain(project.path)
+      expect(deleteWorkspace).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('keeps the delete dialog open on failure and allows retry or cancellation', async () => {

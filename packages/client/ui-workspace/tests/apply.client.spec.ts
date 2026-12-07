@@ -298,7 +298,7 @@ describe('ui-workspace apply', () => {
     // Copy rides the standard locale seat: the entry declares the namespace
     // and apply registered both dictionaries.
     expect(before.slots.entries('sidebar.workspaces')[0]!.locale).toBe('workspace')
-    expect(before.locale.bind('workspace')('session.new')).toBe('新会话')
+    expect(before.locale.bind('workspace')('session.new')).toBe('新聊天')
 
     const after = await bench()
     await after.ctx.plugin({ inject: [...inject], apply }).await()
@@ -592,6 +592,30 @@ describe('ui-workspace apply', () => {
       expect(toast.hooks.toast.getSnapshot()).toEqual({ kind: 'stoppedAndArchived', sessionId: 'busy', seq: 1 })
     } finally {
       warn.mockRestore()
+    }
+  })
+
+  it('asks before desktop removal and does not offer archive undo after confirmation', async () => {
+    vi.stubGlobal('sprixTestMarket', {})
+    try {
+      const b = await bench()
+      b.setSessions(sessionState([{ ...summary('one', 1), displayTitle: 'Sprix chat' }]))
+      declare(b.slots, 'sidebar.workspaces', 'shell.overlay')
+      await b.ctx.plugin({ inject: [...inject], apply }).await()
+      const archiveSession = vi.spyOn(b.ctx.uiWorkspace, 'archiveSession').mockResolvedValue(undefined)
+      const archive = faceOf(entry(b.slots, ROW_ACTION, 'archive')) as ArchiveSessionInjected
+      const confirm = faceOf(entry(b.slots, 'shell.overlay', 'workspace.session-archive')) as SessionArchiveConfirmInjected
+      const toast = faceOf(entry(b.slots, 'shell.overlay', 'workspace.row-toast')) as RowToastInjected
+      archive.archiveSession(sid('one'))
+      expect(archiveSession).not.toHaveBeenCalled()
+      expect(confirm.hooks.archiveRequest.getSnapshot()).toMatchObject({
+        sessionId: 'one', displayTitle: 'Sprix chat', removeConversation: true,
+      })
+      await confirm.stopAndArchiveSession(sid('one'), { removeConversation: true })
+      expect(archiveSession).toHaveBeenCalledExactlyOnceWith('one', { removeConversation: true })
+      expect(toast.hooks.toast.getSnapshot()).toBeNull()
+    } finally {
+      vi.unstubAllGlobals()
     }
   })
 
@@ -1008,6 +1032,35 @@ it('falls back to the ordinary notice when a follow-up notice provider fails', a
   await vi.waitFor(() => { expect(toast.hooks.toast.getSnapshot()).toEqual({ kind: 'archived', sessionId: 'one', seq: 1 }) })
   expect(warning).toHaveBeenCalledWith('session archive notice unavailable:', failure)
   warning.mockRestore()
+})
+
+it('toggles the real project pin from the desktop menu and leaves the default workspace out', async () => {
+  vi.stubGlobal('sprixTestMarket', {})
+  try {
+    const b = await bench()
+    b.setWorkspaces(workspaceState([workspace('alpha', []), { ...workspace('ordinary', []), isDefault: true }]))
+    declare(b.slots, 'sidebar.workspaces')
+    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    const menuFor = (id: string) => b.ctx.contextMenus.resolve({
+      kind: 'workspace', value: { workspaceId: id as WorkspaceId, path: '/projects/' + id, displayTitle: id },
+    })
+    const menu = menuFor('alpha')
+    const pinId = 'workspace.pin/pin'
+    await menu.ready
+    expect(menu.source.getSnapshot().find(item => item.id === pinId)?.label).toBe('置顶')
+    menu.select(pinId)
+    expect(viewInstance(b.slots).getSnapshot().pinnedProjectIds).toEqual(['alpha'])
+    const reopened = menuFor('alpha')
+    await reopened.ready
+    expect(reopened.source.getSnapshot().find(item => item.id === pinId)?.label).toBe('取消置顶')
+    reopened.select(pinId)
+    expect(viewInstance(b.slots).getSnapshot().pinnedProjectIds).toEqual([])
+    const ordinary = menuFor('ordinary')
+    await ordinary.ready
+    expect(ordinary.source.getSnapshot().some(item => item.id === pinId)).toBe(false)
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })
 
 it('captures Workspace menu requests, rechecks mutable access, and withdraws registrations on unload', async () => {

@@ -218,6 +218,20 @@ describe('More menu registrations', () => {
     }
   })
 
+  it('opens the Sprix plugin creator with an isolated draft', async () => {
+    vi.stubGlobal('sprixTestMarket', {})
+    try {
+      const b = await bench('zh')
+      fireEvent.click(within(b.view.getByRole('menu', { name: 'sidebar.panellist.actions' }))
+        .getByRole('menuitem', { name: '创建你的插件' }))
+      expect(b.startSession).toHaveBeenCalledExactlyOnceWith(undefined, {
+        agentPreset: 'cordis', prompt: '创建一个带左侧栏入口的 DSH 插件。', whenDraftExists: 'append', isolatedDraft: true,
+      })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it.each([
     ['en', 'sidebar.panellist.actions', 'Create a DSH plugin with a left sidebar entry.'],
     ['en', 'conversation.session.header.views.actions', 'Create a DSH conversation view plugin.'],

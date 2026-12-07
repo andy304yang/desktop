@@ -3,7 +3,7 @@
  * @module @deepseek-ai/dsh-working-directory
  */
 
-import { isAbsolute } from 'node:path'
+import { isAbsolute, relative } from 'node:path'
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { z as zod } from 'zod'
@@ -14,6 +14,7 @@ import type { Session } from '@deepseek-ai/dsh-session'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import { WorkingDirectoryError } from './error.ts'
+import { DesktopReadAccess } from './read-access.ts'
 
 export { WorkingDirectoryError, type WorkingDirectoryErrorCode } from './error.ts'
 
@@ -82,6 +83,8 @@ export class WorkingDirectoryService extends Service {
 
   /** Absolute deployment fallback for Sessions with no recorded original directory. */
   readonly defaultDirectory: string
+  readonly desktopReadAccess?: DesktopReadAccess
+  private readonly desktop: boolean
   private readonly pending = new WeakMap<Session, Promise<void>>()
   private readonly operations = new Set<Promise<unknown>>()
   private readonly lifecycle = new AbortController()
@@ -93,6 +96,9 @@ export class WorkingDirectoryService extends Service {
     const directory = config.defaultDirectory ?? process.cwd()
     if (!isAbsolute(directory)) throw new Error('working-directory: defaultDirectory must be absolute')
     this.defaultDirectory = directory
+    const profile: unknown = ctx.root.get('profileContext')
+    this.desktop = typeof profile === 'object' && profile !== null && 'name' in profile && profile.name === 'desktop'
+    if (this.desktop) this.desktopReadAccess = new DesktopReadAccess(this.ctx)
   }
 
   protected async [Service.init](): Promise<void> {
@@ -143,7 +149,8 @@ export class WorkingDirectoryService extends Service {
   }
 
   /**
-   * Validate the current directory and restore the original project when it disappeared.
+   * Validate the current directory and fall back to the original project if needed.
+   * Desktop also validates the original binding before accepting the current directory.
    * @param agent - live or unpublished Agent owning the Session.
    * @param signal - cancellation for filesystem inspection.
    * @returns the existing directory; recovery is committed before fulfillment.
@@ -154,8 +161,14 @@ export class WorkingDirectoryService extends Service {
   ensure(agent: Agent, signal?: AbortSignal): Promise<string> {
     return this.serialize(agent, signal, control => this.ctx.waterfall('working-directory/access', { agent, path: null, signal: control }, async () => {
       const current = this.get(agent.session)
+      const bound = this.desktop ? await this.validateDesktopBinding(agent.session, control) : undefined
+      if (bound === current) {
+        agent.ctx.fiber.assertActive()
+        return current
+      }
       const target = await this.ctx.fs.resolve(current, { signal: control })
-      const info = await this.ctx.fs.stat(target, control)
+      const redirected = bound !== undefined && relative(current, this.ctx.fs.processPath(target)) !== ''
+      const info = redirected ? undefined : await this.ctx.fs.stat(target, control)
       control.throwIfAborted()
       agent.ctx.fiber.assertActive()
       if (info?.type === 'directory') {
@@ -165,7 +178,7 @@ export class WorkingDirectoryService extends Service {
         return current
       }
       const original = agent.session.header.cwd ?? this.defaultDirectory
-      const restored = await this.directory(original, original, control, () => new WorkingDirectoryError(
+      const restored = bound ?? await this.directory(original, original, control, () => new WorkingDirectoryError(
         `working-directory: directory does not exist: ${JSON.stringify(original)}; the current working directory ${JSON.stringify(current)} is also unavailable`,
         'WORKING_DIRECTORY_UNAVAILABLE',
       ))
@@ -188,10 +201,31 @@ export class WorkingDirectoryService extends Service {
   set(agent: Agent, path: string, signal?: AbortSignal): Promise<string> {
     return this.serialize(agent, signal, control => this.ctx.waterfall('working-directory/access', { agent, path, signal: control }, async () => {
       if (path.length === 0) throw new WorkingDirectoryError('working-directory: cd must not be empty', 'WORKING_DIRECTORY_INVALID')
-      const directory = await this.directory(path, this.get(agent.session), control)
+      const bound = this.desktop ? await this.validateDesktopBinding(agent.session, control) : undefined
+      const current = this.get(agent.session)
+      if (bound !== undefined && bound !== current && !isAbsolute(path)) {
+        const target = await this.ctx.fs.resolve(current, { signal: control })
+        if (relative(current, this.ctx.fs.processPath(target)) !== '') {
+          throw new WorkingDirectoryError(`当前工作目录已失效，请重新检查目录后重试：${current}`, 'WORKING_DIRECTORY_UNAVAILABLE')
+        }
+      }
+      const directory = await this.directory(path, current, control)
       this.commit(agent, directory, false, control)
       return directory
     }))
+  }
+
+  private async validateDesktopBinding(session: Session, signal: AbortSignal): Promise<string | undefined> {
+    const bound = session.header.cwd
+    if (bound === undefined) return undefined
+    const target = await this.ctx.fs.resolve(bound, { signal })
+    const actual = this.ctx.fs.processPath(target)
+    const info = relative(bound, actual) === '' ? await this.ctx.fs.stat(target, signal) : undefined
+    signal.throwIfAborted()
+    if (info?.type !== 'directory') {
+      throw new WorkingDirectoryError(`原工作目录已失效，请恢复原路径后重试：${bound}`, 'WORKING_DIRECTORY_UNAVAILABLE')
+    }
+    return bound
   }
 
   private contextText(session: Session): string {

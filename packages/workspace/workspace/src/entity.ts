@@ -45,7 +45,10 @@ export interface WorkspaceEntityHost {
    * @param path - Workspace's stored canonical directory.
    * @returns whether the candidate remains a member.
    */
-  candidateMatches(id: SessionId, path: string): boolean
+  candidateMatches(id: SessionId, path: string, workspaceId: WorkspaceId): boolean
+
+  /** Immutable directory reserved for an ordinary desktop conversation. */
+  desktopChatDirectory(workspaceId: WorkspaceId, id: SessionId): string | undefined
 
   /**
    * Read one stored session header for attach validation.
@@ -69,6 +72,28 @@ const unchangedSentinel = new Error('workspace record unchanged (internal sentin
 /** The single {@link Workspace} implementation; constructed only by the registry. */
 export class WorkspaceEntity implements Workspace {
   private record: WorkspaceRecord
+  private removingProject = false
+
+  /** Fence new memberships and read all attachments that committed before removal. */
+  async beginProjectRemoval(): Promise<readonly SessionId[]> {
+    this.removingProject = true
+    try {
+      await this.host.table().update(this.id, current => {
+        this.record = current
+        throw unchangedSentinel
+      })
+    } catch (error) {
+      if (error !== unchangedSentinel) {
+        this.removingProject = false
+        throw error
+      }
+    }
+    return this.sessionIds
+  }
+
+  cancelProjectRemoval(): void {
+    this.removingProject = false
+  }
 
   /**
    * @param host - Registry-owned table, session-path index, and header reads.
@@ -100,7 +125,7 @@ export class WorkspaceEntity implements Workspace {
   }
 
   get sessionIds(): readonly SessionId[] {
-    return this.record.sessionIds.filter(id => this.host.candidateMatches(id, this.record.path))
+    return this.record.sessionIds.filter(id => this.host.candidateMatches(id, this.record.path, this.id))
   }
 
   async setTitle(title: string): Promise<void> {
@@ -136,7 +161,7 @@ export class WorkspaceEntity implements Workspace {
           + `its cwd '${header.cwd}' is not a directory`,
         )
       }
-      if (cwd !== this.record.path) {
+      if (cwd !== this.record.path && cwd !== this.host.desktopChatDirectory(this.id, sessionId)) {
         throw new Error(
           `cannot attach session '${sessionId}' to workspace '${this.record.path}': `
           + `its cwd resolves to '${cwd}'`,
@@ -147,6 +172,27 @@ export class WorkspaceEntity implements Workspace {
     await this.mutate(record => record.sessionIds.includes(sessionId)
       ? record
       : { ...record, sessionIds: [sessionId, ...record.sessionIds] })
+  }
+
+  /** Attach a result conversation whose cwd was copied from this project, even while its folder is unavailable. */
+  async attachMarketSettlementConversation(sessionId: SessionId): Promise<void> {
+    if (this.record.marketSettlementSessionIds?.includes(sessionId)) return
+    const header = await this.host.readSessionHeader(sessionId)
+    if (header.cwd !== this.record.path) throw new Error('Settlement conversation does not belong to this project')
+    try {
+      await this.attachSession(sessionId)
+    } catch (error) {
+      const cause = error instanceof Error ? error.cause : undefined
+      if (!(cause instanceof Error) || !('code' in cause)
+        || (cause.code !== 'ENOENT' && cause.code !== 'EACCES' && cause.code !== 'EPERM')) throw error
+    }
+    this.host.rememberSessionPath(sessionId, this.record.path)
+    await this.mutate(record => record.marketSettlementSessionIds?.includes(sessionId)
+      ? record
+      : { ...record,
+        sessionIds: record.sessionIds.includes(sessionId) ? record.sessionIds : [sessionId, ...record.sessionIds],
+        marketSettlementSessionIds: [...record.marketSettlementSessionIds ?? [], sessionId],
+      })
   }
 
   async insertSessionBefore(sessionId: SessionId, beforeSessionId?: SessionId): Promise<void> {
@@ -204,14 +250,19 @@ export class WorkspaceEntity implements Workspace {
     let next: WorkspaceRecord
     try {
       next = await this.host.table().update(this.id, (current) => {
+        if (this.removingProject) throw new Error('Project is being removed')
         const changed = fn(current)
         const sessionIds = changed.sessionIds.filter(
-          id => this.host.candidateMatches(id, changed.path),
+          id => this.host.candidateMatches(id, changed.path, this.id),
         )
         if (changed === current && sessionIds.length === current.sessionIds.length) {
           throw unchangedSentinel
         }
-        return { ...changed, sessionIds, updatedAt: new Date().toISOString() }
+        const { marketSettlementSessionIds, ...fields } = changed
+        const retained = marketSettlementSessionIds?.filter(id => sessionIds.includes(id))
+        return { ...fields, sessionIds, updatedAt: new Date().toISOString(),
+          ...(retained?.length ? { marketSettlementSessionIds: retained } : {}),
+        }
       })
     } catch (error) {
       if (error === unchangedSentinel) return

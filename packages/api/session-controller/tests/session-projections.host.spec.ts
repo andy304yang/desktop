@@ -16,7 +16,7 @@ import { z } from 'zod'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import { AttachmentStore } from '@deepseek-ai/dsh-attachment'
 import { agentPresetProjectionDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import SessionStore, { SESSION_FORMAT_VERSION, SessionId, SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { Session, SessionEvent, SessionHeader, UserMessage } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
@@ -32,7 +32,7 @@ import {
   mountAgentLoopTestDependencies,
   mountAgentLoopTestHarness,
 } from '@deepseek-ai/dsh-agent-loop-testkit'
-import { createSessionTestRemote, testSessionPersistence, type TestSessionRemote } from './test-remote.ts'
+import { createSessionTestController, createSessionTestRemote, testSessionPersistence, type TestSessionRemote } from './test-remote.ts'
 
 const ownedContexts = new Set<Context>()
 afterEach(async () => {
@@ -160,6 +160,56 @@ function seedMessages(session: Session, count: number): void {
 const remote = async (ctx: Context) => await createSessionTestRemote(ctx, { defaultModelSelection: () => ({ provider: 'p', model: 'm' }), cwd: '/tmp' })
 
 describe('session.history projections block', () => {
+  it('hides a removed project chat from the list and refuses to reactivate it', async () => {
+    const { ctx, session } = await harness(true)
+    const removedSessionIds: SessionId[] = []
+    ctx.provide('workspaceRegistry', { archivedSessionIds: [], removedSessionIds } as never)
+    const gateway = await remote(ctx)
+    const original = await gateway.list(request({}))
+    if (!original.ok) throw new Error('listing failed')
+    expect(original.value.items.map(row => row.sessionId)).toContain(session.id)
+
+    removedSessionIds.push(session.id)
+    const controller = await createSessionTestController(ctx, { cwd: '/tmp', defaultModelSelection: () => ({ provider: 'p', model: 'm' }) })
+    expect(await controller.resolveAgent(session.id)).toMatchObject({ error: { code: 'session/not-found' } })
+    const listing = await gateway.list(request({}))
+    if (!listing.ok) throw new Error('listing failed')
+    expect(listing.value.items.map(row => row.sessionId)).not.toContain(session.id)
+  })
+
+  it('lists a welcome conversation before a user sends a prompt', async () => {
+    const { ctx, session } = await harness(true)
+    await ctx.sessionProjections.register(titleProjectionDefinition)
+    const gateway = await remote(ctx)
+    session.append('sprix/getting-started', {})
+    const listing = await gateway.list(request({}))
+    if (!listing.ok) throw new Error('listing failed')
+    expect(listing.value.items.find(item => item.sessionId === session.id)).toMatchObject({
+      blank: false, projections: { values: { title: '新手指引' } },
+    })
+  })
+
+  it.each(['sprix/market-publication', 'sprix/market-settlement'] as const)('lists a %s followup before any prompt', async type => {
+    const { ctx, session } = await harness(true)
+    await ctx.sessionProjections.register(titleProjectionDefinition)
+    const gateway = await remote(ctx)
+    const notice = {
+      eventId: type + ':one', accountId: 'account', sourceSessionId: 'removed',
+      followupSessionId: session.id, groupId: 'group', groupNo: 'SPX-G-RESULT',
+      groupTitle: '联调任务', occurredAt: 123,
+    }
+    const event = type === 'sprix/market-publication' ? session.append(type, notice)
+      : session.append(type, { ...notice, finalResult: 'ALL_SUCCEEDED' })
+    const listing = await gateway.list(request({}))
+    if (!listing.ok) throw new Error('listing failed')
+    expect(listing.value.items.find(item => item.sessionId === session.id)).toMatchObject({
+      blank: false, updatedAt: event.time,
+      projections: { values: { title: '联调任务', sessionListMetadata: {
+        blank: false, lastPromptAt: null, marketSettlementSourceId: session.id, lastMarketSettlementAt: event.time,
+      } } },
+    })
+  })
+
   it('keeps the v0 numeric seed cut on the wire while logical headers expose only lineage', async () => {
     const ctx = new Context()
     await ctx.plugin(SessionStore)
@@ -475,6 +525,34 @@ describe('session.history projections block', () => {
 })
 
 describe('session.list projections column', () => {
+  it('uses committed replies as recent activity without counting a later rename', async () => {
+    const { ctx, session } = await harness(true)
+    const gateway = await remote(ctx)
+    const now = vi.spyOn(Date, 'now')
+    try {
+      const start = session.header.createdAt
+      now.mockReturnValue(start + 100)
+      session.append('turn/start', { turn: 1 })
+      seedMessages(session, 1)
+      now.mockReturnValue(start + 200)
+      session.append('step/start', { turn: 1, step: 1 })
+      const reply = session.append('assistant/message', {
+        turn: 1, step: 1, stream: [],
+        message: createAssistantMessage({ content: [{ type: 'text', text: 'Reply' }], source: { provider: 'p', model: 'm' } }),
+      }, { surfaceOp: 'append' })
+      now.mockReturnValue(start + 300)
+      session.append('session/title', { title: 'Renamed', source: { kind: 'user' }, messageSeqs: [] })
+      const response = await gateway.list(request({}))
+      if (!response.ok) throw new Error('unreachable')
+      expect(response.value.items.find(item => item.sessionId === session.id)).toMatchObject({
+        updatedAt: reply.time,
+        projections: { values: { sessionListMetadata: { lastPromptAt: start + 100, lastReplyAt: reply.time } } },
+      })
+    } finally {
+      now.mockRestore()
+    }
+  })
+
   it('serves every summary wire value from the live registry', async () => {
     const { ctx, session } = await harness(true)
     await ctx.sessionProjections.register(lastUserUnit())
@@ -563,7 +641,7 @@ describe('session.list projections column', () => {
             asOfSeq: SessionSeq(7),
             values: {
               'test/last-user': { text: 'cached' },
-              sessionListMetadata: { blank: false, lastPromptAt: 6 },
+              sessionListMetadata: { blank: false, lastPromptAt: 6, lastReplyAt: 9 },
               title: 'Cached title',
             },
           }
@@ -574,12 +652,13 @@ describe('session.list projections column', () => {
     if (!response.ok) throw new Error('unreachable')
     const row = response.value.items.find(item => item.sessionId === coldId)
     expect(row?.running).toBe(false)
+    expect(row?.updatedAt).toBe(9)
     expect(row?.projections).toEqual({
       kind: 'cached',
       asOfSeq: 7,
       values: {
         'test/last-user': { text: 'cached' },
-        sessionListMetadata: { blank: false, lastPromptAt: 6 },
+        sessionListMetadata: { blank: false, lastPromptAt: 6, lastReplyAt: 9 },
         title: 'Cached title',
       },
     })

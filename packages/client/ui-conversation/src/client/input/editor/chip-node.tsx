@@ -12,6 +12,7 @@ import type {
   EditorConfig, LexicalNode, NodeKey, SerializedLexicalNode, Spread,
 } from 'lexical'
 import { DecoratorNode } from 'lexical'
+import { isAbsoluteWorkspacePath } from '@deepseek-ai/dsh-util-workspace-path'
 import type { ReferenceInsert } from '../../contract/draft-editor.ts'
 import { ReferenceChip } from './ReferenceChip.tsx'
 
@@ -185,9 +186,14 @@ export class ReferenceChipNode extends DecoratorNode<JSX.Element> {
 
   /** React face rendered into the host element by the decorator portal. */
   override decorate(): JSX.Element {
+    const ref = this.__ref
+    const filePath = this.__source === 'reference' && (this.__appearance === 'file' || this.__appearance === 'folder')
+      ? (ref.startsWith('@"') ? ref.slice(2, -1) : ref.slice(1))
+      : ''
     return (
       <ReferenceChip
         label={this.__label}
+        title={isAbsoluteWorkspacePath(filePath) ? filePath : undefined}
         appearance={this.__appearance}
         invalid={this.__invalid}
       />

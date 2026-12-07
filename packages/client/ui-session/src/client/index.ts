@@ -64,6 +64,8 @@ export interface SessionStatus {
   readonly pendingInteraction: SessionPendingInteraction | undefined
   /** Whether an observed stop outside the main view still needs acknowledgement. */
   readonly completionUnread: boolean
+  /** A saved market result has not been viewed on this installation. */
+  readonly marketSettlementUnread?: boolean
 }
 
 /** Current UI status indexed by Session identity. */
@@ -289,7 +291,11 @@ export class UiSession extends Service {
   private readonly pendingDomains: RuntimePendingDomain[] = []
   private pendingSnapshot: ReadonlyMap<SessionId, SessionPendingInteractionBase> = new Map()
   private readonly running = new Map<SessionId, boolean>()
-  private readonly completionUnread = new Set<SessionId>()
+  private readonly completionUnread = new Map<SessionId, boolean>()
+  private readonly desktop = 'sprixTestMarket' in globalThis
+  private readonly settlementActivity = new Map<SessionId, number>()
+  private readonly seenSettlements = new Map<SessionId, number>()
+  private conversationShown = false
   private statusSnapshot: SessionStatusSnapshot = new Map()
   private readonly statusListeners = new Set<() => void>()
   private mainRetainId: SessionId | undefined
@@ -329,6 +335,14 @@ export class UiSession extends Service {
       const disposeRemoteStatus = ctx.remote.$on('api-session/status', (sessionId, running) => {
         this.observeRunning(sessionId, running)
       })
+      const disposeActivity = ctx.remote.$on('api-session/activity', (sessionId, time, source) => {
+        if (source !== 'market-settlement') return
+        this.settlementActivity.set(sessionId, Math.max(time, this.settlementActivity.get(sessionId) ?? 0))
+        this.reconcileStatus()
+      })
+      const onVisibility = (): void => { this.reconcileStatus() }
+      if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility)
+      if (typeof window !== 'undefined') window.addEventListener?.('focus', onVisibility)
       this.publishMain()
       this.reconcileStatus()
       return () => {
@@ -336,12 +350,22 @@ export class UiSession extends Service {
         disposeList()
         disposeStatus()
         disposeRemoteStatus()
+        disposeActivity()
+        if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility)
+        if (typeof window !== 'undefined') window.removeEventListener?.('focus', onVisibility)
         this.disposeMainRetain()
         const records = [...this.bindings.values]
         this.bindings.clear()
         for (const record of records) record.release()
       }
     }, 'ui-session: Session binding projection')
+  }
+
+  /** Report whether the central Conversation is shown rather than a global panel. */
+  setConversationShown(shown: boolean): void {
+    if (shown === this.conversationShown) return
+    this.conversationShown = shown
+    this.reconcileStatus()
   }
 
   /**
@@ -480,7 +504,10 @@ export class UiSession extends Service {
     this.mainRetainId = sessionId
     this.disposeMainRetain = sessionId === undefined
       ? () => {}
-      : this.sessions.retainInfo(sessionId).subscribe(() => { this.publishMain() })
+      : this.sessions.retainInfo(sessionId).subscribe(() => {
+        this.publishMain()
+        this.reconcileStatus()
+      })
   }
 
   private publishPendingInteractions(): void {
@@ -509,9 +536,10 @@ export class UiSession extends Service {
     const previous = this.running.get(sessionId)
     const beforeBaseline = this.sessions.list.getSnapshot().phase === 'pending'
     this.running.set(sessionId, running)
-    if (running) this.completionUnread.delete(sessionId)
-    else if ((previous === true || (previous === undefined && beforeBaseline))
-      && !this.isMain(sessionId)) this.completionUnread.add(sessionId)
+    if (running) {
+      if (!this.desktop) this.completionUnread.delete(sessionId)
+    } else if ((previous === true || (previous === undefined && beforeBaseline))
+      && !this.mayAcknowledgeCompletion(sessionId)) this.setCompletionUnread(sessionId, true)
     this.publishStatus()
   }
 
@@ -526,20 +554,89 @@ export class UiSession extends Service {
       else if (previous !== row.running) this.observeRunning(id, row.running)
     }
     for (const id of present) {
-      if (this.isMain(id)) this.completionUnread.delete(id)
+      if (!this.isMain(id)) continue
+      if (this.mayAcknowledgeCompletion(id)) this.setCompletionUnread(id, false)
+      if (!this.conversationVisible()) continue
+      const time = this.latestSettlement(id)
+      if (time <= this.seenSettlement(id)) continue
+      this.seenSettlements.set(id, time)
+      try { window.localStorage.setItem(this.settlementReadKey(id), String(time)) }
+      catch { /* Keep the acknowledgement in memory if browser storage is unavailable. */ }
     }
     if (list.phase === 'ready') {
       for (const id of this.running.keys()) {
         if (present.has(id)) continue
         this.running.delete(id)
-        this.completionUnread.delete(id)
+        this.settlementActivity.delete(id)
+      }
+      // The Host can switch workspace accounts. Drop the in-memory projection
+      // of departed Sessions and keep each Session's saved acknowledgement.
+      for (const id of this.completionUnread.keys()) {
+        if (!present.has(id)) this.completionUnread.delete(id)
       }
     }
     this.publishStatus()
   }
 
+  private settlementReadKey(id: SessionId): string {
+    return 'sprix:settlement-read:' + id
+  }
+
+  private latestSettlement(id: SessionId): number {
+    const list = this.sessions.list.getSnapshot()
+    const metadata = list.byId[id]?.projectionValues?.sessionListMetadata
+    const baseline = metadata?.marketSettlementSourceId === id ? metadata.lastMarketSettlementAt ?? 0 : 0
+    return Math.max(baseline, this.settlementActivity.get(id) ?? 0)
+  }
+
+  private seenSettlement(id: SessionId): number {
+    const cached = this.seenSettlements.get(id)
+    if (cached !== undefined) return cached
+    let saved = 0
+    try { saved = Number(window.localStorage.getItem(this.settlementReadKey(id))) || 0 }
+    catch { /* Treat missing storage as unread. */ }
+    this.seenSettlements.set(id, saved)
+    return saved
+  }
+
   private isMain(sessionId: SessionId): boolean {
+    if (this.desktop) return this.current.value.key === sessionId
     return (this.sessions.list.getSnapshot().byId[sessionId]?.retainedBy.mainView ?? 0) > 0
+  }
+
+  private mayAcknowledgeCompletion(sessionId: SessionId): boolean {
+    return this.isMain(sessionId) && (!this.desktop || this.conversationVisible())
+  }
+
+  private conversationVisible(): boolean {
+    return this.conversationShown && (typeof document === 'undefined'
+      || (document.visibilityState !== 'hidden' && (!this.desktop || document.hasFocus())))
+  }
+
+  private isCompletionUnread(id: SessionId): boolean {
+    const cached = this.completionUnread.get(id)
+    if (cached !== undefined) return cached
+    if (!this.desktop) return false
+    let unread = false
+    try { unread = window.localStorage.getItem('sprix:reply-unread:' + id) === '1' }
+    catch { /* Storage can be unavailable in an ephemeral renderer. */ }
+    this.completionUnread.set(id, unread)
+    return unread
+  }
+
+  private setCompletionUnread(id: SessionId, unread: boolean): void {
+    if (this.isCompletionUnread(id) === unread) return
+    if (!this.desktop && !unread) {
+      this.completionUnread.delete(id)
+      return
+    }
+    this.completionUnread.set(id, unread)
+    if (!this.desktop) return
+    try {
+      const key = 'sprix:reply-unread:' + id
+      if (unread) window.localStorage.setItem(key, '1')
+      else window.localStorage.removeItem(key)
+    } catch { /* The current renderer still remembers the change. */ }
   }
 
   private publishStatus(): void {
@@ -547,14 +644,16 @@ export class UiSession extends Service {
       ...(Object.keys(this.sessions.list.getSnapshot().byId) as SessionId[]),
       ...this.running.keys(),
       ...this.pendingSnapshot.keys(),
-      ...this.completionUnread,
+      ...this.completionUnread.keys(),
     ])
     const next = new Map<SessionId, SessionStatus>()
     for (const id of ids) {
+      const settlement = this.latestSettlement(id)
       next.set(id, {
         running: this.running.get(id),
         pendingInteraction: this.pendingSnapshot.get(id),
-        completionUnread: this.completionUnread.has(id),
+        completionUnread: this.isCompletionUnread(id),
+        ...(settlement > 0 && settlement > this.seenSettlement(id) ? { marketSettlementUnread: true } : {}),
       })
     }
     if (sameSessionStatus(this.statusSnapshot, next)) return
@@ -722,7 +821,8 @@ function sameSessionStatus(left: SessionStatusSnapshot, right: SessionStatusSnap
     if (candidate === undefined
       || candidate.running !== status.running
       || candidate.pendingInteraction !== status.pendingInteraction
-      || candidate.completionUnread !== status.completionUnread) return false
+      || candidate.completionUnread !== status.completionUnread
+      || candidate.marketSettlementUnread !== status.marketSettlementUnread) return false
   }
   return true
 }

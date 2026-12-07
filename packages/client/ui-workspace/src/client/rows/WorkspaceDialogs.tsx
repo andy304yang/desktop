@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { WorkspaceActionRequest, WorkspaceBrowserProps } from '../contract/slots.ts'
+import { isSprixDesktop } from '../sprix-desktop.ts'
 import css from './WorkspaceBrowser.module.css'
 
 type Props = Pick<WorkspaceBrowserProps, 'renameWorkspace' | 'deleteWorkspace' | 'settleWorkspaceAction' | 't'> & {
@@ -17,6 +18,9 @@ export function WorkspaceDialogs({ request, workspaces, renameWorkspace, deleteW
   const [renameDraft, setRenameDraft] = useState(request.displayTitle)
   const [renaming, setRenaming] = useState(false)
   const [renameError, setRenameError] = useState<string | null>(null)
+  const [removingFromEdit, setRemovingFromEdit] = useState(false)
+  const desktop = isSprixDesktop()
+  const projectPath = workspaces.find(workspace => workspace.workspaceId === request.workspaceId)?.path
   const renameTrimmed = renameDraft.trim()
   // Self is excluded by identity, not by title: the draft is seeded with the
   // localized label, which for an automatically titled Workspace equals its
@@ -43,7 +47,8 @@ export function WorkspaceDialogs({ request, workspaces, renameWorkspace, deleteW
     })
   }
 
-  const deleteTarget = request.action === 'delete' ? request : null
+  const deleteTarget = request.action === 'delete' || removingFromEdit ? request : null
+  const deleteLabel = t(desktop ? 'delete.project.action' : 'delete.workspace')
   const [deleting, setDeleting] = useState(false)
   const [deleteCommittedId, setDeleteCommittedId] = useState<WorkspaceId | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
@@ -56,7 +61,8 @@ export function WorkspaceDialogs({ request, workspaces, renameWorkspace, deleteW
   }, [deleteCommittedId, workspaces, settleWorkspaceAction])
   const closeDelete = () => {
     if (deleting) return
-    settleWorkspaceAction()
+    if (removingFromEdit) setRemovingFromEdit(false)
+    else settleWorkspaceAction()
     setDeleteError(null)
   }
   const confirmDelete = () => {
@@ -78,21 +84,23 @@ export function WorkspaceDialogs({ request, workspaces, renameWorkspace, deleteW
 
   return <>
     <Modal
-      open={renameTarget !== null}
+      open={renameTarget !== null && !removingFromEdit}
       onClose={closeRename}
       closeLabel={t('close')}
-      title={t('rename.workspace.title')}
+      title={t(desktop ? 'edit.project.title' : 'rename.workspace.title')}
       footer={(
         <>
+          {desktop && request.canRemove && <Button variant="outline" disabled={renaming}
+            className={css.projectRemoveAction} onClick={() => setRemovingFromEdit(true)}>{t('edit.project.remove')}</Button>}
           <Button variant="outline" disabled={renaming} onClick={closeRename}>{t('cancel')}</Button>
-          <Button variant="primary" disabled={renameBlocked} onClick={confirmRename}>{t('rename')}</Button>
+          <Button variant="primary" disabled={renameBlocked} onClick={confirmRename}>{t(desktop ? 'edit.project.save' : 'rename')}</Button>
         </>
       )}
     >
       <input
         className={css.renameInput}
         value={renameDraft}
-        aria-label={t('field.workspaceName')}
+        aria-label={t(desktop ? 'edit.project.name' : 'field.workspaceName')}
         data-modal-autofocus
         disabled={renaming}
         onFocus={(e) => { e.target.select() }}
@@ -106,6 +114,7 @@ export function WorkspaceDialogs({ request, workspaces, renameWorkspace, deleteW
           }
         }}
       />
+      {desktop && projectPath && renameTarget && !removingFromEdit && <ProjectFolder path={projectPath} t={t} />}
       {renameDuplicate && (
         <div className={css.renameError} role="alert">{t('conflict.named', { name: renameTrimmed })}</div>
       )}
@@ -116,10 +125,12 @@ export function WorkspaceDialogs({ request, workspaces, renameWorkspace, deleteW
       open={deleteTarget !== null}
       onClose={closeDelete}
       closeLabel={t('close')}
-      title={t('delete.workspace')}
+      title={deleteLabel}
       {...deleteTarget === null
         ? {}
-        : { description: t('delete.desc', { name: deleteTarget.displayTitle }) }}
+        : { description: desktop
+          ? t('delete.project.desc', { name: deleteTarget.displayTitle })
+          : t('delete.desc', { name: deleteTarget.displayTitle }) }}
       footer={(
         <>
           <Button variant="outline" disabled={deleting} onClick={closeDelete}>{t('cancel')}</Button>
@@ -129,13 +140,47 @@ export function WorkspaceDialogs({ request, workspaces, renameWorkspace, deleteW
             disabled={deleting}
             onClick={confirmDelete}
           >
-            {t('delete.workspace')}
+            {deleteLabel}
           </Button>
         </>
       )}
     >
+      {deleteTarget && projectPath && desktop && <p className={css.deleteStatus}>{projectPath}</p>}
       {deleting && <div className={css.deleteStatus} role="status">{t('delete.pending')}</div>}
       {deleteError !== null && <div className={css.renameError} role="alert">{deleteError}</div>}
     </Modal>
   </>
+}
+
+type FolderStatus = 'available' | 'missing' | 'unavailable'
+
+function ProjectFolder({ path, t }: { path: string; t: Props['t'] }) {
+  const picker = (window as Window & { __DSH_DIRECTORY_PICKER__?: {
+    status?(path: string): Promise<FolderStatus>
+  } }).__DSH_DIRECTORY_PICKER__
+  const [status, setStatus] = useState<FolderStatus>()
+  const [checking, setChecking] = useState(false)
+  const [revision, recheck] = useState(0)
+  useEffect(() => {
+    if (!picker?.status) return
+    let active = true
+    setChecking(true)
+    void picker.status(path).then(value => {
+      if (active) setStatus(value)
+    }, () => {
+      if (active) setStatus('unavailable')
+    }).finally(() => { if (active) setChecking(false) })
+    return () => { active = false }
+  }, [path, picker, revision])
+  const folder = path.split(/[/\\]/).filter(Boolean).at(-1) ?? path
+  return <section className={css.projectFolder} aria-label={t('edit.project.folder')}>
+    <strong>{folder}</strong>
+    <code>{path}</code>
+    {status && <div role="status">
+      {t(status === 'available' ? 'edit.project.folderAvailable'
+        : status === 'missing' ? 'edit.project.folderMissing' : 'edit.project.folderUnavailable')}
+    </div>}
+    {picker?.status && <Button variant="outline" disabled={checking}
+      onClick={() => recheck(value => value + 1)}>{t('edit.project.checkFolder')}</Button>}
+  </section>
 }

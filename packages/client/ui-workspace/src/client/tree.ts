@@ -54,6 +54,7 @@ export interface SessionNode {
   runningSubagentCount: number
   /** Finished running while not selected and not yet opened (the green "done" reminder dot). */
   completed: boolean
+  marketSettlementUnread?: boolean
   /** In the registry-global pin set: leads its section, reorderable only among pinned rows. */
   pinned: boolean
   /** In the registry-global archive set: shown grayed in place and not openable. */
@@ -81,6 +82,8 @@ export interface GroupNode {
   expanded: boolean
   /** The group contains the selected session (active folder tint; supplied here so the renderer never scans). */
   containsCurrent: boolean
+  marketSettlementUnread?: boolean
+  completionUnread?: boolean
   /** Visible session rows (empty while the group is folded). */
   sessions: readonly SessionNode[]
 }
@@ -97,6 +100,7 @@ export interface SearchResultNode {
   runningSubagentCount: number
   /** Finished running while not selected and not yet opened (the green "done" reminder dot). */
   completed: boolean
+  marketSettlementUnread?: boolean
   /** In the registry-global archive set: shown grayed and not openable. */
   archived: boolean
   snippet?: string
@@ -113,6 +117,10 @@ export interface TreeView {
   expandedGroups: readonly string[]
   /** Browser-local order for Sessions without a backing Workspace account. */
   ungroupedOrder?: readonly string[]
+  /** The desktop keeps its ordinary-chat entry visible in an empty account. */
+  keepUngrouped?: boolean
+  /** Render pinned conversations in a separate sidebar group. */
+  separatePinned?: boolean
 }
 
 interface Group {
@@ -255,6 +263,8 @@ export interface SessionRowState {
   archivedSessionIds: readonly SessionId[]
   /** Archived-row visibility choice applied to lists and search alike. */
   archivedFilter: ArchivedFilter
+  /** Desktop opens a draft in the composer before it earns a sidebar row. */
+  hideDraftRows?: boolean
 }
 
 /**
@@ -328,8 +338,10 @@ function groupByWorkspace(
   archived: ReadonlySet<SessionId>,
   archivedFilter: ArchivedFilter,
   ungroupedOrder: readonly string[] | undefined,
+  hideDraftRows: boolean | undefined,
+  keepUngrouped: boolean | undefined,
 ): Group[] {
-  const current = mainSessionId(list)
+  const current = hideDraftRows ? undefined : mainSessionId(list)
   const groups: Group[] = []
   const accounted = new Set<SessionId>()
   for (const workspace of workspaces) {
@@ -353,7 +365,7 @@ function groupByWorkspace(
     .map(id => list.byId[id])
     .filter((s): s is SessionSummary =>
       s !== undefined && !accounted.has(s.id) && sessionVisible(s, current, archived, archivedFilter))
-  if (stray.length > 0) {
+  if (stray.length > 0 || keepUngrouped) {
     groups.push(buildGroup(
       UNGROUPED_KEY,
       undefined,
@@ -401,6 +413,7 @@ function sessionNode(
     running: status?.running ?? s.running,
     runningSubagentCount: runningChildCount(list, s.id, statuses),
     completed: status?.completionUnread === true,
+    ...(!archived.has(s.id) && status?.marketSettlementUnread ? { marketSettlementUnread: true } : {}),
     pinned: !archived.has(s.id) && pinned.has(s.id),
     archived: archived.has(s.id),
     updatedAt: s.updatedAt,
@@ -440,19 +453,27 @@ export function deriveGroups(
     ? undefined
     : owningGroupKey(workspaces, current)
   const groups: GroupNode[] = []
-  for (const g of groupByWorkspace(list, workspaces, archived, rowState.archivedFilter, view.ungroupedOrder)) {
+  for (const g of groupByWorkspace(list, workspaces, archived, rowState.archivedFilter,
+    view.ungroupedOrder, rowState.hideDraftRows, view.keepUngrouped)) {
     const expanded = expandedGroups.has(g.key)
+    const sessions = view.separatePinned
+      ? g.sessions.filter(session => !pinned.has(session.id) || archived.has(session.id))
+      : g.sessions
+    const unread = sessions.filter(session => !archived.has(session.id))
     groups.push({
       key: g.key,
       workspaceId: g.workspaceId,
       cwd: g.cwd,
       createdAt: g.createdAt,
       label: g.label,
-      sessionCount: g.sessions.length,
+      sessionCount: sessions.length,
       expanded,
       containsCurrent: g.key === currentGroup,
+      ...(unread.some(session => statuses.get(session.id)?.marketSettlementUnread)
+        ? { marketSettlementUnread: true } : {}),
+      ...(unread.some(session => statuses.get(session.id)?.completionUnread) ? { completionUnread: true } : {}),
       sessions: expanded
-        ? sectionMembers(g.sessions, pinned, archived)
+        ? sectionMembers(sessions, pinned, archived)
           .map(session => sessionNode(session, list, statuses, pinned, archived))
         : [],
     })
@@ -506,7 +527,7 @@ export function deriveFlat(
 ): SessionNode[] {
   const archived = new Set(rowState.archivedSessionIds)
   const pinned = new Set(rowState.pinnedSessionIds)
-  const current = mainSessionId(list)
+  const current = rowState.hideDraftRows ? undefined : mainSessionId(list)
   const members = sessionIds.flatMap((id) => {
     const session = list.byId[id]
     return session !== undefined && sessionVisible(session, current, archived, rowState.archivedFilter)
@@ -605,6 +626,7 @@ export function deriveSearchResults(
           ? {}
           : { pendingInteraction }),
         completed: status?.completionUnread === true,
+        ...(!archived.has(summary.id) && status?.marketSettlementUnread ? { marketSettlementUnread: true } : {}),
         archived: archived.has(summary.id),
         ...match === undefined ? {} : { snippet: match.snippet },
       }

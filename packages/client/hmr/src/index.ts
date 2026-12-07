@@ -12,7 +12,7 @@ import type { ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 // Type imports carry the clientModules/webServer Context merges.
-import type { ClientArtifactBaseline } from '@deepseek-ai/dsh-client-modules'
+import type { ClientArtifactBaseline, ClientGraphChange } from '@deepseek-ai/dsh-client-modules'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { PluginsEventFrame } from './events.ts'
 import { EVENTS_ENDPOINT } from './events.ts'
@@ -30,10 +30,13 @@ export const inject = ['clientModules', 'webServer']
 export interface Config {
   /** Bundle stat-poll interval in milliseconds (default 500, the build-side watcher's polling default). */
   pollIntervalMs?: number
+  /** Apply on-disk rebuilds to already open pages; new pages always load the latest graph. */
+  reloadOpenPagesOnRebuild?: boolean
 }
 
 export const Config: z<Config> = z.object({
   pollIntervalMs: z.number().step(1).min(1).default(500),
+  reloadOpenPagesOnRebuild: z.boolean().default(true),
 })
 
 /** Serialize one frame as an SSE data line. */
@@ -158,7 +161,8 @@ export function apply(ctx: Context, config: Config): void {
   // --- /plugins/events SSE channel ----------------------------------------
   const connections = new Set<ServerResponse>()
 
-  const publishGraph = (): void => {
+  const publishGraph = (change: ClientGraphChange): void => {
+    if (change === 'bundle-rebuild' && config.reloadOpenPagesOnRebuild === false) return
     const line = sseData({ type: 'graph', graph: ctx.clientModules.graph() })
     for (const res of connections) res.write(line)
   }
@@ -193,13 +197,15 @@ export function apply(ctx: Context, config: Config): void {
       },
     })
     const unsubscribeGraph = ctx.clientModules.onGraphChanged(publishGraph)
-    const unsubscribe = ctx.clientModules.onRebuilt((id, rev) => {
-      const line = sseData({ type: 'rebuilt', id, rev })
-      for (const res of connections) res.write(line)
-    })
+    const unsubscribe = config.reloadOpenPagesOnRebuild === false
+      ? undefined
+      : ctx.clientModules.onRebuilt((id, rev) => {
+        const line = sseData({ type: 'rebuilt', id, rev })
+        for (const res of connections) res.write(line)
+      })
     return () => {
       unsubscribeGraph()
-      unsubscribe()
+      unsubscribe?.()
       disposeRoute()
       for (const res of connections) res.destroy()
       connections.clear()

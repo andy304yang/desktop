@@ -30,6 +30,14 @@ it('localizes reveal failures and restores the description when progress clears'
   expect(view.queryByRole('status')).toBeNull()
 })
 
+it('keeps the filename and actions visible when the original file is unavailable', () => {
+  const p = props()
+  const view = render(<PresentedFileCard {...p} phase="fileUnavailable" t={makeTranslate(zh)} />)
+  expect(view.getByText('report.pdf')).toBeTruthy()
+  expect(view.getByRole('status').textContent).toContain(zh['presented.fileUnavailable'])
+  expect(view.getByRole('button', { name: 'Native file action' })).toBeTruthy()
+})
+
 
 it('shows the basename while retaining the full location for hover and actions', () => {
   const p = props()

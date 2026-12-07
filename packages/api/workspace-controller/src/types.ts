@@ -17,6 +17,8 @@ export type { DirectoryEntry, DirectoryListing } from '@deepseek-ai/dsh-host-dir
 /** One durable Workspace projected for browser consumers. */
 export interface WorkspaceView {
   readonly workspaceId: WorkspaceId
+  /** The registry identifies this Workspace as the ordinary-chat workspace. */
+  readonly isDefault?: true
   /** Canonical host directory path. */
   readonly path: string
   /** User-visible title. */
@@ -33,6 +35,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
   interface RemoteErrorDetailsMap {
     /** The requested directory cannot back a Workspace. */
     'workspace/invalid-path': { readonly path: string }
+    'workspace/path-overlap': { readonly workspaces: readonly Pick<WorkspaceView, 'workspaceId' | 'title' | 'path'>[] }
     /** Another Workspace already uses the requested name. */
     'workspace/name-conflict': { readonly name: string }
     /**
@@ -64,6 +67,10 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
 /** Existing directory requested for Workspace adoption. */
 export interface WorkspaceCreateRequest {
   readonly path: string
+  /** A desktop project is created with this title and requires an unused directory. */
+  readonly title?: string
+  /** Overlapping existing projects displayed in the user's folder confirmation. */
+  readonly confirmedOverlaps?: readonly WorkspaceId[]
 }
 
 /** Created or previously registered Workspace. */
@@ -86,6 +93,7 @@ export interface WorkspaceValue {
 /** Workspace registration deletion. */
 export interface WorkspaceDeleteRequest {
   readonly workspaceId: WorkspaceId
+  readonly removeConversations?: boolean
 }
 
 /** Receipt after one Workspace registration is deleted. */
@@ -114,12 +122,13 @@ export interface WorkspaceInsertSessionBeforeRequest {
 /** Session requested for archival from Workspace grouping surfaces. */
 export interface WorkspaceArchiveSessionRequest {
   readonly sessionId: SessionId
+  /** Desktop removal hides its history permanently and stops work in the conversation. */
+  readonly removeConversation?: boolean
   /**
    * Stop the Session's running work — its turn, subagent descendants, owned
    * background jobs, and active schedules — instead of refusing the archive
-   * as `workspace/session-active`. The stops are requested before the
-   * archive write and are not awaited; the response arrives once the archive
-   * set is durable.
+   * as `workspace/session-active`. After the archive set is durable, the
+   * controller awaits the callbacks that request the stops.
    */
   readonly stopActivity?: boolean
 }

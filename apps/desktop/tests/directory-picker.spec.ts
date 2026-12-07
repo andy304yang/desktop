@@ -1,12 +1,16 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { BrowserWindow, IpcMainInvokeEvent, OpenDialogReturnValue } from 'electron'
+import { mkdtemp, mkdir, realpath, rename, rm, symlink } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { DESKTOP_IPC } from '../src/ipc.ts'
 
 const electron = vi.hoisted(() => ({
-  handle: vi.fn<(channel: string, handler: (event: IpcMainInvokeEvent) => Promise<string | null>) => void>(),
+  handle: vi.fn<(channel: string, handler: (event: IpcMainInvokeEvent, ...args: unknown[]) => Promise<string | null>) => void>(),
+  getPath: vi.fn<() => string>(),
   showOpenDialog: vi.fn<(window: BrowserWindow, options: unknown) => Promise<OpenDialogReturnValue>>(),
 }))
-vi.mock('electron', () => ({ ipcMain: { handle: electron.handle }, dialog: electron }))
+vi.mock('electron', () => ({ ipcMain: { handle: electron.handle }, dialog: electron, app: { getPath: electron.getPath } }))
 const { installDesktopDirectoryPicker } = await import('../src/directory-picker.ts')
 
 beforeEach(() => { vi.resetAllMocks() })
@@ -26,10 +30,42 @@ function fixture() {
   expect(electron.handle.mock.calls[0]?.[0]).toBe(DESKTOP_IPC.directoryPick)
   const handler = electron.handle.mock.calls[0]![1]
   const event = { sender: window.webContents, senderFrame: frame } as unknown as IpcMainInvokeEvent
-  return { window, frame, event, handler, detach: () => { current = undefined } }
+  const directoryStatus = electron.handle.mock.calls.find(([channel]) => channel === DESKTOP_IPC.directoryStatus)![1]
+  return { window, frame, event, handler, directoryStatus, detach: () => { current = undefined } }
 }
 
 describe('Desktop directory picker', () => {
+  it('plans a numeric suffix without creating anything and requires fresh confirmation if occupied', async () => {
+    const f = fixture()
+    const documents = await realpath(await mkdtemp(join(tmpdir(), 'sprix-project-plan-')))
+    onTestFinished(() => rm(documents, { recursive: true, force: true }))
+    electron.getPath.mockReturnValue(documents)
+    const plan = electron.handle.mock.calls.find(([channel]) => channel === DESKTOP_IPC.projectFolderPlan)![1]
+    const create = electron.handle.mock.calls.find(([channel]) => channel === DESKTOP_IPC.projectFolderCreate)![1]
+    const first = join(documents, 'SprixAI', 'Projects', 'Project')
+    const second = first + '1'
+    await expect(plan(f.event, 'Project')).resolves.toBe(first)
+    await expect(f.directoryStatus(f.event, first)).resolves.toBe('missing')
+    await expect(create(f.event, 'Project', first)).resolves.toBe(first)
+    await expect(create(f.event, 'Project', first)).rejects.toThrow('重新确认')
+    await expect(plan(f.event, 'Project')).resolves.toBe(second)
+    await expect(create(f.event, 'Project', second)).resolves.toBe(second)
+    await expect(plan(f.event, '../escape')).rejects.toThrow('无法用作文件夹名')
+  })
+  it('checks the original folder without following a replacement link', async () => {
+    const f = fixture()
+    const base = await realpath(await mkdtemp(join(tmpdir(), 'sprix-folder-check-')))
+    onTestFinished(() => rm(base, { recursive: true, force: true }))
+    const original = join(base, 'project')
+    const moved = join(base, 'moved')
+    await mkdir(original)
+    await expect(f.directoryStatus(f.event, original)).resolves.toBe('available')
+    await rename(original, moved)
+    await expect(f.directoryStatus(f.event, original)).resolves.toBe('missing')
+    await symlink(moved, original, 'junction')
+    await expect(f.directoryStatus(f.event, original)).resolves.toBe('missing')
+    await expect(f.directoryStatus({ ...f.event, senderFrame: {} } as IpcMainInvokeEvent, original)).rejects.toThrow('unowned renderer')
+  })
   it('restores and focuses the parent window and shares an unanswered dialog', async () => {
     const f = fixture()
     f.window.isMinimized.mockReturnValue(true)

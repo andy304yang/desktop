@@ -1,7 +1,8 @@
 /** The registered patch capability shares native/PTC values and preserves known partial effects. */
-import { chmod, mkdir, symlink } from 'node:fs/promises'
+import { chmod, mkdir, rename, symlink } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
+import type { ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
 import { createScope, type Scope } from '@deepseek-ai/dsh-scope'
 import { expect, it, vi } from 'vitest'
 import { FsError } from '@deepseek-ai/dsh-fs'
@@ -18,6 +19,77 @@ type Fixture = Awaited<ReturnType<typeof setup>>
 function call(t: Fixture, text: string) {
   return executeToolFixture(t.ctx, { ...t.exec, arguments: { input: text } })
 }
+
+function requestPatchApproval(t: Fixture, input: string) {
+  return executeToolFixture(t.ctx, {
+    ...t.exec,
+    arguments: { input, sandbox_permissions: 'workspace-write', justification: '批量更新项目文件' },
+  })
+}
+
+it('shows the resolved operation list and applies the exact approved batch once', async () => {
+  const t = await setup({ mode: 'read-only' })
+  await t.file('edit.txt', 'old\n')
+  await t.file('gone.txt', 'old\n')
+  await t.file('source.txt', 'old\n')
+  const approve = vi.fn(async (_request: ApprovalRequest) => 'allowed-once' as const)
+  t.ctx.provide('approval', { request: approve } as never)
+  const result = await requestPatchApproval(t, patch(
+    add('created.txt'), update('edit.txt'), remove('gone.txt'), move('source.txt', 'destination.txt'),
+  ))
+  expect(result.isError, result.error?.message).toBe(false)
+  expect(approve).toHaveBeenCalledOnce()
+  const display = approve.mock.calls[0]![0].displayReason?.zh
+  expect(display?.split('\n').slice(1)).toEqual([
+    `创建或覆盖 ${JSON.stringify(resolve(t.workspace, 'created.txt'))}`,
+    `编辑 ${JSON.stringify(resolve(t.workspace, 'edit.txt'))}`,
+    `删除 ${JSON.stringify(resolve(t.workspace, 'gone.txt'))}`,
+    `移动并编辑 ${JSON.stringify(resolve(t.workspace, 'source.txt'))} → ${JSON.stringify(resolve(t.workspace, 'destination.txt'))}`,
+  ])
+  expect(await t.bytes('created.txt')).toBe('new\n')
+  expect(await t.bytes('edit.txt')).toBe('new\n')
+  expect(await t.bytes('destination.txt')).toBe('new\n')
+  await expect(t.bytes('gone.txt')).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(t.bytes('source.txt')).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+it('refuses the entire approved patch if a later move destination is redirected during approval', async () => {
+  const t = await setup({ mode: 'read-only' })
+  const destination = resolve(t.workspace, 'reports')
+  const redirected = resolve(t.workspace, 'other')
+  await mkdir(destination)
+  await mkdir(redirected)
+  await t.file('source.txt', 'old\n')
+  const approve = vi.fn(async (_request: ApprovalRequest) => {
+    await rename(destination, destination + '-original')
+    await symlink(redirected, destination, process.platform === 'win32' ? 'junction' : 'dir')
+    return 'allowed-once' as const
+  })
+  t.ctx.provide('approval', { request: approve } as never)
+  const result = await requestPatchApproval(t, patch(add('first.txt'), move('source.txt', 'reports/out.txt')))
+  expect(approve).toHaveBeenCalledOnce()
+  const explanation = approve.mock.calls[0]![0].displayReason?.zh
+  expect(explanation).toContain(JSON.stringify(resolve(destination, 'out.txt')))
+  expect(explanation).not.toContain(JSON.stringify(resolve(redirected, 'out.txt')))
+  expect(result.error).toMatchObject({ info: { code: 'FS_STALE_VERSION' } })
+  expect(result.error?.message).toContain('No part of the patch was applied')
+  expect(await t.bytes('source.txt')).toBe('old\n')
+  for (const name of ['first.txt', 'reports-original/out.txt', 'other/out.txt']) {
+    await expect(t.bytes(name)).rejects.toMatchObject({ code: 'ENOENT' })
+  }
+})
+
+it('does not execute a rejected patch or request approval for an empty batch', async () => {
+  const t = await setup({ mode: 'read-only' })
+  const approve = vi.fn(async (_request: ApprovalRequest) => 'rejected' as const)
+  t.ctx.provide('approval', { request: approve } as never)
+  expect((await requestPatchApproval(t, patch())).isError).toBe(false)
+  expect(approve).not.toHaveBeenCalled()
+  const rejected = await requestPatchApproval(t, patch(add('first.txt'), add('second.txt')))
+  expect(rejected.error).toMatchObject({ info: { code: 'SANDBOX_ESCALATION_REJECTED' } })
+  expect(approve).toHaveBeenCalledOnce()
+  for (const name of ['first.txt', 'second.txt']) await expect(t.bytes(name)).rejects.toMatchObject({ code: 'ENOENT' })
+})
 
 it('omits patch registration and guidance when disabled', async () => {
   const t = await setup({ applyPatch: false })

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { contextMenuHook } from '@deepseek-ai/dsh-client-test-runtime'
-import { cleanup, fireEvent, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
@@ -57,6 +57,54 @@ describe('FileReference', () => {
     fireEvent.click(view.getAllByRole('button', { name: 'Close' }).at(-1)!)
     expect(view.queryByRole('dialog')).toBeNull()
     expect(view.getByRole('button', { name: 'a b.md' })).toBeTruthy()
+  })
+
+  it('keeps a missing desktop reference and opens its original path after the file returns', async () => {
+    const openFile = vi.fn()
+    const checkFile = vi.fn<NonNullable<Props['checkFile']>>()
+      .mockResolvedValueOnce('missing')
+      .mockResolvedValueOnce('available')
+    const view = render(<FileReference {...props(openFile)} checkFile={checkFile} />)
+    const chip = view.getByRole('button', { name: 'a b.md' })
+    expect(chip.getAttribute('title')).toBe('/workspace/docs/a b.md')
+    expect(checkFile).not.toHaveBeenCalled()
+    fireEvent.click(chip)
+    expect((await view.findByRole('dialog')).textContent).toContain('wasn’t found on this device')
+    expect(openFile).not.toHaveBeenCalled()
+    expect(checkFile.mock.calls[0]?.[0]).toBe('/workspace/docs/a b.md')
+    fireEvent.click(view.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(openFile).toHaveBeenCalledWith('/workspace/docs/a b.md'))
+    expect(view.queryByRole('dialog')).toBeNull()
+  })
+
+  it('ignores the result of a pending check when the user switches chats', async () => {
+    const result = Promise.withResolvers<'available'>()
+    const openFile = vi.fn()
+    const checkFile = vi.fn<NonNullable<Props['checkFile']>>(() => result.promise)
+    const input = props(openFile)
+    const view = render(<FileReference {...input} checkFile={checkFile} />)
+    fireEvent.click(view.getByRole('button', { name: 'a b.md' }))
+    view.rerender(<FileReference {...input} checkFile={checkFile} sessionId={SessionId('other')} />)
+    await act(async () => result.resolve('available'))
+    expect(checkFile.mock.calls[0]?.[1].aborted).toBe(true)
+    expect(openFile).not.toHaveBeenCalled()
+  })
+
+  it('opens the current composer picker from a missing reference and keeps the history chip', async () => {
+    const openFile = vi.fn()
+    const checkFile = vi.fn<NonNullable<Props['checkFile']>>().mockResolvedValue('missing')
+    const pickFiles = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
+    const view = render(<FileReference {...props(openFile)} checkFile={checkFile}
+      inputActions={{ pickFiles } as Props['inputActions']} />)
+    fireEvent.click(view.getByRole('button', { name: 'a b.md' }))
+    const addAgain = await view.findByRole('button', { name: 'Add file again' })
+    fireEvent.click(addAgain)
+    expect(view.getByRole('status').textContent).toContain('this draft right now')
+    fireEvent.click(addAgain)
+    expect(pickFiles).toHaveBeenCalledTimes(2)
+    expect(view.queryByRole('dialog')).toBeNull()
+    expect(view.getByRole('button', { name: 'a b.md' })).toBeTruthy()
+    expect(openFile).not.toHaveBeenCalled()
   })
 })
 

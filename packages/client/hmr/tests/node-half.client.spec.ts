@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ClientArtifactBaseline, ClientModuleRegistry, WebBootGraph } from '@deepseek-ai/dsh-client-modules'
+import type { ClientArtifactBaseline, ClientGraphChange, ClientModuleRegistry, WebBootGraph } from '@deepseek-ai/dsh-client-modules'
 import type { WebRoute, WebServer } from '@deepseek-ai/dsh-host-webserver'
 import { apply, Config, EVENTS_ENDPOINT, inject } from '../src/index.ts'
 
@@ -26,7 +26,10 @@ afterEach(() => { rmSync(dir, { recursive: true, force: true }) })
  * Structural (Pick+cast): the plugin only touches the read/notify surface;
  * the service class carries private scan state a literal need not reproduce.
  */
-type FakeHost = ClientModuleRegistry & { rebuiltCalls: string[]; fireGraphChanged(): void }
+type FakeHost = ClientModuleRegistry & {
+  rebuiltCalls: string[]
+  fireGraphChanged(change?: ClientGraphChange): void
+}
 interface FakeHostOptions {
   beforeGraphRead?: () => void
   rebuilt?: (id: string) => string | undefined
@@ -38,12 +41,12 @@ function artifactBaseline(path: string): ClientArtifactBaseline {
 }
 
 function fakeClientModuleHost(rows: Map<string, string>, options: FakeHostOptions = {}): FakeHost {
-  const graphListeners = new Set<() => void>()
+  const graphListeners = new Set<(change: ClientGraphChange) => void>()
   const rebuiltCalls: string[] = []
   const baselines = new Map([...rows].map(([id, path]) => [id, artifactBaseline(path)]))
   const fake: Pick<FakeHost, 'graph' | 'artifactBaseline' | 'rebuilt' | 'onRebuilt' | 'onGraphChanged' | 'rebuiltCalls' | 'fireGraphChanged'> = {
     rebuiltCalls,
-    fireGraphChanged: () => { for (const l of graphListeners) l() },
+    fireGraphChanged: (change = 'plugin-change') => { for (const l of graphListeners) l(change) },
     graph: (): WebBootGraph => {
       options.beforeGraphRead?.()
       return {
@@ -89,19 +92,57 @@ function fakeHttpServer(routes: WebRoute[]): WebServer {
   return fake as WebServer
 }
 
-async function mount(clientModuleHost: FakeHost, webServer: WebServer) {
+async function mount(clientModuleHost: FakeHost, webServer: WebServer, config: Config = {}) {
   const ctx = new Context()
   ctx.provide('clientModules', clientModuleHost)
   ctx.provide('webServer', webServer)
   const fiber = ctx.plugin(
     { inject: [...inject], Config, apply },
-    { pollIntervalMs: POLL_MS },
+    { pollIntervalMs: POLL_MS, ...config },
   )
   await fiber.await()
   return fiber
 }
 
 describe('hmr node half', () => {
+  it('defers disk rebuilds for open desktop pages while sending the latest graph to new pages', async () => {
+    const bundle = join(dir, 'a.js')
+    writeFileSync(bundle, 'v1')
+    const rows = new Map([['pkg-a', bundle]])
+    const host = fakeClientModuleHost(rows)
+    const rebuiltSubscription = vi.spyOn(host, 'onRebuilt')
+    const graph = host.graph.bind(host)
+    let revision = 'original'
+    vi.spyOn(host, 'graph').mockImplementation(() => ({ ...graph(), rev: revision }))
+    const routes: WebRoute[] = []
+    const fiber = await mount(host, fakeHttpServer(routes), { reloadOpenPagesOnRebuild: false })
+    const connect = async () => {
+      const lines: string[] = []
+      const response = Object.assign(new EventEmitter(), {
+        writeHead: vi.fn(), write: (line: string) => { lines.push(line) }, destroy: vi.fn(),
+      })
+      await routes[0]!.handler({ method: 'GET' } as IncomingMessage, response as unknown as ServerResponse)
+      return lines
+    }
+    try {
+      const open = await connect()
+      expect(open[1]).toContain('original')
+      expect(rebuiltSubscription).not.toHaveBeenCalled()
+      revision = 'rebuilt-on-disk'
+      host.fireGraphChanged('bundle-rebuild')
+      expect(open).toHaveLength(2)
+      const reopened = await connect()
+      expect(reopened[1]).toContain('rebuilt-on-disk')
+      rows.set('enabled-plugin', bundle)
+      revision = 'plugin-enabled'
+      host.fireGraphChanged()
+      expect(open[2]).toContain('enabled-plugin')
+      expect(reopened[2]).toBe(open[2])
+    } finally {
+      await fiber.dispose()
+    }
+  })
+
   it('watches graph bundles, ignores map-only changes, and unwatches on dispose', async () => {
     const bundle = join(dir, 'a.js')
     writeFileSync(bundle, 'v1')

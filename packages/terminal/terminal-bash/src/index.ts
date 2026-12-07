@@ -12,6 +12,7 @@ import { TerminalBackendCleanupError, TerminalError } from '@deepseek-ai/dsh-ter
 import type { TerminalBackend, TerminalBackendSpawnSpec, TerminalSendOperation } from '@deepseek-ai/dsh-terminal'
 import { SubprocessError } from '@deepseek-ai/dsh-subprocess'
 import type { SubprocessTerminalHandle, SubprocessTerminalSpawnSpec } from '@deepseek-ai/dsh-subprocess'
+import { terminalSandboxPolicy } from '@deepseek-ai/dsh-sandbox'
 import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { ENCODING_PREAMBLE } from '@deepseek-ai/dsh-pwsh-local'
@@ -108,7 +109,7 @@ async function spawnArgv(ctx: Context, config: ResolvedConfig, policy: SandboxEx
     throw new TerminalError(`terminal-bash: sandbox mode "${policy.mode}" requires a ctx.sandbox provider in the execution world`, 'NO_SANDBOX')
   }
   // Re-state the discriminant because object spread does not preserve its narrowed type.
-  return (await sandbox.confine(argv, { ...policy, mode: policy.mode }, signal)).argv
+  return (await sandbox.confine(argv, terminalSandboxPolicy(ctx, { ...policy, mode: policy.mode }), signal)).argv
 }
 
 // TODO(pty-initialize-race-home): Fold this outer abort race into

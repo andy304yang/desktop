@@ -21,7 +21,7 @@ import {
   AnimatedRows, HoverCardGroup, IconArchiveCheckOutlineRegular, IconArchiveOffOutlineRegular, IconArchiveOutlineRegular,
   IconChevronsUpDownOutlineRegular, IconClockOutlineRegular, IconCloseFillRegular,
   IconFlatListOutlineRegular, IconFolderCloseRegular, IconProjectAddOutlineRegular,
-  IconQueueOutlineRegular, IconSearchOutlineRegular, IconSlidersTwoOutlineRegular,
+  IconQueueOutlineRegular, IconSearchOutlineRegular, IconSlidersTwoOutlineRegular, IconTriangleRightFillRegular,
   IconWorkspaceTreeOutlineRegular, Menu, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type {
@@ -37,8 +37,9 @@ import {
   deriveFlat, deriveGroups, deriveSearchResults, orderByRecency, owningGroupKey, owningParentFolder,
   pinCurrentBlank, reconcileManualOrder, sessionMemberIds, UNGROUPED_KEY,
 } from '../tree.ts'
-import { ProjectRowItem, SearchResultItem, SessionNodeItem } from './Rows.tsx'
+import { ProjectRowItem, SearchResultItem, SessionNodeItem, UnreadDot } from './Rows.tsx'
 import { FLAT_SESSION_ORDER_KEY, type SessionGroupBy } from '../stores.ts'
+import { isSprixDesktop } from '../sprix-desktop.ts'
 import { WorkspacePickFlow } from '../WorkspacePicker.tsx'
 import css from './WorkspaceBrowser.module.css'
 
@@ -55,6 +56,7 @@ const SEARCH_QUERY_MAX_CODE_UNITS = 500
 const SESSION_WATERMARK_BASE = 5
 /** Highest watermark that attention-bearing Sessions raise automatically; Show more and search reveals may exceed it. */
 const SESSION_WATERMARK_AUTO_MAX = 50
+const SPRIX_PROJECTS_KEY = 'sprix:projects'
 
 /** Show the blank row plus the first `watermark` non-blank rows, in list order. */
 function watermarkRows(sessions: readonly SessionNode[], watermark: number): {
@@ -78,15 +80,16 @@ function requiredWatermark(
   sessions: readonly SessionNode[],
   current: SessionId | undefined,
   revealSessionId: SessionId | undefined,
+  followsActivity: boolean,
 ): number {
   let index = 0
   let required = 0
   for (const session of sessions) {
     if (session.blank) continue
     index += 1
-    const attention = index <= SESSION_WATERMARK_AUTO_MAX && (
+    const attention = followsActivity && index <= SESSION_WATERMARK_AUTO_MAX && (
       session.running || session.runningSubagentCount > 0 || session.pendingInteraction !== undefined
-      || session.completed || session.id === current
+      || session.completed || session.marketSettlementUnread || session.id === current
     )
     if (attention || session.id === revealSessionId) required = index
   }
@@ -145,7 +148,7 @@ function ViewOptionsMenu({ groupBy, orderBy, archivedFilter, showArchiveFilters,
   archivedFilter: ArchivedFilter
   showArchiveFilters: boolean
   onGroupPick: (mode: SessionGroupBy) => void
-  onOrderPick: (mode: SessionOrderBy) => void
+  onOrderPick: ((mode: SessionOrderBy) => void) | undefined
   onArchivedFilterPick: (filter: ArchivedFilter) => void
   t: WorkspaceBrowserProps['t']
 }) {
@@ -158,11 +161,13 @@ function ViewOptionsMenu({ groupBy, orderBy, archivedFilter, showArchiveFilters,
         { type: 'label' as const, id: 'group-by', text: t('groupBy.label') },
         { id: 'workspace', label: t('groupBy.workspace'), icon: <IconFolderCloseRegular /> },
         { id: 'workspace-tree', label: t('groupBy.workspaceTree'), icon: <IconWorkspaceTreeOutlineRegular /> },
-        { id: 'flat', label: t('groupBy.flat'), icon: <IconFlatListOutlineRegular /> },
-        { type: 'separator' as const, id: 'order-by-separator' },
-        { type: 'label' as const, id: 'order-by', text: t('orderBy.label') },
-        { id: 'manual', label: t('orderBy.manual'), icon: <IconChevronsUpDownOutlineRegular /> },
-        { id: 'updated', label: t('orderBy.updated'), icon: <IconClockOutlineRegular /> },
+        ...isSprixDesktop() ? [] : [{ id: 'flat', label: t('groupBy.flat'), icon: <IconFlatListOutlineRegular /> }],
+        ...onOrderPick === undefined ? [] : [
+          { type: 'separator' as const, id: 'order-by-separator' },
+          { type: 'label' as const, id: 'order-by', text: t('orderBy.label') },
+          { id: 'manual', label: t('orderBy.manual'), icon: <IconChevronsUpDownOutlineRegular /> },
+          { id: 'updated', label: t('orderBy.updated'), icon: <IconClockOutlineRegular /> },
+        ],
         ...showArchiveFilters ? [
           { type: 'separator' as const, id: 'archived-filter-separator' },
           { type: 'label' as const, id: 'filter-by', text: t('filterBy.label') },
@@ -173,12 +178,12 @@ function ViewOptionsMenu({ groupBy, orderBy, archivedFilter, showArchiveFilters,
       ]}
       selectedIds={[
         groupBy,
-        orderBy,
+        ...onOrderPick === undefined ? [] : [orderBy],
         ...showArchiveFilters ? [{ default: 'hide-archived', show: 'show-archived', only: 'only-archived' }[archivedFilter]] : [],
       ]}
       onSelect={(id) => {
         if (id === 'workspace' || id === 'workspace-tree' || id === 'flat') onGroupPick(id)
-        else if (id === 'manual' || id === 'updated') onOrderPick(id)
+        else if (id === 'manual' || id === 'updated') onOrderPick?.(id)
         else if (id === 'hide-archived') onArchivedFilterPick('default')
         else if (id === 'show-archived') onArchivedFilterPick('show')
         else if (id === 'only-archived') onArchivedFilterPick('only')
@@ -271,6 +276,8 @@ type SessionTreeProps = Pick<
   home?: string | undefined
   /** Workspaces in Host group order with browser-projected Session order. */
   workspaces: readonly WorkspaceView[]
+  pinnedProjectIds: readonly string[] | undefined
+  addProjectButton?: ReactNode
   /** Browser-projected order for Sessions outside every Workspace. */
   ungroupedSessionIds: readonly SessionId[]
   /** Whether the current Workspace stream has a complete Host baseline. */
@@ -315,7 +322,7 @@ function EmptySessions({ rowState, onLeaveArchivedOnly, t }: Pick<SessionTreePro
 
 /** The scrolling session tree; unmounting drops the sessions subscription and the session watermarks. */
 function SessionTree({
-  list, useSessionStatus, startSession, open, workspaces, ungroupedSessionIds,
+  list, useSessionStatus, startSession, open, workspaces, pinnedProjectIds, addProjectButton, ungroupedSessionIds,
   rowState, onLeaveArchivedOnly,
   workspaceReady, animationResetKey, usePanelInfo, useSessionAccess, useWorkspaceAccess,
   onSessionRenameRequest,
@@ -330,9 +337,16 @@ function SessionTree({
   const current = panelActive
     ? undefined
     : Object.values(list.byId).find(session => (session.retainedBy.mainView ?? 0) > 0)?.id
-  const revealGroup = revealSessionId === undefined || !workspaceReady
+  const desktop = isSprixDesktop()
+  const pinnedProjects = useMemo(() => new Set(desktop ? pinnedProjectIds : undefined), [desktop, pinnedProjectIds])
+  const pinnedRows = useMemo(() => desktop ? deriveFlat(
+    list, orderByRecency(rowState.pinnedSessionIds, list.byId), rowState, statuses,
+  ).filter(row => !row.archived) : [], [desktop, list, rowState, statuses])
+  const revealPinned = revealSessionId !== undefined && pinnedRows.some(row => row.id === revealSessionId)
+  const revealGroup = revealSessionId === undefined || revealPinned || !workspaceReady
     ? undefined
     : owningGroupKey(workspaces, revealSessionId)
+  const projectsExpanded = groupExpansion[SPRIX_PROJECTS_KEY] ?? true
   // Per-group raised watermarks; an absent key means the base watermark.
   const [storedWatermarks, setStoredWatermarks] = useState<Readonly<Record<string, number>>>({})
   // Advances on user-driven watermark changes so AnimatedRows settles them; automatic raises animate.
@@ -353,13 +367,14 @@ function SessionTree({
   }, [current, currentGroup, setGroupExpanded, groupExpansion])
   const parents = useMemo(() => {
     if (!nestWorkspaces) return new Map<string, WorkspaceId | undefined>()
-    const keysByPath = new Map(workspaces.map(workspace => [workspace.path, workspace.workspaceId]))
+    const keysByPath = new Map(workspaces.filter(workspace => !pinnedProjects.has(workspace.workspaceId))
+      .map(workspace => [workspace.path, workspace.workspaceId]))
     const paths = [...keysByPath.keys()]
     return new Map<string, WorkspaceId | undefined>(workspaces.map((workspace) => {
-      const path = owningParentFolder(workspace.path, paths)
+      const path = pinnedProjects.has(workspace.workspaceId) ? undefined : owningParentFolder(workspace.path, paths)
       return [workspace.workspaceId, path === undefined ? undefined : keysByPath.get(path)]
     }))
-  }, [nestWorkspaces, workspaces])
+  }, [nestWorkspaces, pinnedProjects, workspaces])
   const currentAncestors = useMemo(() => {
     const keys = new Set<string>()
     for (let key = currentGroup === undefined ? undefined : parents.get(currentGroup); key !== undefined; key = parents.get(key)) {
@@ -370,26 +385,31 @@ function SessionTree({
   const expandedGroups = useMemo(() => {
     const ancestorKeys = new Set<string | undefined>(parents.values())
     return [...workspaces.map(workspace => workspace.workspaceId), UNGROUPED_KEY]
-      .filter(key => groupExpansion[key] ?? ancestorKeys.has(key))
-  }, [groupExpansion, parents, workspaces])
+      .filter(key => groupExpansion[key] ?? ((desktop && key === UNGROUPED_KEY) || ancestorKeys.has(key)))
+  }, [desktop, groupExpansion, parents, workspaces])
   const groups = useMemo(
     () => deriveGroups(list, workspaces, rowState, statuses, {
       expandedGroups,
       ungroupedOrder: ungroupedSessionIds,
+      keepUngrouped: desktop,
+      separatePinned: desktop,
     }),
-    [list, workspaces, rowState, statuses, expandedGroups, ungroupedSessionIds],
+    [desktop, list, workspaces, rowState, statuses, expandedGroups, ungroupedSessionIds],
   )
   useEffect(() => {
+    if (desktop && !projectsExpanded && revealGroup !== undefined
+      && revealGroup !== UNGROUPED_KEY && !pinnedProjects.has(revealGroup)) setGroupExpanded(SPRIX_PROJECTS_KEY, true)
     for (let key = revealGroup; key !== undefined; key = parents.get(key)) {
       if (groupExpansion[key] === false || (key === revealGroup && groupExpansion[key] !== true)) {
         setGroupExpanded(key, true)
       }
     }
-  }, [groupExpansion, parents, revealGroup, setGroupExpanded])
+  }, [desktop, groupExpansion, parents, pinnedProjects, projectsExpanded, revealGroup, setGroupExpanded])
   const baselines = new Map(groups.map(group => [group.key, Math.max(SESSION_WATERMARK_BASE, requiredWatermark(
     group.sessions,
     current,
     group.key === revealGroup ? revealSessionId : undefined,
+    !desktop || group.workspaceId === undefined,
   ))]))
   const foldedKeys = new Set(groups.filter(group => !group.expanded).map(group => group.key))
   const underFoldedAncestor = (key: string): boolean => {
@@ -438,7 +458,7 @@ function SessionTree({
     workspaceDropCommitted.current = true
     setWorkspaceDrag(null)
     const owner = parents.get(activeDrag.workspaceId)
-    const siblings = workspaces.filter(workspace => parents.get(workspace.workspaceId) === owner)
+    const siblings = workspaces.filter(workspace => !pinnedProjects.has(workspace.workspaceId) && parents.get(workspace.workspaceId) === owner)
     const rowIndex = siblings.findIndex(workspace => workspace.workspaceId === over.id)
     if (rowIndex === -1) return
     const anchor = over.half === 'before' ? over.id : siblings[rowIndex + 1]?.workspaceId
@@ -466,29 +486,52 @@ function SessionTree({
     }
     return children
   }, [groups, parents])
-  const rootGroups = childrenByParent.get(undefined) ?? []
+  const topLevelGroups = childrenByParent.get(undefined) ?? []
+  const rootGroups = topLevelGroups.filter(group => !pinnedProjects.has(group.key))
+  const pinnedProjectGroups = topLevelGroups.filter(group => pinnedProjects.has(group.key))
+  const unreadSettlementGroups = new Set<string>()
+  const unreadCompletionGroups = new Set<string>()
+  for (const group of groups) {
+    if (!group.marketSettlementUnread && !(desktop && group.completionUnread)) continue
+    for (let owner: string | undefined = group.key; owner !== undefined; owner = parents.get(owner)) {
+      if (group.marketSettlementUnread) unreadSettlementGroups.add(owner)
+      if (desktop && group.completionUnread) unreadCompletionGroups.add(owner)
+    }
+  }
   const workspaceDropAtListStart = rootGroups[0]?.workspaceId !== undefined
     && workspaceDrag?.over?.id === rootGroups[0].workspaceId
     && workspaceDrag.over.half === 'before'
 
   const rowKeys: string[] = groups.length === 0 ? ['empty'] : []
+  function renderChat(node: SessionNode, reveal: boolean, drag?: Parameters<typeof SessionNodeItem>[0]['drag']) {
+    return <SessionNodeItem key={node.id} node={node} currentId={current} now={now}
+      onOpen={open} onRenameRequest={onSessionRenameRequest} renderSlot={renderSlot}
+      renderFactorySlot={renderFactorySlot} useContextMenu={useContextMenu} useContextMenuTarget={useContextMenuTarget}
+      onReveal={reveal ? () => { onSessionRevealed(node.id) } : undefined}
+      drag={drag} home={home} useSessionAccess={useSessionAccess} t={t} />
+  }
   const renderGroup = (group: GroupNode, depth: number): ReactNode => {
     const workspaceId = group.workspaceId
+    const desktopProject = desktop && workspaceId !== undefined
     const children = childrenByParent.get(group.key) ?? []
-    const compatibleDrag = workspaceDrag !== null && parents.get(workspaceDrag.workspaceId) === parents.get(group.key)
+    const projectPinned = pinnedProjects.has(group.key)
+    const compatibleDrag = !projectPinned && workspaceDrag !== null && parents.get(workspaceDrag.workspaceId) === parents.get(group.key)
     const watermark = sessionWatermarks[group.key] ?? SESSION_WATERMARK_BASE
-    const collapsed = watermarkRows(group.sessions, baselines.get(group.key) ?? SESSION_WATERMARK_BASE)
+    const collapsed = watermarkRows(group.sessions, desktopProject ? SESSION_WATERMARK_BASE
+      : baselines.get(group.key) ?? SESSION_WATERMARK_BASE)
     const visible = watermarkRows(group.sessions, watermark)
     const sessionsExpanded = visible.hiddenCount === 0
     rowKeys.push(`workspace:${group.key}`)
     const childRows = group.expanded ? children.map(child => renderGroup(child, depth + 1)) : []
     const sessions = visible.rows
+    const hiddenUnread = desktopProject && group.sessions.slice(sessions.length)
+      .some(session => session.completed || session.marketSettlementUnread)
     for (const node of sessions) rowKeys.push(`session:${node.id}`)
     if (collapsed.hiddenCount > 0) rowKeys.push(`overflow:${group.key}`)
     const workspaceMarker = workspaceId !== undefined && workspaceDrag?.over?.id === workspaceId
       ? workspaceDrag.over.half
       : null
-    const workspaceDragProps = workspaceId === undefined ? undefined : {
+    const workspaceDragProps = workspaceId === undefined || projectPinned ? undefined : {
       start: () => {
         workspaceDropCommitted.current = false
         setWorkspaceDrag({ workspaceId, over: null })
@@ -556,10 +599,16 @@ function SessionTree({
       >
         <ProjectRowItem
           newShortcut={shortcuts.find(row => row.id === 'session.new')}
+          onStartOrdinary={desktop && workspaceId === undefined ? () => {
+            setGroupExpanded(group.key, true)
+            startSession(undefined, { ordinary: true })
+          } : undefined}
           group={group}
           renderFactorySlot={renderFactorySlot} useContextMenu={useContextMenu} useContextMenuTarget={useContextMenuTarget}
           useWorkspaceAccess={useWorkspaceAccess}
           containsCurrentDescendant={currentAncestors.has(group.key)}
+          collapsedSettlementUnread={!group.expanded && unreadSettlementGroups.has(group.key)}
+          collapsedCompletionUnread={!group.expanded && unreadCompletionGroups.has(group.key)}
           home={home}
           t={t}
           onToggle={() => {
@@ -608,26 +657,7 @@ function SessionTree({
               sessionDropCommitted.current = false
             },
           }
-          return (
-            <SessionNodeItem
-              key={node.id}
-              node={node}
-              currentId={current}
-              now={now}
-              onOpen={open}
-              onRenameRequest={onSessionRenameRequest}
-              renderSlot={renderSlot}
-              renderFactorySlot={renderFactorySlot} useContextMenu={useContextMenu}
-              useContextMenuTarget={useContextMenuTarget}
-              onReveal={node.id === revealSessionId && group.key === revealGroup
-                ? () => { onSessionRevealed(node.id) }
-                : undefined}
-              drag={dragProps}
-              home={home}
-              useSessionAccess={useSessionAccess}
-              t={t}
-            />
-          )
+          return renderChat(node, node.id === revealSessionId && group.key === revealGroup, dragProps)
         })}
         {collapsed.hiddenCount > 0 && (
           <button
@@ -642,21 +672,48 @@ function SessionTree({
               }
               setStoredWatermarks(marks => ({
                 ...marks,
-                [group.key]: visible.hiddenCount <= SESSION_WATERMARK_BASE ? Infinity : watermark + SESSION_WATERMARK_BASE,
+                [group.key]: desktopProject || visible.hiddenCount <= SESSION_WATERMARK_BASE ? Infinity : watermark + SESSION_WATERMARK_BASE,
               }))
               setWatermarkMotionKey(key => key + 1)
             }}
           >
             {sessionsExpanded
               ? t('sessions.collapse')
-              : t('sessions.expand', { n: visible.hiddenCount })}
+              : desktopProject ? '查看全部' : t('sessions.expand', { n: visible.hiddenCount })}
+            {hiddenUnread && <UnreadDot label="有新动态" />}
           </button>
         )}
       </div>
     )
   }
 
-  const groupRows = rootGroups.map(group => renderGroup(group, 0))
+  const hasPins = pinnedProjectGroups.length > 0 || pinnedRows.length > 0
+  if (hasPins) rowKeys.push('sprix:pinned', ...pinnedRows.map(node => `session:${node.id}`))
+  const pinnedGroup = hasPins && (
+    <div role="group" aria-label="置顶" className={css.groupSection}>
+      <div data-row-key="sprix:pinned" className={css.pinnedSectionLabel}>置顶</div>
+      {pinnedRows.map(node => renderChat(node, node.id === revealSessionId))}
+      {pinnedProjectGroups.map(group => renderGroup(group, 0))}
+    </div>
+  )
+  const projects = desktop ? rootGroups.filter(group => group.workspaceId !== undefined) : []
+  if (desktop) rowKeys.push(SPRIX_PROJECTS_KEY)
+  const projectRows = desktop && (
+    <div role="group" aria-label="项目" className={css.groupSection}>
+      <div data-row-key={SPRIX_PROJECTS_KEY} className={css.projectsHeader}>
+        <button type="button" className={css.projectsToggle}
+          aria-expanded={projectsExpanded} onClick={() => setGroupExpanded(SPRIX_PROJECTS_KEY, !projectsExpanded)}>
+          <IconTriangleRightFillRegular size={10} aria-hidden="true" />
+          项目
+          {!projectsExpanded && projects.some(group => unreadSettlementGroups.has(group.key) || unreadCompletionGroups.has(group.key))
+            && <UnreadDot label="有新动态" />}
+        </button>
+        {addProjectButton}
+      </div>
+      {projectsExpanded && projects.map(group => renderGroup(group, 0))}
+    </div>
+  )
+  const groupRows = rootGroups.filter(group => !desktop || group.workspaceId === undefined).map(group => renderGroup(group, 0))
   return (
     <HoverCardGroup className={clsx(css.treeBody, css.wide)}>
       {workspaceDropAtListStart && <span className={css.listTopDropIndicator} aria-hidden="true" />}
@@ -671,6 +728,8 @@ function SessionTree({
         {groups.length === 0 && (
           <EmptySessions rowState={rowState} onLeaveArchivedOnly={onLeaveArchivedOnly} t={t} />
         )}
+        {pinnedGroup}
+        {projectRows}
         {groupRows}
       </AnimatedRows>
     </HoverCardGroup>
@@ -935,15 +994,16 @@ export function WorkspaceBrowser({
   // Ordering remains live while the rail or search replaces the list body.
   const list = useSessions(state => state)
   const storedWorkspaces = useWorkspaces(state => state.items)
+  const desktop = isSprixDesktop()
   // The resolved name, not `t`, is the memo dependency: the bound seat keeps
   // its identity across a language switch.
   const defaultWorkspaceName = t('workspace.defaultName')
   const workspaces = useMemo(
-    () => storedWorkspaces.map(workspace => ({
+    () => storedWorkspaces.filter(workspace => !desktop || !workspace.isDefault).map(workspace => ({
       ...workspace,
       title: workspaceDisplayTitle(workspace.title, defaultWorkspaceName),
     })),
-    [storedWorkspaces, defaultWorkspaceName],
+    [desktop, storedWorkspaces, defaultWorkspaceName],
   )
   const workspacePhase = useWorkspaces(state => state.phase)
   const workspaceStreamState = useWorkspaces(state => state.state)
@@ -952,8 +1012,9 @@ export function WorkspaceBrowser({
   // Live occupancy of this surface's directory-flow hole (the same source the
   // flow reads): a composition without a picking affordance can add nothing.
   const directoryFlowAvailable = useDirectoryFlow(occupied => occupied)
-  const groupBy = useStore(s => s.groupBy)
-  const orderBy = useStore(s => s.orderBy)
+  const groupBy = useStore(s => desktop && s.groupBy === 'flat' ? 'workspace' : s.groupBy)
+  const pinnedProjectIds = useStore(s => s.pinnedProjectIds)
+  const orderBy = useStore(s => desktop ? 'updated' : s.orderBy)
   // Persisted view blobs written before the archived filter existed rehydrate
   // without the field; they read as the default hide-archived view.
   const savedArchiveFilter = useStore(s => s.archivedFilter ?? 'default')
@@ -986,8 +1047,8 @@ export function WorkspaceBrowser({
     [archivedSessionIds, pinnedSessionIds],
   )
   const rowState = useMemo<SessionRowState>(
-    () => ({ ...orderState, archivedFilter }),
-    [orderState, archivedFilter],
+    () => ({ ...orderState, archivedFilter, hideDraftRows: desktop }),
+    [orderState, archivedFilter, desktop],
   )
   const flatMemberIds = useMemo(() => sessionMemberIds(list), [list])
   const orderedWorkspaces = useMemo(() => workspaces.map((workspace) => {
@@ -1031,9 +1092,10 @@ export function WorkspaceBrowser({
     actions.retainAccountKeys([
       UNGROUPED_KEY,
       FLAT_SESSION_ORDER_KEY,
+      ...(desktop ? [SPRIX_PROJECTS_KEY] : []),
       ...workspaces.map(workspace => workspace.workspaceId),
     ])
-  }, [actions.retainAccountKeys, workspacePhase, workspaces])
+  }, [actions.retainAccountKeys, desktop, workspacePhase, workspaces])
   useEffect(() => {
     if (list.phase !== 'ready' || workspaceReady || orderBy !== 'manual' || currentBlank === undefined) return
     // A first prompt can end blank pinning before the Workspace baseline arrives.
@@ -1115,6 +1177,16 @@ export function WorkspaceBrowser({
   // states; the menu anchors on this button).
   const wsPickerOpen = shortcutState.addRequested
   const wsPlusRef = useRef<HTMLButtonElement>(null)
+  const addInProjectHeading = desktop && wide
+  const addLabel = addInProjectHeading ? '新建项目' : t('workspace.add')
+  const addWorkspaceButton = directoryFlowAvailable && (
+    <Tooltip label={addLabel} shortcutKeys={addShortcut?.keys} side="bottom" delayMs={500} portal>
+      <button ref={wsPlusRef} type="button" className={clsx(css.iconButton, addInProjectHeading && css.projectAdd)}
+        aria-label={addLabel} aria-keyshortcuts={addShortcut?.aria} onClick={requestAddWorkspace}>
+        <IconProjectAddOutlineRegular size={wide ? 16 : 18} />
+      </button>
+    </Tooltip>
+  )
   const workspaceActionRequest = useWorkspaceActionRequest(value => value)
 
   const openSearchResult = (sessionId: SessionId): void => {
@@ -1293,30 +1365,12 @@ export function WorkspaceBrowser({
               archivedFilter={archivedFilter}
               showArchiveFilters={showArchiveFilters}
               onGroupPick={actions.setGroupBy}
-              onOrderPick={(mode) => { actions.setOrderBy(mode, activeSessionOrders) }}
+              onOrderPick={desktop ? undefined : mode => { actions.setOrderBy(mode, activeSessionOrders) }}
               onArchivedFilterPick={actions.setArchivedFilter}
               t={t}
             />
           )}
-          {/* Adding is the button's one action, so a composition with no
-              picking affordance has nothing to offer here: the region hides the
-              button rather than leaving a dead one in the header. */}
-          {directoryFlowAvailable && (
-            <Tooltip label={t('workspace.add')} shortcutKeys={addShortcut?.keys} side="bottom" delayMs={500} portal>
-              <button
-                ref={wsPlusRef}
-                type="button"
-                className={css.iconButton}
-                aria-label={t('workspace.add')}
-                aria-keyshortcuts={addShortcut?.aria}
-                onClick={() => {
-                  requestAddWorkspace()
-                }}
-              >
-                <IconProjectAddOutlineRegular size={wide ? 16 : 18} />
-              </button>
-            </Tooltip>
-          )}
+          {!addInProjectHeading && addWorkspaceButton}
         </div>
         {/* Add flow + its error dialog (same package — direct composition). */}
         <WorkspacePickFlow
@@ -1413,6 +1467,8 @@ export function WorkspaceBrowser({
                 renderFactorySlot={renderFactorySlot} useContextMenu={useContextMenu}
                 useContextMenuTarget={useContextMenuTarget}
                 workspaces={orderedWorkspaces}
+                pinnedProjectIds={pinnedProjectIds}
+                addProjectButton={addInProjectHeading ? addWorkspaceButton : undefined}
                 ungroupedSessionIds={orderedUngroupedSessionIds}
                 workspaceReady={workspaceReady}
                 nestWorkspaces={groupBy === 'workspace-tree'}

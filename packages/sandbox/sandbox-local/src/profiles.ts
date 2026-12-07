@@ -5,7 +5,7 @@
  */
 
 import { grantArgs as landlockGrantArgs } from '@deepseek-ai/node-addon-system/landlock-run'
-import { workspaceWritableRoots, writableRoots } from '@deepseek-ai/dsh-sandbox'
+import { canonicalPath, workspaceWritableRoots, writableRoots } from '@deepseek-ai/dsh-sandbox'
 import type { SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
 
 /**
@@ -57,4 +57,32 @@ export function seatbeltProfileArgs(policy: SandboxPolicy): string[] {
     forms.push(`(allow file-write* ${roots.map(root => `(subpath ${sbplString(root)})`).join(' ')})`)
   }
   return ['-p', forms.join(' ')]
+}
+
+
+/** Read-only macOS and system-wide toolchain files used to launch ordinary shell commands. */
+const MAC_TERMINAL_RUNTIME_ROOTS = [
+  '/System/Library', '/System/Cryptexes/OS/usr/lib', '/bin', '/usr/bin', '/usr/lib', '/usr/libexec', '/usr/share', '/Library/Apple/System/Library',
+  '/Library/Developer/CommandLineTools', '/Library/Frameworks/Python.framework',
+  '/opt/homebrew/bin', '/opt/homebrew/Cellar', '/opt/homebrew/opt', '/opt/homebrew/lib', '/opt/homebrew/share',
+  '/usr/local/bin', '/usr/local/Cellar', '/usr/local/opt', '/usr/local/lib', '/usr/local/share',
+]
+
+/** Enforce file contents and network access on the command and all of its descendants. */
+export function desktopSeatbeltProfileArgs(policy: SandboxPolicy, temp: string | undefined): string[] {
+  const writable = workspaceWritableRoots(policy)
+  const scratch = temp === undefined ? [] : [temp]
+  const readable = [...new Set([...MAC_TERMINAL_RUNTIME_ROOTS.map(canonicalPath), policy.workspaceRoot, ...writable, ...scratch])]
+  const exactReads = [
+    '/', '/dev/null', '/dev/random', '/dev/urandom', '/dev/tty',
+    '/etc/ssl/openssl.cnf', '/opt/homebrew/etc/openssl@3/openssl.cnf', '/usr/local/etc/openssl@3/openssl.cnf',
+  ].map(path => `(literal ${sbplString(canonicalPath(path))})`)
+  const readFilters = [...exactReads, ...readable.map(path => `(subpath ${sbplString(path)})`)]
+  const writeFilters = ['(literal "/dev/null")', '(literal "/dev/tty")',
+    ...[...writable, ...scratch].map(path => `(subpath ${sbplString(path)})`)]
+  return ['-p', [
+    '(version 1)', '(allow default)', '(deny file-read-data)', '(deny file-write*)', '(deny network*)',
+    `(allow file-read-data ${readFilters.join(' ')})`,
+    `(allow file-write* ${writeFilters.join(' ')})`,
+  ].join(' ')]
 }

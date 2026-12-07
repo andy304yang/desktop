@@ -182,8 +182,28 @@ describe('desktop external plugin profile', () => {
     await expect(manager.applyRelease()).resolves.toBeUndefined()
     expect(readFileSync(join(manager.paths.profile, '.DS_Store'), 'utf8')).toBe('metadata')
     expect(readFileSync(join(manager.paths.profile, 'user-file'), 'utf8')).toBe('retain')
-    expect(readFileSync(join(manager.paths.profile, 'cordis.patch.yml'), 'utf8')).toContain('[]')
     expect(existsSync(join(manager.paths.profile, 'desktop-runtime-state.json'))).toBe(false)
+  })
+
+  it.each(['darwin', 'win32'])('initializes the desktop model defaults for %s', async (platform) => {
+    vi.stubGlobal('process', { ...process, platform })
+    try {
+      const { manager } = setup()
+      const path = join(manager.paths.profile, 'cordis.patch.yml')
+      await manager.applyRelease()
+      const patch = readFileSync(path, 'utf8')
+      if (platform === 'darwin') {
+        expect(patch).toContain("name: '@deepseek-ai/dsh-base/sprix-codex'")
+        expect(patch).toContain('provider: sprix-codex\n    model: gpt-6.2-sol')
+      } else {
+        expect(patch).toContain('[]')
+      }
+      writeFileSync(path, '# My own configuration\n[]\n')
+      await manager.applyRelease()
+      expect(readFileSync(path, 'utf8')).toBe('# My own configuration\n[]\n')
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('initializes and restarts offline without executing pnpm', async () => {

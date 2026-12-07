@@ -42,7 +42,7 @@ import type { DockIntents, DockMode, DockSurfaceProps, FloatRect, TabId, TabReco
 import { canSplit, dockPaneIds, DockLayout, findPaneContentTab } from '@deepseek-ai/dsh-client-ui-dockkit'
 import type { HalvesFit, LayoutState, PaneId } from '@deepseek-ai/dsh-client-ui-dockkit'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { GUIDE_KIND, pageAddress } from '../contract/seed.ts'
+import { GUIDE_KIND, pageAddress, preferredNewTab } from '../contract/seed.ts'
 import { dockLabels } from '../labels.ts'
 import type { SidebarRightFlash, SidebarRightOpenTabOptions } from '../service.ts'
 import type { SidebarRightTabDefinition } from '../tab-registry.ts'
@@ -97,8 +97,7 @@ export interface SidebarRightInjected {
    */
   readonly reportAutoFullscreen: (autoFullscreen: boolean) => void
   /**
-   * The navigation face's `openTab`, for the strip's add control: a new tab is
-   * the guide opened by kind, through the same path as every other open.
+   * The navigation face's `openTab`, for the strip's add control.
    */
   readonly openTab: (kind: string, options?: SidebarRightOpenTabOptions) => void
   /** Close through the resource owner's cleanup handler. */
@@ -165,19 +164,15 @@ function guideIn(layout: LayoutState, paneId: PaneId): TabId | undefined {
  * Build the kit's intent face for one session out of the store's actions.
  * @param sessionId - the session the seat draws; every action is bound to it.
  * @param actions - the seat's bound store actions.
- * @param openTab - the navigation face's `openTab`, which the strip's add control asks for a guide through.
+ * @param openTab - the navigation face's `openTab` for the strip's add control.
  * @returns the intents the kit reports gestures to.
  */
-export function intentsFor(sessionId: SessionId, actions: Store['actions'], openTab: PanelProps['openTab'], closeTab?: PanelProps['closeTab'], splitPane?: PanelProps['splitPane']): DockIntents {
+export function intentsFor(sessionId: SessionId, actions: Store['actions'], openTab: PanelProps['openTab'], closeTab?: PanelProps['closeTab'], splitPane?: PanelProps['splitPane'], newTabKind = GUIDE_KIND): DockIntents {
   return {
     focusTab: (tabId) => { actions.focusTab(sessionId, tabId) },
     focusPane: (paneId) => { actions.focusPane(sessionId, paneId) },
     splitPane: splitPane ?? ((paneId) => { actions.splitPane(sessionId, paneId) }),
-    // The guide is unique per pane: the control is drawn only while its pane
-    // holds none (`canAddTab` below) and asks for one there without regard to
-    // guides in other panes; the store settles the open on a guide the pane
-    // already holds, so the ask is idempotent all the same.
-    addTab: (paneId) => { openTab(GUIDE_KIND, { paneId, revealIfOpened: false }) },
+    addTab: paneId => { openTab(newTabKind, { paneId, revealIfOpened: false }) },
     closeTab: closeTab ?? ((tabId) => { actions.closeTab(sessionId, tabId) }),
     duplicateTab: (tabId) => { actions.duplicateTab(sessionId, tabId) },
     floatTab: (tabId, rect?: FloatRect) => { actions.floatTab(sessionId, tabId, rect) },
@@ -313,6 +308,7 @@ function SidebarPanel(panel: PanelProps & { width: number; panelRef: RefObject<H
   const { sessionId, surface, actions, t, openTab, width, reportRoom, fullscreen, panelRef } = panel
   const { expanded } = surface.layout
   const types = panel.useTabTypes(value => value)
+  const newTabKind = preferredNewTab(types)?.kind
   const flash = panel.useFlash(value => value)
   // Each request plays at most once, and only on screen: the request current
   // when the panel mounts, or one arriving while its Session is hidden, is
@@ -355,9 +351,9 @@ function SidebarPanel(panel: PanelProps & { width: number; panelRef: RefObject<H
           canSplit={canSplit(surface.layout) && dockPaneIds(surface.layout).length < 2}
           dropZones="horizontal"
           minPaneFraction={0.2}
-          canAddTab={paneId => guideIn(surface.layout, paneId) === undefined}
-          canCloseTab={tabId => canCloseTab(surface, tabId)}
-          intents={intentsFor(sessionId, actions, openTab, panel.closeTab, panel.splitPane)}
+          canAddTab={paneId => newTabKind !== undefined || guideIn(surface.layout, paneId) === undefined}
+          canCloseTab={tabId => canCloseTab(surface, tabId, newTabKind !== undefined)}
+          intents={intentsFor(sessionId, actions, openTab, panel.closeTab, panel.splitPane, newTabKind)}
           labels={dockLabels(t, panel.shortcuts.find(entry => entry.id === 'pane.split'), panel.shortcuts.find(entry => entry.id === 'page.close'))}
           renderTab={bodiesFor(panel)}
           renderTabTitle={titlesFor(panel)}

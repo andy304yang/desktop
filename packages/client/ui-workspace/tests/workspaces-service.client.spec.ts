@@ -286,7 +286,8 @@ function bench(options: BenchOptions = {}) {
   ctx.effect(() => locale.register('workspace', { en, zh }))
   ctx.provide('locale', locale)
   const requestDraftInitialization = vi.fn<SessionInputResolver['requestDraftInitialization']>(() => 'applied')
-  if (options.conversation !== false) ctx.provide('conversation', { input: { requestDraftInitialization } })
+  const requestWorkspaceDraft = vi.fn<SessionInputResolver['requestWorkspaceDraft']>(() => 'applied')
+  if (options.conversation !== false) ctx.provide('conversation', { input: { requestDraftInitialization, requestWorkspaceDraft } })
   const layout = new LayoutController({
     selectPanel: vi.fn(), retainMainPanels: vi.fn(),
     setSidebar: vi.fn(), toggleSidebar: vi.fn(), setViewportWidth: vi.fn(),
@@ -310,7 +311,7 @@ function bench(options: BenchOptions = {}) {
     view.actions,
     notify,
   )
-  return { ctx, directoryPicker, sessions, uiWorkspace, workspaces, layout, selectPanel, view, notify, requestDraftInitialization }
+  return { ctx, directoryPicker, sessions, uiWorkspace, workspaces, layout, selectPanel, view, notify, requestDraftInitialization, requestWorkspaceDraft }
 }
 
 function lastOpening(open: MockInstance<UiWorkspaceService['openWorkspace']>): Promise<void> {
@@ -744,6 +745,67 @@ describe('UiWorkspaceService', () => {
     await expect(b.uiWorkspace.openWorkspace(wid('a'))).rejects.toBe('rejected without an Error')
     expect(b.notify).toHaveBeenLastCalledWith({ kind: 'createFailed', message: 'rejected without an Error' })
     expect(b.notify).toHaveBeenCalledTimes(3)
+  })
+
+  it('selects the shared ordinary draft before a desktop project switch, while an explicit prompt has its own initializer', async () => {
+    vi.stubGlobal('sprixTestMarket', {})
+    try {
+      const b = bench({ sessions: sessionState([], 'pending'), workspaces: workspaceState([workspace('a'), workspace('b')]) })
+      await b.uiWorkspace.openWorkspace(wid('a'))
+      expect(b.requestWorkspaceDraft).toHaveBeenCalledWith(b.sessions.binding(sid('created-a')))
+      b.requestWorkspaceDraft.mockReturnValue('blocked')
+      await expect(b.uiWorkspace.openWorkspace(wid('b'))).rejects.toThrow()
+      expect(b.sessions.retained[0]?.reference.release).not.toHaveBeenCalled()
+      b.requestWorkspaceDraft.mockClear()
+      const open = vi.spyOn(b.uiWorkspace, 'openWorkspace')
+      b.uiWorkspace.startSession(wid('b'), { prompt: 'Separate request' })
+      await lastOpening(open)
+      expect(b.requestWorkspaceDraft).not.toHaveBeenCalled()
+      expect(b.requestDraftInitialization).toHaveBeenCalledWith(b.sessions.binding(sid('created-b')), { prompt: 'Separate request' })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it.each([
+    { fromRecent: false, visitOtherChat: false },
+    { fromRecent: true, visitOtherChat: false },
+    { fromRecent: false, visitOtherChat: true },
+  ])('restores the original draft after management ($fromRecent, $visitOtherChat)', async ({ fromRecent, visitOtherChat }) => {
+    vi.stubGlobal('sprixTestMarket', {})
+    try {
+      const projectDraft = summary('project-draft', { blank: true, cwd: '/w/project' })
+      const ordinaryDraft = summary('ordinary-draft', { blank: true, cwd: '/w/ordinary' })
+      const ordinaryChat = summary('ordinary-chat', { blank: false, cwd: '/w/ordinary' })
+      const created = sid('creator-draft')
+      const b = bench({
+        sessions: sessionState([projectDraft, ordinaryDraft, ordinaryChat], 'pending'),
+        workspaces: workspaceState([workspace('project', [projectDraft.id]),
+          { ...workspace('ordinary', [ordinaryDraft.id, ordinaryChat.id]), isDefault: true }]),
+        configureSessions: sessions => {
+          sessions.create.mockImplementation(async request => request.agentPreset === 'cordis' ? created : request.sessionId!)
+        },
+      })
+      await b.uiWorkspace.openWorkspace(wid('project'))
+      const open = vi.spyOn(b.uiWorkspace, 'openWorkspace')
+      b.uiWorkspace.startSession(undefined, { agentPreset: 'cordis', isolatedDraft: true, prompt: 'Create this plugin' })
+      await lastOpening(open)
+      expect(b.sessions.create).toHaveBeenLastCalledWith({ workspaceId: wid('ordinary'), agentPreset: 'cordis' })
+      expect(b.requestDraftInitialization).toHaveBeenCalledWith(b.sessions.binding(created), { prompt: 'Create this plugin' })
+      expect(b.requestWorkspaceDraft).toHaveBeenCalledOnce()
+
+      const olderBlank = summary('other-project-blank', { blank: true, cwd: '/w/project' })
+      b.sessions.list.set(sessionState([olderBlank, projectDraft, ordinaryDraft, ordinaryChat], 'pending'))
+      b.workspaces.list.set(workspaceState([workspace('project', [olderBlank.id, projectDraft.id]),
+        { ...workspace('ordinary', [ordinaryDraft.id, ordinaryChat.id]), isDefault: true }]))
+      if (visitOtherChat) b.uiWorkspace.openSession(ordinaryChat.id)
+      b.uiWorkspace.startSession(undefined, fromRecent ? { ordinary: true } : undefined)
+      await lastOpening(open)
+      expect(b.sessions.create).toHaveBeenLastCalledWith({ workspaceId: wid('project'), sessionId: projectDraft.id })
+      expect(b.requestWorkspaceDraft).toHaveBeenLastCalledWith(b.sessions.binding(projectDraft.id))
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('uses only an explicit Workspace or the recent-Workspace policy for new Sessions', async () => {

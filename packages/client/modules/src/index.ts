@@ -636,6 +636,8 @@ window.__ModuleLoader__={
   return rows
 }
 
+export type ClientGraphChange = 'plugin-change' | 'bundle-rebuild'
+
 /**
  * The web plugin table service: incremental `dsh.client` scan + wire composition
  * + bundle and package-asset route + index injection rows. Construction runs
@@ -654,7 +656,7 @@ export class ClientModuleRegistry extends Service {
   private readonly table = new Map<string, WebPluginRecord>()
   private readonly sources = new Map<string, ClientPackageSource>()
   private readonly rebuildListeners = new Set<(id: string, rev: string) => void>()
-  private readonly graphListeners = new Set<() => void>()
+  private readonly graphListeners = new Set<(change: ClientGraphChange) => void>()
   private readonly dirty = new Set<string>()
   private responses = new Map<string, LazyResponse>()
   private batchResponses = new Map<string, LazyResponse>()
@@ -792,7 +794,7 @@ export class ClientModuleRegistry extends Service {
         this.ctx.logger.error(error)
       }
     }
-    this.notifyGraphChanged()
+    this.notifyGraphChanged('bundle-rebuild')
     return rev
   }
 
@@ -810,10 +812,10 @@ export class ClientModuleRegistry extends Service {
   /**
    * Fires after any flush that recomposed the graph (row added/removed, or a
    * rebuilt rev change). Pull model: listeners re-read {@link graph}.
-   * @param listener - notified with no payload.
+   * @param listener - receives the reason for the graph change.
    * @returns the unsubscriber.
    */
-  onGraphChanged(listener: () => void): () => void {
+  onGraphChanged(listener: (change: ClientGraphChange) => void): () => void {
     this.graphListeners.add(listener)
     return () => { this.graphListeners.delete(listener) }
   }
@@ -876,12 +878,12 @@ export class ClientModuleRegistry extends Service {
     }
   }
 
-  private notifyGraphChanged(): void {
+  private notifyGraphChanged(change: ClientGraphChange = 'plugin-change'): void {
     for (const listener of this.graphListeners) {
       // A throwing subscriber must not skip later subscribers (or escape into
       // whatever triggered the flush — possibly an fs.watchFile callback).
       try {
-        listener()
+        listener(change)
       } catch (error) {
         this.ctx.logger.error(error)
       }

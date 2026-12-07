@@ -795,7 +795,7 @@ describe('workspace browser rows', () => {
         fireEvent.keyDown(document, { key: 'Tab' })
         fireEvent.focus(create)
       }
-      expect(screen.getByRole('tooltip').textContent).toBe('新会话')
+      expect(screen.getByRole('tooltip').textContent).toBe('新聊天')
       expect(screen.getByText('/projects/project')).toBeTruthy()
 
       if (trigger === 'hover') fireEvent.pointerLeave(create, { relatedTarget: row })
@@ -820,7 +820,7 @@ describe('workspace browser rows', () => {
       fireEvent.pointerEnter(row.parentElement as HTMLElement)
       fireEvent.pointerEnter(create)
       act(() => { vi.advanceTimersByTime(1000) })
-      expect(screen.getByRole('tooltip').textContent).toBe('新会话')
+      expect(screen.getByRole('tooltip').textContent).toBe('新聊天')
       expect(screen.getByText('/projects/project')).toBeTruthy()
 
       fireEvent.pointerLeave(create, { relatedTarget: row })
@@ -915,7 +915,7 @@ describe('workspace browser rows', () => {
       const wrapper = screen.getByRole('treeitem').parentElement as HTMLElement
       fireEvent.pointerEnter(wrapper)
       act(() => { vi.advanceTimersByTime(800) })
-      expect(screen.getAllByText('新会话').length).toBeGreaterThanOrEqual(2)
+      expect(screen.getAllByText('新聊天').length).toBeGreaterThanOrEqual(2)
       expect(screen.getByText('空闲')).toBeTruthy()
       expect(screen.queryByText('刚刚')).toBeNull()
       expect(screen.getByText('空闲').closest('[role="button"]')).toBeNull()
@@ -952,7 +952,7 @@ describe('workspace browser rows', () => {
 
     it('shows the directory on a blank New Session card', () => {
       hoverCard({ ...located, blank: true })
-      expect(screen.getAllByText('新会话')).toHaveLength(2)
+      expect(screen.getAllByText('新聊天')).toHaveLength(2)
       expect(screen.getByText('~/project')).toBeTruthy()
     })
   })
@@ -1330,7 +1330,7 @@ describe('workspace browser rows', () => {
     // A blank placeholder has no content to rename: double-click is inert.
     view.rerender(<SessionNodeItem node={{ ...node, blank: true }} currentId={undefined} now={0}
       onOpen={onOpen} onRenameRequest={onRenameRequest} t={t} />)
-    realDoubleClick(screen.getByText('新会话'))
+    realDoubleClick(screen.getByText('新聊天'))
     expect(onRenameRequest).toHaveBeenCalledOnce()
   })
 

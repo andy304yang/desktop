@@ -13,6 +13,7 @@ import { Client } from '@modelcontextprotocol/client'
 import type { Context } from '@deepseek-ai/cordis'
 import type { McpProbeFailure, McpProbeResult, McpProbeStage, McpProbeSuccess } from './types.ts'
 import { McpTemplateBinding } from './credentials.ts'
+import { mcpAuthorizationRequired } from './diagnostic.ts'
 import { McpGeneration } from './generation.ts'
 import type { Config } from './index.ts'
 
@@ -72,7 +73,7 @@ export async function probeServer(ctx: Context, config: Config, options: McpProb
   let result: McpProbeSuccess | McpProbeFailure
   try {
     const resolved = await generation.run(signal => binding.resolve(signal), remaining())
-    await generation.connect(resolved, remaining())
+    await generation.connect(resolved, remaining(), binding.desktop)
     const identity = client.getServerVersion()
     const serverInfo = identity === undefined ? undefined : { name: identity.name, version: identity.version }
     stage = 'list'
@@ -95,7 +96,8 @@ export async function probeServer(ctx: Context, config: Config, options: McpProb
     }
     result = { ok: true, ...serverInfo === undefined ? {} : { serverInfo }, toolNames, truncated, durationMs: Date.now() - startedAt }
   } catch (error) {
-    result = { ok: false, stage, message: spec.signal?.aborted ? 'probe aborted' : binding.diagnostic(error, stage), durationMs: Date.now() - startedAt }
+    const authorizationRequired = mcpAuthorizationRequired(error)
+    result = { ok: false, stage, ...(authorizationRequired ? { authorizationRequired: true } : {}), message: spec.signal?.aborted ? 'probe aborted' : binding.diagnostic(error, stage), durationMs: Date.now() - startedAt }
   } finally {
     spec.signal?.removeEventListener('abort', abort)
   }

@@ -205,6 +205,8 @@
     # client-side package, which a host-side bundle cannot import.
     - id: client-hmr
       name: '@deepseek-ai/dsh-client-hmr'
+      config:
+        reloadOpenPagesOnRebuild: !!js "ctx.get('profileContext')?.name !== 'desktop'"
 
     # ── browser plugin roster (dsh.client rows; node halves are layer-2 hosts) ──
 

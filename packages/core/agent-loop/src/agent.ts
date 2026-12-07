@@ -273,6 +273,14 @@ export class ReactLoopAgent implements Agent {
 
   private async kick(): Promise<void> {
     try {
+      if (this.phase.kind === 'running' && !this.phase.abort.signal.aborted) {
+        const { signal } = this.phase.abort
+        try {
+          this.dispatch.bail('agent/work-starting', { signal })
+        } catch (error) {
+          this.throwError(error)
+        }
+      }
       while (await this.turn()) {}
     } catch (_error) {
       // Reported failures and cancellation are contained at the driver boundary.
