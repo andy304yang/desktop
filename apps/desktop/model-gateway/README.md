@@ -7,17 +7,9 @@ Desktop sends model requests to `POST /api/desktop-model/v1/chat/completions` af
 ## Deploy to the test environment
 
 1. Run `go test -race ./...` with Go 1.25 or newer, then build with `go build -o sprix-desktop-model-gateway .` for the test server's CPU architecture.
-2. Set `ARK_API_KEY` in the private service environment and start the gateway as an unprivileged service user. It listens on `127.0.0.1:18436`.
-3. Add the location below to the `a2a-test.shandian.work` HTTPS virtual host. Validate the Nginx configuration and reload it.
-
-```nginx
-location = /api/desktop-model/v1/chat/completions {
-    client_max_body_size 8m;
-    proxy_read_timeout 115s;
-    proxy_pass http://127.0.0.1:18436;
-}
-```
+2. Install the binary at `/opt/sprix-desktop-model/sprix-desktop-model-gateway` and transfer the `SPRIX_DESKTOP_ARK_API_KEY` repository secret to the server's private file `/etc/sprix-desktop-model/ark-api-key` with mode 0600. Install [the systemd service](sprix-desktop-model.service) and start it. Systemd loads the private file and the gateway listens on `127.0.0.1:18436`.
+3. Include [the Nginx location](nginx-location.conf) only in the `a2a-test.shandian.work` HTTPS virtual host. Validate the Nginx configuration and reload it.
 
 4. Confirm that a POST without a session returns HTTP 401. Sign in on Desktop and send a short message in a new conversation to verify a reply.
 
-The gateway allows 12 requests per account per minute, 120 requests globally per minute, and 12 concurrent requests. These counters are local to one instance and reset on restart. Each request can contain up to 8 MiB and each response up to 4096 tokens. Desktop installers carry the test host address. The Ark key stays in the service environment.
+The gateway allows 12 requests per account per minute, 120 requests globally per minute, and 12 concurrent requests. These counters are local to one instance and reset on restart. Each request can contain up to 8 MiB and each response up to 4096 tokens. Desktop installers carry the test host address. The Ark key stays in the gateway’s private credential file.

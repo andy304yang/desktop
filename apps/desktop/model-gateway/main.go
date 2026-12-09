@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"io"
 	"log"
 	"net/http"
@@ -255,13 +256,25 @@ func (g *gateway) complete(w http.ResponseWriter, r *http.Request, messages []me
 }
 
 func main() {
+	keyFile := flag.String("key-file", "", "private file containing the Ark API key")
+	flag.Parse()
 	key := strings.TrimSpace(os.Getenv("ARK_API_KEY"))
+	if *keyFile != "" {
+		data, err := os.ReadFile(*keyFile)
+		if err != nil {
+			log.Fatal("unable to read the Ark credential file")
+		}
+		key = strings.TrimSpace(string(data))
+	}
 	model := strings.TrimSpace(os.Getenv("ARK_MODEL_ID"))
 	if model == "" {
 		model = modelID
 	}
-	if key == "" || strings.ContainsAny(key, "\r\n") || (model != modelID && !endpointID.MatchString(model)) {
-		log.Fatal("set ARK_API_KEY and use the default model or a DeepSeek ARK_MODEL_ID endpoint")
+	if key == "" || strings.ContainsAny(key, "\r\n") {
+		log.Fatal("configure an Ark API key using -key-file or ARK_API_KEY")
+	}
+	if model != modelID && !endpointID.MatchString(model) {
+		log.Fatal("use the default model or a DeepSeek ARK_MODEL_ID endpoint")
 	}
 	g := &gateway{
 		accountURL: "https://a2a-test.shandian.work/api/auth/me",

@@ -1,0 +1,19 @@
+[Unit]
+Description=Sprix Desktop DeepSeek model gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+LoadCredential=ark-api-key:/etc/sprix-desktop-model/ark-api-key
+ExecStart=/opt/sprix-desktop-model/sprix-desktop-model-gateway -key-file %d/ark-api-key
+Restart=on-failure
+RestartSec=3s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

@@ -7,17 +7,9 @@
 ## 部署到测试站
 
 1. 使用 Go 1.25 或更新版本运行 `go test -race ./...`，然后在测试机编译 `go build -o sprix-desktop-model-gateway .`。也可以按测试机的 CPU 架构交叉编译。
-2. 在私有服务环境设置 `ARK_API_KEY`，以普通服务账户启动网关。网关监听 `127.0.0.1:18436`。
-3. 将下列路径加到 `a2a-test.shandian.work` 的 HTTPS 虚拟主机，校验 Nginx 配置后重载。
-
-```nginx
-location = /api/desktop-model/v1/chat/completions {
-    client_max_body_size 8m;
-    proxy_read_timeout 115s;
-    proxy_pass http://127.0.0.1:18436;
-}
-```
+2. 将二进制安装到 `/opt/sprix-desktop-model/sprix-desktop-model-gateway`。将仓库密钥 `SPRIX_DESKTOP_ARK_API_KEY` 安全传入服务器的私有文件 `/etc/sprix-desktop-model/ark-api-key`，文件权限设为 0600。安装并启动 [systemd 服务](sprix-desktop-model.service)。systemd 读取私有文件，网关监听 `127.0.0.1:18436`。
+3. 仅在 `a2a-test.shandian.work` 的 HTTPS 虚拟主机中引入 [Nginx 路由](nginx-location.conf)，校验配置后重载。
 
 4. 不带登录会话的 POST 应返回 HTTP 401。然后登录测试版客户端，用新对话发送一句简短文字并确认回复。
 
-网关限制每个 Sprix 账号每分钟 12 次请求，服务全局每分钟 120 次并最多同时处理 12 个请求。限额在单实例内计数，重启归零。单次请求最多 8 MiB，回复最多 4096 token。网关发送正常回复文本，屏蔽上游错误正文。方舟 Key 放在私有部署环境，客户端安装包只需要测试站地址。
+网关限制每个 Sprix 账号每分钟 12 次请求，服务全局每分钟 120 次并最多同时处理 12 个请求。限额在单实例内计数，重启归零。单次请求最多 8 MiB，回复最多 4096 token。网关发送正常回复文本，屏蔽上游错误正文。方舟 Key 存在网关的私有凭据文件，客户端安装包只需要测试站地址。
