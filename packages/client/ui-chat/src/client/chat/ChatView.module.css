@@ -214,13 +214,15 @@
   color: inherit;
   text-align: start;
   background: var(--dsw-alias-card-fill);
-  border: 1px solid var(--dsw-alias-border-l2);
+  border: 0.5px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-radius-sm);
   cursor: pointer;
 }
 
-.marketTaskCard:hover {
-  background: var(--dsw-alias-card-fill-hover);
+@media (hover: hover) {
+  .marketTaskCard:hover {
+    background: var(--dsw-alias-card-fill-hover);
+  }
 }
 
 /* Selection still sets data-selected for details linkage; no outline —

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
-import { IconChevronLeftOutlineRegular, IconChevronRightOutlineRegular, MarkdownText, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconChevronRightOutlineRegular, Input, MarkdownText, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { BotCapabilityHeader, BotCapabilityState } from './BotCapabilityPanel.tsx'
 import type { LocalAgentProfile } from './LocalAgentProfiles.ts'
 import css from './MarketPages.module.css'
 
@@ -8,10 +9,11 @@ export type DesktopSkillsRemote = Pick<Context['remote']['skills'], 'desktopSkil
 type Skill = { name: string; description: string }
 const markdownLabels = { code: { copyLabel: '复制代码', copiedLabel: '已复制' }, footnotes: '脚注' }
 
-export function DesktopBotSkills({ remote, onBack, profile }: {
+export function DesktopBotSkills({ remote, profile, onBack, onClose }: {
   remote?: DesktopSkillsRemote | undefined
-  onBack: () => void
   profile?: LocalAgentProfile | undefined
+  onBack: () => void
+  onClose?: (() => void) | undefined
 }) {
   const [skills, setSkills] = useState<readonly Skill[]>()
   const [failed, setFailed] = useState(false)
@@ -35,36 +37,38 @@ export function DesktopBotSkills({ remote, onBack, profile }: {
   }, [remote, revision])
 
   const searchTerm = search.trim().toLowerCase()
-  const available = profile
-    ? profile.skills.map(name => skills?.find(item => item.name === name) ?? { name, description: '' })
-    : skills
+  const byName = new Map(skills?.map(skill => [skill.name, skill]))
+  const available = profile ? profile.skills.map(name => byName.get(name) ?? { name, description: '' }) : skills
   const matches = available?.filter(skill =>
     skill.name.toLowerCase().includes(searchTerm) || skill.description.toLowerCase().includes(searchTerm))
   return <section className={css.mcpConfig} aria-label="技能">
-    <header className={css.mcpHeading}>
-      <button type="button" className={css.iconButton} onClick={onBack} aria-label="返回我的 Agent">
-        <IconChevronLeftOutlineRegular aria-hidden="true"/>
-      </button>
-      <h2 ref={heading} tabIndex={-1}>{profile?.name ?? '闪电 AI'} / 技能</h2>
-    </header>
-    <div className={css.mcpToolbar}>
-      <input type="search" aria-label="搜索技能" placeholder="搜索技能" maxLength={100}
-        value={search} onChange={(event) => {
-          setSearch(event.target.value)
-          if (list.current) list.current.scrollTop = 0
-        }}/>
-      <button type="button" className={css.button} onClick={() => refresh(value => value + 1)}>刷新技能</button>
+    <BotCapabilityHeader headingRef={heading} context={profile?.name ?? '闪电 AI'} onClose={onClose} title="技能" backLabel="返回我的 Agent" onBack={onBack}/>
+    <div className={css.capabilityBody}>
+      {!!available?.length && <div className={css.mcpToolbar}>
+        <Input className={css.capabilitySearch ?? ''} type="search" aria-label="搜索技能" placeholder="搜索技能" maxLength={100}
+          value={search} onChange={(event) => {
+            setSearch(event.target.value)
+            if (list.current) list.current.scrollTop = 0
+          }}/>
+        {remote && <Button variant="outline" onClick={() => refresh(value => value + 1)}>刷新技能</Button>}
+      </div>}
+      {failed && <BotCapabilityState title="暂时无法读取本机技能" live="assertive"
+        action={<Button variant="outline" size="sm" onClick={() => refresh(value => value + 1)}>重试</Button>}/>}
+      {!available && !failed && <BotCapabilityState title="正在读取本机技能…"/>}
+      {available?.length === 0 && !failed && <BotCapabilityState title="还没有本机技能"
+        action={remote && <Button variant="outline" size="sm" onClick={() => refresh(value => value + 1)}>刷新技能</Button>}>
+        <p>添加技能后，可以回到这里刷新。</p>
+      </BotCapabilityState>}
+      {!!available?.length && matches?.length === 0 && <BotCapabilityState title="未找到相关技能"
+        action={<Button variant="outline" size="sm" onClick={() => setSearch('')}>清除搜索</Button>}/>}
+      {!!matches?.length && <ul ref={list} className={css.mcpApps}>{matches.map(skill => <li key={skill.name}>
+        <button type="button" className={css.mcpAppRow} aria-label={`查看技能 ${skill.name}`}
+          disabled={!remote || !byName.has(skill.name)} onClick={() => setSelected(skill)}>
+          <span><strong>{skill.name}</strong><span>{skill.description || (!byName.has(skill.name) ? '说明暂不可读取' : '')}</span></span>
+          <IconChevronRightOutlineRegular aria-hidden="true"/>
+        </button>
+      </li>)}</ul>}
     </div>
-    {failed && <p role="status">暂时无法读取本机技能。</p>}
-    {!available && !failed && <p role="status">正在读取本机技能…</p>}
-    {available?.length === 0 && <p>还没有 Skill。</p>}
-    {!!available?.length && matches?.length === 0 && <p>未找到相关 Skill，请尝试其他关键词。</p>}
-    {!!matches?.length && <ul ref={list} className={css.mcpApps}>{matches.map(skill => <li key={skill.name}>
-      <button type="button" className={css.mcpAppRow} aria-label={`查看技能 ${skill.name}`} disabled={!remote || !skills?.some(item => item.name === skill.name)} onClick={() => setSelected(skill)}>
-        <span><strong>{skill.name}</strong><span>{skill.description || (skills?.some(item => item.name === skill.name) ? '' : '说明暂不可读取')}</span></span>
-        <IconChevronRightOutlineRegular aria-hidden="true"/>
-      </button>
-    </li>)}</ul>}
     {selected && remote && <SkillDetail key={selected.name} skill={selected} remote={remote} close={() => setSelected(undefined)} />}
   </section>
 }

@@ -139,6 +139,7 @@ function props(
       insertText: unused,
       setDraft: unused,
       persistDraft: unused,
+      pickFiles: () => false,
       addAttachments: unused,
       removeAttachment: unused,
       pruneAttachments: unused,

@@ -1,7 +1,14 @@
 import { useEffect } from 'react'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { ChatNodeViewProps } from '../contract/slots.ts'
 import { SprixBrandMark, SprixGuideCarousel } from '@deepseek-ai/dsh-client-ui-primitives'
+import css from './SprixGettingStartedNodeView.module.css'
 
-export function SprixGettingStartedNodeView({ sessionId }: { sessionId: string }) {
+export function SprixGettingStartedNodeView({ sessionId, focusComposer, t, useInput }: {
+  sessionId: string
+  focusComposer: () => void
+} & PropsLocale<'chat'> & Pick<ChatNodeViewProps<'sprix-getting-started'>, 'useInput'>) {
+  const writingLocked = useInput(state => state.phase === 'adjudicating' || state.phase === 'submitting' || state.phase === 'sending')
   useEffect(() => {
     const api = (window as Window & { sprixTestMarket?: {
       call(action: string, input: { sessionId: string }): Promise<void>
@@ -10,16 +17,19 @@ export function SprixGettingStartedNodeView({ sessionId }: { sessionId: string }
     function confirm() {
       if (document.visibilityState === 'visible') {
         void api?.call('gettingStartedShown', { sessionId })
-          .catch(error => { console.warn('Sprix welcome could not be confirmed', error) })
+          .catch((error) => { console.warn('Sprix welcome could not be confirmed', error) })
       }
     }
     confirm()
     document.addEventListener('visibilitychange', confirm)
     return () => document.removeEventListener('visibilitychange', confirm)
   }, [sessionId])
-  return <article aria-label="Sprix Bot 的欢迎介绍">
-    <strong><SprixBrandMark size={20} /> Sprix Bot</strong>
-    <p>欢迎使用闪电 AI。你可以让我帮你完成工作，明确委托外部服务，或用技能和应用扩展能力。开通资格并开启接单后，符合派单条件的 Bot 可以承接任务并获得收益。</p>
-    <SprixGuideCarousel />
+  return <article className={css.guide} aria-label="Sprix Bot 的欢迎介绍">
+    <div className={css.author}><SprixBrandMark size={20} /> <span>Sprix Bot</span></div>
+    <header className={css.intro}>
+      <h2>欢迎使用 Sprix</h2>
+      <p>先在下方试一件你想做的事。现在就能开始，不用先连接外部 Bot。</p>
+    </header>
+    <SprixGuideCarousel finish={{ label: t('sprix.guide.startChat'), run: focusComposer, disabled: writingLocked }} />
   </article>
 }

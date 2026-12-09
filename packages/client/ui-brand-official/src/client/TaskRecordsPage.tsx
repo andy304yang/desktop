@@ -1,13 +1,15 @@
 import {
-  IconChevronRightOutlineRegular, IconCloseOutlineRegular, IconCopyOutlineRegular,
-  IconDownloadOutlineRegular, IconListPenOutlineRegular, IconPanelLeftOutlineRegular, IconRefreshOutlineRegular, MarkdownText,
+  Button, IconChevronRightOutlineRegular, IconCloseOutlineRegular, IconCopyOutlineRegular,
+  IconDownloadOutlineRegular, IconListPenOutlineRegular, IconPanelLeftOutlineRegular, IconRefreshOutlineRegular,
+  MarkdownText, Tag, type TagTone,
 } from '@deepseek-ai/dsh-client-ui-primitives'
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { UseSidebarRightTabInfo } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import { callMarket, marketError } from './MarketBridge.ts'
-import { MarketAccountPage, readMarketWorkspace, renderMarketRightPanel, useMarketRightPanel, writeMarketWorkspace, type RightWorkspace } from './MarketWorkspace.tsx'
+import { MarketAccountPage, MarketPageHeader, MarketPanelHeader, MarketRightPanel, readMarketWorkspace, useMarketRightPanel, writeMarketWorkspace, type RightWorkspace } from './MarketWorkspace.tsx'
 import css from './MarketPages.module.css'
+import recordCss from './TaskRecords.module.css'
 
 type Tab = 'published' | 'accepted'
 type FileRecord = {
@@ -207,11 +209,61 @@ function Time({ value }: { value?: string | undefined }) {
   return <time dateTime={value}>{dateFormat.format(new Date(value))}</time>
 }
 
-function RecordStatus({ row, tab }: { row: RecordRow; tab: Tab }) {
+function RecordStatus({ row, tab, inDetail = false }: { row: RecordRow; tab: Tab; inDetail?: boolean }) {
   const status = statusOf(row, tab)
-  return <span className={css.badge} data-tone={status === 'COMPLETED' ? 'success' : undefined}>
-    {(tab === 'accepted' ? acceptedStatusNames : statusNames)[status] || '状态待核实'}
-  </span>
+  const label = (tab === 'accepted' ? acceptedStatusNames : statusNames)[status] || '状态待核实'
+  const tone: TagTone = status === 'COMPLETED' ? inDetail ? 'neutral' : 'quiet'
+    : ['EXECUTION_FAILED', 'VALIDATION_FAILED'].includes(status) ? 'danger'
+      : ['PENDING_REVIEW', 'FINALIZING'].includes(status) ? 'warning'
+        : ['MATCHED', 'ACCEPTED', 'EXECUTING', 'FULFILLING'].includes(status) ? 'info' : 'neutral'
+  return <Tag tone={tone} className={recordCss.recordStatus}>{label}</Tag>
+}
+
+const monthFormat = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long' })
+const inMonthFormat = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+
+function recordDate(row: RecordRow, tab: Tab) {
+  return tab === 'published' ? row.createdAt : ownAttempt(row)?.acceptedAt
+}
+
+function groupByMonth(rows: RecordRow[], tab: Tab) {
+  const groups = new Map<string, RecordRow[]>()
+  for (const row of rows) {
+    const date = new Date(recordDate(row, tab) ?? '')
+    const month = Number.isFinite(date.getTime()) ? monthFormat.format(date) : '未记录时间'
+    const group = groups.get(month)
+    if (group) group.push(row)
+    else groups.set(month, [row])
+  }
+  return groups
+}
+
+function RecordItem({ row, tab, open, controls, expanded }: {
+  row: RecordRow
+  tab: Tab
+  open: () => void
+  controls: string | undefined
+  expanded: boolean
+}) {
+  const time = recordDate(row, tab)
+  const date = time ? new Date(time) : undefined
+  const validTime = date && Number.isFinite(date.getTime())
+  const actor = tab === 'accepted' ? actorOf(row).label : undefined
+  const refund = tab === 'published' ? refundOf(row) : undefined
+  const outcome = tab === 'published' ? refund?.text : acceptedListOutcome(row)
+  return <button type="button" className={recordCss.row} data-record-id={row.id}
+    aria-expanded={expanded} aria-controls={controls} onClick={open}>
+    <span className={recordCss.rowText}>
+      <strong>{row.title}</strong>
+      {(validTime || actor || outcome) && <small className={recordCss.meta}>
+        {validTime && <time dateTime={time}>{inMonthFormat.format(date)}</time>}
+        {actor && <span>{actor}</span>}
+        {outcome && <span><span>{outcome}</span>{refund?.postedAt && <> · <Time value={refund.postedAt}/></>}</span>}
+      </small>}
+    </span>
+    <RecordStatus row={row} tab={tab} />
+    <IconChevronRightOutlineRegular className={recordCss.arrow} aria-hidden="true" />
+  </button>
 }
 
 function CopyNumber({ label, value }: { label: string; value: string }) {
@@ -327,7 +379,7 @@ function DownloadFile({ accountId, file, showLabel = false }: { accountId: strin
 
 function FileList({ accountId, files, open }: { accountId: string; files: FileRecord[]; open: OpenPreview }) {
   return <ul className={css.fileList}>
-    {files.map(file => {
+    {files.map((file) => {
       const readable = authorizedFile(file)
       const preview = readable && canPreview(readable)
       const size = fileSize(file.sizeBytes)
@@ -379,7 +431,7 @@ function FilePreview({ accountId, file }: { accountId: string; file: OpenFile })
       urls.push(url)
       return url
     }
-    void callMarket<FileData>('taskFilePreview', { accountId, path: file.path, fileName: file.fileName }).then(result => {
+    void callMarket<FileData>('taskFilePreview', { accountId, path: file.path, fileName: file.fileName }).then((result) => {
       if (!active) return
       if ('images' in result) {
         setData({ kind: 'office', images: result.images.map((image, index) => ({
@@ -401,7 +453,7 @@ function FilePreview({ accountId, file }: { accountId: string; file: OpenFile })
         throw new Error('此文件格式请下载后打开。')
       }
       setData({ kind: 'image', url: objectUrl(dataBase64, mediaType) })
-    }).catch(cause => { if (active) setError(marketError(cause)) })
+    }).catch((cause) => { if (active) setError(marketError(cause)) })
     return () => {
       active = false
       urls.forEach(url => URL.revokeObjectURL(url))
@@ -470,9 +522,9 @@ function PublishedDetail({ accountId, row, open }: { accountId: string; row: Rec
     </DetailSection>
     {!!deliveries?.length && <DetailSection title="交付链接与截图">
       {deliveries.map((delivery, index) => <div key={index}>
-          {delivery.url && <a href={delivery.url} target="_blank" rel="noreferrer">查看交付链接</a>}
-          {!!delivery.screenshots?.length && <FileList accountId={accountId} files={delivery.screenshots} open={open} />}
-        </div>)}
+        {delivery.url && <a href={delivery.url} target="_blank" rel="noreferrer">查看交付链接</a>}
+        {!!delivery.screenshots?.length && <FileList accountId={accountId} files={delivery.screenshots} open={open} />}
+      </div>)}
     </DetailSection>}
     {refund && <DetailSection title="退款信息">
       <p>{refund.text}</p>
@@ -536,7 +588,13 @@ function AcceptedDetail({ accountId, row, open }: { accountId: string; row: Reco
 }
 
 function DetailPanel({ accountId, id, row, tab, open, listRevision, refreshInChat = false }: {
-  accountId: string; id: string; row: RecordRow | undefined; tab: Tab; open: OpenPreview; listRevision: number; refreshInChat?: boolean
+  accountId: string
+  id: string
+  row: RecordRow | undefined
+  tab: Tab
+  open: OpenPreview
+  listRevision: number
+  refreshInChat?: boolean
 }) {
   const [detail, setDetail] = useState<RecordRow>()
   const [error, setError] = useState('')
@@ -548,12 +606,12 @@ function DetailPanel({ accountId, id, row, tab, open, listRevision, refreshInCha
   useEffect(() => {
     let active = true
     setError('')
-    void readRecordDetail(accountId, tab, id).then(value => {
+    void readRecordDetail(accountId, tab, id).then((value) => {
       if (active) {
         setDetail(value)
         setUnavailable(false)
       }
-    }).catch(cause => {
+    }).catch((cause) => {
       if (!active) return
       if (cause instanceof RecordUnavailableError) {
         setDetail(undefined)
@@ -565,12 +623,12 @@ function DetailPanel({ accountId, id, row, tab, open, listRevision, refreshInCha
   }, [accountId, id, tab, revision, listRevision])
 
   const data = unavailable ? undefined : detail && row ? { ...row, ...detail, title: row.title } : detail ?? row
-  return <div className={css.detailBody} ref={panel}>
-    {data && <h3 className={css.detailTitle}>{data.title}</h3>}
+  return <div className={[css.detailBody, recordCss.detailContent].join(' ')} ref={panel}>
+    {data && <div className={recordCss.detailLead}><h3>{data.title}</h3><RecordStatus row={data} tab={tab} inDetail /></div>}
     {!detail && !error && <p role="status" className={css.muted}>正在读取详情…</p>}
     {error && <div className={css.previewError}>
       <p role="alert" className={css.error}>{error}</p>
-      <button type="button" className={css.button} onClick={refreshDetail}>重新读取详情</button>
+      <Button variant="outline" size="sm" onClick={refreshDetail}>重新读取详情</Button>
     </div>}
     {data && (tab === 'published'
       ? <PublishedDetail accountId={accountId} row={data} open={open} /> : <AcceptedDetail accountId={accountId} row={data} open={open} />)}
@@ -621,11 +679,11 @@ function ChatTaskFileBody({ accountId, tab, rowId, path }: FileTabReference & { 
   useEffect(() => {
     let active = true
     setError('')
-    void readRecordDetail(accountId, tab, rowId).then(row => {
+    void readRecordDetail(accountId, tab, rowId).then((row) => {
       const match = previewableFiles(row, tab).find(candidate => candidate.path === path)
       if (!match) throw new Error('此文件已无法预览。')
       if (active) setFile(match)
-    }).catch(cause => { if (active) setError(marketError(cause)) })
+    }).catch((cause) => { if (active) setError(marketError(cause)) })
     return () => { active = false }
   }, [accountId, tab, rowId, path, revision])
   return <section className={css.detail} data-shell-workspace aria-label="任务文件">
@@ -709,7 +767,7 @@ function TaskRecordsView({ accountId, rightWorkspace }: {
         if (!active) return
         setView(current => ({ ...current, openFiles: current.openFiles.map(tab => tab === reference ? { ...tab, ...result } : tab) }))
       }
-      void source.then(files => {
+      void source.then((files) => {
         const file = files.find(candidate => candidate.path === reference.path)
         restore(file ? { file } : { restoreError: '此文件已无法预览。' })
       }, () => restore({ restoreError: '无法重新核对文件的访问权限。' }))
@@ -741,7 +799,7 @@ function TaskRecordsView({ accountId, rightWorkspace }: {
 
   useEffect(() => {
     let active = true
-    void callMarket<RecordRow[]>(tab, { accountId }).then(value => {
+    void callMarket<RecordRow[]>(tab, { accountId }).then((value) => {
       if (!active) return
       if (!Array.isArray(value) || value.some(row => !row || typeof row.id !== 'string' ||
         typeof row.title !== 'string' || typeof row.status !== 'string')) {
@@ -751,7 +809,7 @@ function TaskRecordsView({ accountId, rightWorkspace }: {
         ? row.createdAt || '' : ownAttempt(row)?.acceptedAt || '') || 0
       const records = tab === 'accepted' ? value.filter(row => ownAttempt(row)) : [...value]
       setRecords({ tab, revision, rows: records.sort((left, right) => recordTime(right) - recordTime(left)) })
-    }).catch(cause => {
+    }).catch((cause) => {
       if (active) setRecords(current => ({
         tab, revision, rows: current?.tab === tab ? current.rows : [], error: marketError(cause),
       }))
@@ -781,13 +839,21 @@ function TaskRecordsView({ accountId, rightWorkspace }: {
 
   function open(file: OpenFile, rowId: string) {
     const fileTab = { path: file.path, tab, rowId, file }
-    setView(current => {
+    setView((current) => {
       const existing = current.openFiles.find(item => item.path === file.path)
       const openFiles = existing === undefined ? [...current.openFiles, fileTab]
         : existing.tab === tab && existing.rowId === rowId && !existing.file
           ? current.openFiles.map(item => item === existing ? fileTab : item)
           : current.openFiles
       return { ...current, openFiles, activeFile: file.path, expanded: true }
+    })
+  }
+
+  function restorePanelFocus(getTarget: () => HTMLElement | null | undefined) {
+    const origin = document.activeElement
+    requestAnimationFrame(() => {
+      if (document.activeElement !== origin && document.activeElement !== document.body) return
+      getTarget()?.focus()
     })
   }
 
@@ -798,126 +864,150 @@ function TaskRecordsView({ accountId, rightWorkspace }: {
       activeFile: visibleFilePath === file.path ? (selection ? undefined : remaining.at(-1)?.path) : activeFile,
       expanded: expanded && Boolean(selection || remaining.length),
     })
-    if (visibleFilePath === file.path) requestAnimationFrame(() => {
-      if (!selection && !remaining.length) route.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus()
-      else document.getElementById(detailId)?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus()
-    })
+    if (visibleFilePath === file.path) {
+      if (!selection && !remaining.length) focusRecordList(undefined)
+      else restorePanelFocus(() => tabStrip.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]') ?? detailHeading.current)
+    }
   }
 
   function closeDetail() {
     updateView({ selection: undefined, expanded: expanded && openFiles.length > 0 })
     if (openFiles.length > 0) {
-      requestAnimationFrame(() => {
-        document.getElementById(detailId)?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus()
-      })
+      restorePanelFocus(() => tabStrip.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]'))
       return
     }
-    const list = route.current
-    const opener = Array.from(list?.querySelectorAll<HTMLButtonElement>('[data-record-id]') ?? [])
-      .find(row => row.dataset.recordId === selection)
-    const focusTarget = opener ?? list?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')
-    focusTarget?.focus()
+    focusRecordList(selection)
+  }
+
+  function focusRecordList(rowId: string | undefined) {
+    restorePanelFocus(() => {
+      const list = route.current
+      const opener = Array.from(list?.querySelectorAll<HTMLButtonElement>('[data-record-id]') ?? [])
+        .find(row => row.dataset.recordId === rowId)
+      return opener ?? list?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')
+    })
   }
 
   const detailName = tab === 'published' ? '任务详情' : '接单详情'
   const hasTabs = Boolean(selection || openFiles.length)
   const rightTarget = useMarketRightPanel(rightWorkspace, expanded && hasTabs)
+  const inlineDetail = !rightTarget && expanded && hasTabs
+  const hasSinglePane = rightWorkspace !== undefined && !rightTarget
+  const detailHeading = useRef<HTMLHeadingElement>(null)
+  const detailTabButton = useRef<HTMLButtonElement>(null)
+  const tabStrip = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const strip = tabStrip.current
+    if (!strip || !expanded) return
+    const revealActive = () => {
+      const active = strip.querySelector<HTMLElement>('[data-active="true"]')
+      if (!active) return
+      const viewport = strip.getBoundingClientRect()
+      const tab = active.getBoundingClientRect()
+      if (tab.left < viewport.left) strip.scrollLeft += tab.left - viewport.left
+      else if (tab.right > viewport.right) strip.scrollLeft += tab.right - viewport.right
+    }
+    revealActive()
+    if (typeof ResizeObserver === 'undefined') return
+    const resize = new ResizeObserver(revealActive)
+    resize.observe(strip)
+    return () => { resize.disconnect() }
+  }, [expanded, selection, visibleFilePath, openFiles.length, rightTarget])
 
-  const detailPanel = hasTabs ? <aside id={detailId} className={css.detail} data-shell-workspace={rightTarget ? true : undefined} hidden={!expanded}
-      aria-label={visibleFilePath ? '任务文件' : detailName}>
-      <header className={css.detailTabs} aria-label="右侧工作区">
+  const back = visibleFilePath && selection ? { label: '返回' + detailName, run: () => {
+    updateView({ activeFile: undefined })
+    // The destination tab is already mounted. Restore focus now, not after another action.
+    detailTabButton.current?.focus()
+  } } : !rightTarget ? { label: '返回任务记录', run: () => {
+    updateView({ expanded: false })
+    focusRecordList(selection)
+  } } : undefined
+
+  const detailPanel = hasTabs ? <aside id={detailId} className={css.detail} data-shell-workspace={rightTarget ? true : undefined} data-workbench-detail="" hidden={!expanded}
+    aria-label={visibleFilePath ? '任务文件' : detailName}>
+    <MarketPanelHeader title={detailName} headingRef={detailHeading} back={back} onClose={selection ? closeDetail : undefined}>
+      {openFiles.length > 0 ? <div className={css.detailTabStrip} ref={tabStrip} role="group" aria-label="已打开的任务与文件">
         {selection && <div className={css.detailTab} data-active={!visibleFilePath}>
-          <button type="button" className={css.detailTabButton} aria-pressed={!visibleFilePath}
-            onClick={() => updateView({ activeFile: undefined })}>{detailName}</button>
-          <button type="button" className={css.iconButton} aria-label="关闭详情" onClick={closeDetail}>
-            <IconCloseOutlineRegular aria-hidden="true" />
-          </button>
+          <Button size="sm" className={css.detailTabButton} ref={detailTabButton} aria-pressed={!visibleFilePath}
+            onClick={() => updateView({ activeFile: undefined })}>{detailName}</Button>
         </div>}
-        {openFiles.map(file => <div key={file.path} className={css.detailTab} data-active={file.path === visibleFilePath}>
-          <button type="button" className={css.detailTabButton} title={file.file?.fileName}
-            aria-pressed={file.path === visibleFilePath} onClick={() => updateView({ activeFile: file.path })}>{file.file?.fileName ?? '任务文件'}</button>
-          <button type="button" className={css.iconButton} aria-label={'关闭 ' + (file.file?.fileName ?? '任务文件')} onClick={() => closeFile(file)}>
-            <IconCloseOutlineRegular aria-hidden="true" />
-          </button>
-        </div>)}
-      </header>
-      {selection && <div className={css.detailTabContent} hidden={!!visibleFilePath}>
-        <DetailPanel key={tab + selection} accountId={accountId} id={selection} row={selected} tab={tab}
-          open={file => open(file, selection)} listRevision={revision} />
-      </div>}
-      {openFiles.map(file => <div className={css.detailTabContent} key={file.path} hidden={file.path !== visibleFilePath}>
-        <div className={css.detailBody}>{file.file ? <FilePreview accountId={accountId} file={file.file} />
-          : file.restoreError ? <>
-            <p role="status">{file.restoreError}</p>
-            <button type="button" className={css.button} onClick={() => {
-              updateView({ openFiles: openFiles.map(tab => tab === file ? { ...tab, restoreError: undefined } : tab) })
-              retryRestore(value => value + 1)
-            }}>重新核对文件</button>
-          </> : <p role="status">正在核对文件权限…</p>}</div>
-      </div>)}
-    </aside> : null
-
-  return <div className={css.splitPage} data-detail={!rightTarget && expanded && hasTabs}>
-    <main className={css.content} ref={route}>
-      <header className={css.pageHeading}>
-        <div><h1>任务记录</h1><p>查看此账户发布及承接的市场任务、状态与结算。</p></div>
-        <div className={css.actions}>
-          <button type="button" className={css.button} disabled={loading} onClick={() => refresh(value => value + 1)}>
-            <IconRefreshOutlineRegular aria-hidden="true" />刷新
-          </button>
-          {hasTabs && <button type="button" className={css.iconButton}
-            aria-label={expanded ? '收起右侧工作区' : '展开右侧工作区'}
-            title={expanded ? '收起右侧工作区' : '展开右侧工作区'}
-            aria-expanded={expanded} aria-controls={detailId}
-            onClick={() => updateView({ expanded: !expanded })}>
-            <IconPanelLeftOutlineRegular aria-hidden="true" />
-          </button>}
-        </div>
-      </header>
-      <div className={css.tabs} aria-label="任务记录分类">
-        {(Object.keys(tabLabels) as Tab[]).map(key =>
-          <button key={key} type="button" aria-pressed={tab === key} onClick={() => switchTab(key)}>{tabLabels[key]}</button>)}
-      </div>
-      {tab === 'accepted' &&
-        <label className={css.filter}>执行 Bot
-          <select aria-label="筛选执行 Bot" value={actorFilter} onChange={event => { updateView({ actorFilter: event.target.value, selection: undefined }) }}>
-            <option value="">全部 Bot</option>
-            {[...actors].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-          </select>
-        </label>}
-      {loading && <p className={css.muted} role="status">正在读取{tabLabels[tab]}…</p>}
-      {error && <p className={css.error} role="alert">
-        {error}{rows.length > 0 && ' 下方显示上次读取的记录。'}
-      </p>}
-      {!!visibleRows.length && <div className={css.recordList} aria-label={tabLabels[tab]}>
-        {visibleRows.map(row => {
-          const placing = tab === 'published'
-          const acceptedAt = ownAttempt(row)?.acceptedAt
-          const actor = !placing && actorOf(row).label
-          const refund = placing ? refundOf(row) : undefined
-          const outcome = placing ? refund?.text : acceptedListOutcome(row)
-          return <button key={row.id} type="button" className={css.recordRow}
-            data-record-id={row.id}
-            aria-expanded={expanded && selection === row.id} aria-controls={selection === row.id ? detailId : undefined}
-            onClick={() => updateView({ selection: row.id, activeFile: undefined, expanded: true })}>
-            <span className={css.iconTile}><IconListPenOutlineRegular aria-hidden="true" /></span>
-            <span className={css.rowHeading}>
-              <strong>{row.title}</strong>
-              <small><Time value={placing ? row.createdAt : acceptedAt} />{actor && acceptedAt && ' · '}{actor}</small>
-            </span>
-            <span className={css.rowOutcome}><RecordStatus row={row} tab={tab} />{outcome && <small>
-              {outcome}{refund?.postedAt && <Time value={refund.postedAt} />}
-            </small>}</span>
-            <IconChevronRightOutlineRegular className={css.arrow} aria-hidden="true" />
-          </button>
+        {openFiles.map((file) => {
+          const name = file.file?.fileName ?? '任务文件'
+          return <div key={file.path} className={css.detailTab} data-active={file.path === visibleFilePath}>
+            <Button size="sm" className={css.detailTabButton} title={name}
+              aria-pressed={file.path === visibleFilePath} onClick={() => updateView({ activeFile: file.path })}>{name}</Button>
+            <Button size="sm" className={css.panelIcon} icon={<IconCloseOutlineRegular aria-hidden="true" />}
+              aria-label={'关闭 ' + name} title={'关闭 ' + name} onClick={() => closeFile(file)} />
+          </div>
         })}
+      </div> : undefined}
+    </MarketPanelHeader>
+    {selection && <div className={css.detailTabContent} hidden={!!visibleFilePath}>
+      <DetailPanel key={tab + selection} accountId={accountId} id={selection} row={selected} tab={tab}
+        open={file => open(file, selection)} listRevision={revision} />
+    </div>}
+    {openFiles.map(file => <div className={css.detailTabContent} key={file.path} hidden={file.path !== visibleFilePath}>
+      <div className={css.detailBody}>{file.file ? <FilePreview accountId={accountId} file={file.file} />
+        : file.restoreError ? <>
+          <p role="status">{file.restoreError}</p>
+          <button type="button" className={css.button} onClick={() => {
+            updateView({ openFiles: openFiles.map(tab => tab === file ? { ...tab, restoreError: undefined } : tab) })
+            retryRestore(value => value + 1)
+          }}>重新核对文件</button>
+        </> : <p role="status">正在核对文件权限…</p>}</div>
+    </div>)}
+  </aside> : null
+
+  return <div className={[css.splitPage, recordCss.records].join(' ')} data-detail={inlineDetail && !hasSinglePane} data-inline-detail={inlineDetail} data-single-pane={hasSinglePane || undefined}>
+    <main className={css.content} ref={route} {...{ inert: hasSinglePane && inlineDetail ? '' : undefined }}>
+      <MarketPageHeader title="任务记录" description="查看此账户发布及承接的市场任务、状态与结算。">
+        <Button variant="outline" disabled={loading} onClick={() => refresh(value => value + 1)}
+          icon={<IconRefreshOutlineRegular aria-hidden="true" />}>刷新</Button>
+        {hasTabs && <Button
+          aria-label={expanded ? '收起右侧工作区' : '展开右侧工作区'}
+          title={expanded ? '收起右侧工作区' : '展开右侧工作区'}
+          icon={<IconPanelLeftOutlineRegular aria-hidden="true" />}
+          aria-expanded={expanded} aria-controls={detailId}
+          onClick={() => updateView({ expanded: !expanded })} />}
+      </MarketPageHeader>
+      <div className={recordCss.controls}>
+        <div className={recordCss.scope} role="group" aria-label="任务记录分类">
+          {(Object.keys(tabLabels) as Tab[]).map(key =>
+            <Button key={key} size="sm" aria-pressed={tab === key} onClick={() => switchTab(key)}>{tabLabels[key]}</Button>)}
+        </div>
+        {tab === 'accepted' && (actors.size > 0 || actorFilter) &&
+          <label className={recordCss.filter}>执行 Bot
+            <select aria-label="筛选执行 Bot" value={actorFilter} onChange={(event) => { updateView({ actorFilter: event.target.value, selection: undefined }) }}>
+              <option value="">全部 Bot</option>
+              {actorFilter && !actors.has(actorFilter) && <option value={actorFilter}>此前选择的 Bot</option>}
+              {[...actors].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+            </select>
+          </label>}
+      </div>
+      {loading && <p className={css.muted} role="status">{rows.length ? '正在刷新' : '正在读取'}{tabLabels[tab]}…</p>}
+      {error && <div className={recordCss.notice}>
+        <p role="alert">{error}{rows.length > 0 && ' 下方显示上次读取的记录。'}</p>
+        {!rows.length && <Button variant="outline" size="sm" onClick={refreshList}>重试</Button>}
       </div>}
-      {!loading && !error && !visibleRows.length &&
-        <div className={css.empty}><span className={css.iconTile}><IconListPenOutlineRegular aria-hidden="true" /></span>
-          <strong>{actorFilter && tab === 'accepted' ? '该 Bot 暂无接单记录' : '暂无' + tabLabels[tab]}</strong>
-          <p>{tab === 'published' ? '正式发起外部委托后，可在这里查看任务和进展。' : '正式承接市场任务后，可在这里查看执行与验收状态。'}</p>
-        </div>}
+      {!!visibleRows.length && <div className={recordCss.timeline} aria-label={tabLabels[tab]}>
+        {[...groupByMonth(visibleRows, tab)].map(([month, group]) => <section key={month} className={recordCss.group}>
+          <h2>{month}</h2>
+          <ul>{group.map(row => <li key={row.id}><RecordItem row={row} tab={tab}
+            expanded={expanded && selection === row.id} controls={selection === row.id ? detailId : undefined}
+            open={() => {
+              updateView({ selection: row.id, activeFile: undefined, expanded: true })
+              if (hasSinglePane) requestAnimationFrame(() => {
+                document.getElementById(detailId)?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus()
+              })
+            }}/></li>)}</ul>
+        </section>)}
+      </div>}
+      {!loading && !error && !visibleRows.length && <section className={recordCss.notice}>
+        <h2>{actorFilter && tab === 'accepted' ? '该 Bot 暂无接单记录' : '暂无' + tabLabels[tab]}</h2>
+        <p>{tab === 'published' ? '正式发起外部委托后，可在这里查看任务和进展。' : '正式承接市场任务后，可在这里查看执行与验收状态。'}</p>
+        {actorFilter && tab === 'accepted' && <Button variant="outline" size="sm" onClick={() => updateView({ actorFilter: '', selection: undefined })}>查看全部 Bot</Button>}
+      </section>}
     </main>
-    {renderMarketRightPanel(detailPanel, rightTarget)}
+    <MarketRightPanel target={rightTarget}>{detailPanel}</MarketRightPanel>
   </div>
 }

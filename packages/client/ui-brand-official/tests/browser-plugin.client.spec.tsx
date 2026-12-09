@@ -73,7 +73,8 @@ describe('official browser-brand plugin', () => {
 
   it('inserts a delegation prefix before the existing draft without replacing its references or attachments', () => {
     const view = shortcuts('整理资料和 @相关文件', ['attachment'])
-    fireEvent.click(view.getByRole('button', { name: /发布任务，委托其他 Bot 执行/ }))
+    expect(view.getByRole('heading', { name: '你想完成什么？' })).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: '发布任务' }))
     expect(view.inputActions.insertText).toHaveBeenCalledExactlyOnceWith('请委托其他 Bot 执行：', {
       start: 0, end: 0, draftRev: 11,
     })
@@ -84,12 +85,12 @@ describe('official browser-brand plugin', () => {
 
   it('queries an unverified receiving state and asks before replacing an existing draft', () => {
     const view = shortcuts('仍在编辑的草稿', ['attachment'])
-    fireEvent.click(view.getByRole('button', { name: /让我的 Bot 接单赚钱/ }))
+    fireEvent.click(view.getByRole('button', { name: '查询接单状态' }))
     expect(view.getByRole('dialog', { name: '替换当前草稿？' })).toBeTruthy()
     fireEvent.click(view.getByRole('button', { name: '继续编辑原草稿' }))
     expect(view.inputActions.setDraft).not.toHaveBeenCalled()
     expect(view.inputActions.removeAttachment).not.toHaveBeenCalled()
-    fireEvent.click(view.getByRole('button', { name: /让我的 Bot 接单赚钱/ }))
+    fireEvent.click(view.getByRole('button', { name: '查询接单状态' }))
     fireEvent.click(view.getByRole('button', { name: '替换草稿' }))
     expect(view.inputActions.removeAttachment).toHaveBeenCalledExactlyOnceWith('attachment')
     expect(view.inputActions.setDraft).toHaveBeenCalledExactlyOnceWith('帮我查询自动接单')

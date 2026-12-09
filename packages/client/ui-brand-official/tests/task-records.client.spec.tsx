@@ -95,6 +95,24 @@ it('refreshes an open chat task detail and removes formerly visible data when ac
   expect(screen.queryByText('交付已提交，等待平台验收。')).toBeNull()
 })
 
+it('renders inline delivery according to the published format, not Markdown-looking text', async () => {
+  const groupId = '12345678-1234-1234-1234-123456789abc'
+  const content = '## 成果摘要'
+  const record = { id: groupId, title: '成果格式检查', status: 'COMPLETED',
+    tasks: [
+      { id: 'markdown', title: 'Markdown 交付', status: 'COMPLETED', deliveryFormat: 'MARKDOWN', resultText: content },
+      { id: 'text', title: '纯文本交付', status: 'COMPLETED', deliveryFormat: 'TEXT', resultText: content },
+    ],
+  }
+  vi.stubGlobal('sprixTestMarket', { call: async (action: string) => action === 'accountProfile' ? { id: 'publisher' } : record })
+  const useTabInfo = (() => ({
+    tab: { navigation: { params: { accountId: 'publisher', recordId: groupId } } },
+  })) as UseSidebarRightTabInfo
+  render(<ChatTaskDetail useTabInfo={useTabInfo} />)
+  expect(await screen.findByRole('heading', { name: '成果摘要' })).toBeTruthy()
+  expect(screen.getByText(content, { selector: 'pre' })).toBeTruthy()
+})
+
 it('opens a stable file tab and rechecks the original task and account before preview', async () => {
   const groupId = '12345678-1234-1234-1234-123456789abc'
   const taskId = '12345678-1234-1234-1234-123456789aaa'
@@ -290,41 +308,79 @@ it('shows a refund only for a final group and refreshes the open details', async
   expect(call.mock.calls.filter(([action]) => action === 'publishedDetail')).toHaveLength(2)
   fireEvent.click(screen.getByRole('button', { name: '关闭详情' }))
   expect(screen.queryByRole('complementary')).toBeNull()
-  expect(document.activeElement).toBe(row)
+  await waitFor(() => expect(document.activeElement).toBe(row))
 })
 
 it('opens an Office delivery in a separate tab and retains the original download action', async () => {
   const path = '/api/tasks/12345678-1234-1234-1234-123456789abc/artifacts/12345678-1234-1234-1234-123456789aaa'
   const fileName = '交付结果.xlsx'
+  const otherFile = '核对明细.xlsx'
+  const otherPath = '/api/tasks/12345678-1234-1234-1234-123456789abc/artifacts/12345678-1234-1234-1234-123456789aab'
   const group = {
     id: 'office',
     title: '含 Office 交付的任务',
     status: 'ENDED',
     tasks: [{ id: 'office-task', title: '表格任务', status: 'COMPLETED', artifacts: [{
       id: 'sheet', fileName, downloadUrl: path, downloadable: true,
-    }] }],
+    }, { id: 'other', fileName: otherFile, downloadUrl: otherPath, downloadable: true }] }],
   }
   const revokeObjectURL = vi.fn()
   vi.stubGlobal('URL', class extends URL {
-    static createObjectURL() { return 'blob:office-preview' }
+    static previewCount = 0
+    static override createObjectURL() { return `blob:office-preview-${++this.previewCount}` }
     static override revokeObjectURL = revokeObjectURL
   })
   let account = 'account-office'
   let fileAvailable = true
-  const call = vi.fn((action: string, _input?: Record<string, string>) => {
+  const call = vi.fn((action: string, input?: Record<string, string>) => {
     if (action === 'accountProfile') return Promise.resolve({ id: account })
-    if (action === 'taskFilePreview') return Promise.resolve({ images: [{ sheet: '工作表一', dataBase64: 'AA==' }] })
+    if (action === 'taskFilePreview') return Promise.resolve({
+      images: [{ sheet: input?.path === otherPath ? '核对工作表' : '工作表一', dataBase64: 'AA==' }],
+    })
     if (action === 'publishedDetail') return Promise.resolve(fileAvailable ? group : { ...group, tasks: [] })
     return Promise.resolve([group])
   })
   vi.stubGlobal('sprixTestMarket', { call })
-  const firstMount = render(<TaskRecordsPage />)
+  const target = document.body.appendChild(document.createElement('div'))
+  const workspace = { target, canShow: true, setOpen: vi.fn() }
+  const firstMount = render(<TaskRecordsPage rightWorkspace={workspace} />)
   fireEvent.click(await screen.findByRole('button', { name: /含 Office 交付的任务/ }))
+  fireEvent.click(await screen.findByRole('button', { name: otherFile }))
+  await screen.findByRole('img', { name: '核对工作表' })
+  fireEvent.click(screen.getByRole('button', { name: '返回任务详情' }))
+  const restoredDetailTab = within(screen.getByLabelText('右侧工作区')).getByRole('button', { name: '任务详情' })
+  expect(document.activeElement).toBe(restoredDetailTab)
   fireEvent.click(await screen.findByRole('button', { name: fileName }))
   expect(call).toHaveBeenCalledWith('taskFilePreview', { accountId: account, path, fileName })
   const viewer = screen.getByRole('complementary', { name: '任务文件' })
-  expect(await within(viewer).findByRole('img', { name: '工作表一' })).toBeTruthy()
+  const preview = await within(viewer).findByRole('img', { name: '工作表一' })
+  expect(target.contains(viewer)).toBe(true)
+  const download = within(viewer).getByRole('button', { name: '下载 ' + fileName })
+  download.focus()
+  const tab = within(viewer.querySelector('header')!).getByRole('button', { name: fileName }).parentElement!
+  const strip = tab.parentElement!
+  const back = within(viewer).getByRole('button', { name: '返回任务详情' })
+  expect(strip.contains(back)).toBe(false)
+  vi.spyOn(strip, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 200, 40))
+  vi.spyOn(tab, 'getBoundingClientRect').mockImplementation(() => new DOMRect(155 - strip.scrollLeft, 0, 120, 40))
+  await act(async () => { firstMount.rerender(<TaskRecordsPage rightWorkspace={{ ...workspace, canShow: false }} />) })
+  expect(strip.scrollLeft).toBe(75)
+  expect(target.childElementCount).toBe(0)
+  expect(screen.getByRole('img', { name: '工作表一' })).toBe(preview)
+  expect(screen.queryByRole('img', { name: '核对工作表' })).toBeNull()
+  expect(document.activeElement).toBe(download)
+  await act(async () => { firstMount.rerender(<TaskRecordsPage rightWorkspace={workspace} />) })
+  expect(within(target).getByRole('img', { name: '工作表一' })).toBe(preview)
+  expect(document.activeElement).toBe(download)
+  expect(call.mock.calls.filter(([action]) => action === 'taskFilePreview')).toHaveLength(2)
+  expect(revokeObjectURL).not.toHaveBeenCalled()
+  fireEvent.click(within(viewer).getByRole('button', { name: '关闭 ' + otherFile }))
+  expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:office-preview-1')
   expect(within(viewer).getByRole('button', { name: '任务详情' })).toBeTruthy()
+  fireEvent.click(within(viewer).getByRole('button', { name: '返回任务详情' }))
+  const openedDetail = await screen.findByRole('complementary', { name: '任务详情' })
+  expect(within(openedDetail).getByRole('button', { name: '关闭 ' + fileName })).toBeTruthy()
+  fireEvent.click(within(openedDetail.querySelector('header')!).getByRole('button', { name: fileName }))
   fireEvent.click(within(viewer).getByRole('button', { name: '下载 ' + fileName }))
   expect(call).toHaveBeenCalledWith('taskFileDownload', { accountId: account, path, fileName })
   await within(viewer).findByText('已保存原文件。')
@@ -334,16 +390,19 @@ it('opens an Office delivery in a separate tab and retains the original download
   fireEvent.click(screen.getByRole('button', { name: '收起右侧工作区' }))
   expect(screen.queryByRole('complementary')).toBeNull()
   firstMount.unmount()
-  expect(revokeObjectURL).toHaveBeenCalledWith('blob:office-preview')
+  target.remove()
+  expect(revokeObjectURL).toHaveBeenCalledWith('blob:office-preview-2')
 
   const secondMount = render(<TaskRecordsPage />)
   fireEvent.click(await screen.findByRole('button', { name: '展开右侧工作区' }))
   const restored = await screen.findByRole('complementary', { name: '任务文件' })
   expect(await within(restored).findByRole('img', { name: '工作表一' })).toBeTruthy()
-  expect(call.mock.calls.filter(([action]) => action === 'taskFilePreview')).toHaveLength(2)
+  expect(call.mock.calls.filter(([action]) => action === 'taskFilePreview')).toHaveLength(3)
   fireEvent.click(within(restored).getByRole('button', { name: '关闭 ' + fileName }))
-  expect(screen.getByRole('complementary', { name: '任务详情' })).toBeTruthy()
-  fireEvent.click(await within(screen.getByRole('complementary', { name: '任务详情' })).findByRole('button', { name: fileName }))
+  const restoredDetail = screen.getByRole('complementary', { name: '任务详情' })
+  const restoredDetailHeading = within(restoredDetail).getByRole('heading', { name: '任务详情' })
+  await waitFor(() => expect(document.activeElement).toBe(restoredDetailHeading))
+  fireEvent.click(await within(restoredDetail).findByRole('button', { name: fileName }))
   secondMount.unmount()
 
   account = 'other-account'
@@ -389,7 +448,7 @@ it('reuses an open file without changing the record that authorized it', async (
   expect(call.mock.calls.filter(([action]) => action === 'taskFilePreview')).toHaveLength(1)
   const saved = JSON.parse(localStorage.getItem('sprix.market-workspace.v1.task-records.shared-file-user')!)
   expect(saved.openFiles).toEqual([{ path, rowId: 'original', tab: 'published' }])
-  const fileTab = within(viewer).getByRole('button', { name: file.fileName, exact: true })
+  const fileTab = within(viewer).getByRole('button', { name: file.fileName })
   fireEvent.click(within(viewer).getByRole('button', { name: '关闭详情' }))
   await waitFor(() => expect(document.activeElement).toBe(fileTab))
   expect(screen.getByText('delivery')).toBeTruthy()
@@ -397,4 +456,62 @@ it('reuses an open file without changing the record that authorized it', async (
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '发布记录' })))
   expect(screen.queryByRole('complementary')).toBeNull()
   expect(JSON.parse(localStorage.getItem('sprix.market-workspace.v1.task-records.shared-file-user')!).openFiles).toEqual([])
+})
+
+it('groups published rows by month and keeps missing dates and empty accepted records distinct', async () => {
+  vi.stubGlobal('sprixTestMarket', { call: async (action: string) => {
+    if (action === 'accountProfile') return { id: 'timeline-user' }
+    if (action === 'accepted') return []
+    return [
+      { id: 'nov', title: '较早任务', status: 'COMPLETED', createdAt: '2026-11-10T04:00:00Z' },
+      { id: 'unknown', title: '未知时间的任务', status: 'ENDED' },
+      { id: 'dec', title: '最近任务', status: 'ENDED', createdAt: '2026-12-12T04:00:00Z', refundedPoints: 2 },
+    ]
+  } })
+  render(<TaskRecordsPage />)
+  await screen.findByRole('button', { name: /最近任务/ })
+  expect(screen.getAllByRole('heading', { level: 2 }).map(node => node.textContent))
+    .toEqual(['2026年12月', '2026年11月', '未记录时间'])
+  expect(screen.getByRole('button', { name: /最近任务/ }).textContent).toContain('已退回 2 积分')
+  fireEvent.click(screen.getByRole('button', { name: '接单记录' }))
+  expect(await screen.findByRole('heading', { name: '暂无接单记录' })).toBeTruthy()
+  expect(screen.queryByRole('combobox', { name: '筛选执行 Bot' })).toBeNull()
+})
+
+it('keeps the selected record when the shell removes and restores the right track', async () => {
+  const record = { id: '12345678-1234-1234-1234-123456789abc', title: '从宽窗切回窄窗的任务', status: 'COMPLETED' }
+  vi.stubGlobal('sprixTestMarket', { call: async (action: string) =>
+    action === 'accountProfile' ? { id: 'publisher' } : action === 'publishedDetail' ? record : [record] })
+  const target = document.body.appendChild(document.createElement('div'))
+  const workspace = { target, canShow: true, setOpen: vi.fn() }
+  const view = render(<TaskRecordsPage rightWorkspace={workspace} />)
+  try {
+    fireEvent.click(await screen.findByRole('button', { name: /从宽窗切回窄窗的任务/ }))
+    expect(await within(target).findByRole('heading', { name: record.title })).toBeTruthy()
+    expect(within(target).getByText('已完成').getAttribute('data-tone')).toBe('neutral')
+    const header = within(target).getByLabelText('右侧工作区')
+    expect(within(header).getByRole('heading', { name: '任务详情' })).toBeTruthy()
+    expect(within(header).queryByRole('button', { name: '任务详情' })).toBeNull()
+    expect(within(header).queryByRole('button', { name: '返回任务记录' })).toBeNull()
+    expect(within(header).getByRole('button', { name: '关闭详情' })).toBeTruthy()
+    expect(screen.getByRole('main').hasAttribute('inert')).toBe(false)
+
+    view.rerender(<TaskRecordsPage rightWorkspace={{ ...workspace, canShow: false }} />)
+    expect(await screen.findByRole('heading', { name: record.title })).toBeTruthy()
+    expect(view.container.querySelector('main')?.hasAttribute('inert')).toBe(true)
+    expect(target.childElementCount).toBe(0)
+    expect(screen.getByLabelText('右侧工作区')).toBe(header)
+
+    fireEvent.click(within(header).getByRole('button', { name: '返回任务记录' }))
+    expect(view.container.querySelector('main')?.hasAttribute('inert')).toBe(false)
+    expect(screen.getByRole('button', { name: '发布记录' }).getAttribute('aria-pressed')).toBe('true')
+    const opener = screen.getByRole('button', { name: /从宽窗切回窄窗的任务/ })
+    await waitFor(() => expect(document.activeElement).toBe(opener))
+    fireEvent.click(opener)
+    view.rerender(<TaskRecordsPage rightWorkspace={workspace} />)
+    expect(await within(target).findByRole('heading', { name: record.title })).toBeTruthy()
+  } finally {
+    view.unmount()
+    target.remove()
+  }
 })

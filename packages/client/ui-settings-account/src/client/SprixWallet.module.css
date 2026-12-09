@@ -1,67 +1,73 @@
-.dialog { width: min(650px, 100%); max-height: 100%; }
+.dialog, .flowDialog { max-height: 100%; }
+.dialog { width: min(650px, 100%); }
+.flowDialog { width: min(470px, 100%); }
 .dialogContent { min-height: 0; }
 .dialogContent > :first-child { flex: none; }
-.dialogContent > :last-child { min-height: 0; overflow-y: auto; }
+.dialogContent > :last-child { min-height: 0; margin-block-start: 8px; overflow-y: auto; }
 
-.dialog h3 { font-size: 15px; margin: 22px 0 8px; }
-.dialog button {
-  padding: 6px 12px;
-  border-radius: 8px;
-  border: 0;
-  background: color-mix(in srgb, currentColor 7%, transparent);
+.dialog h3, .flowDialog h3 { font-size: 15px; font-weight: 500; margin: 16px 0 8px; }
+.tabs, .pagination { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block-start: 12px; }
+.tabs:first-child { margin-block-start: 0; }
+.tabs button[aria-pressed="true"] { background: var(--dsw-specific-sidebar-nav-item-active); color: var(--dsw-alias-label-primary); font-weight: 500; }
+.balances {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 126px), 1fr));
+  gap: 8px;
+  margin-block-start: 12px;
 }
-
-.dialog button:disabled { opacity: 0.45; cursor: default; }
-.tabs, .balances, .pagination { display: flex; align-items: center; gap: 8px; margin-top: 16px; }
-.tabs button[aria-pressed="true"] { background: #e8e7ff; color: #413498; font-weight: 650; }
-.balances { align-items: stretch; flex-wrap: wrap; }
-
 .balances > div {
-  flex: 1 1 125px;
-  background: color-mix(in srgb, #8779fa 10%, Canvas);
-  border-radius: 12px;
-  padding: 12px 15px;
+  min-width: 0;
+  background: var(--dsw-alias-bg-module-platform);
+  border-radius: var(--dsw-radius-md);
+  padding: 10px 12px;
 }
-
-.balances strong { display: block; margin-top: 6px; font-size: 24px; }
+.balances small { color: var(--dsw-alias-label-secondary); }
+.balances strong { display: block; margin-block-start: 4px; font-size: 22px; line-height: 28px; font-weight: 500; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.history { margin-block-start: 8px; }
 .ledger { list-style: none; margin: 0; padding: 0; }
 .ledger li {
   display: flex;
   justify-content: space-between;
   gap: 10px;
   padding: 9px 0;
-  border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+  border-top: 0.5px solid var(--dsw-alias-border-l3);
 }
+.ledger li > :first-child { min-width: 0; overflow-wrap: anywhere; }
 .ledger li > span:last-child { text-align: right; white-space: nowrap; }
-.dialog button.walletTask {
+.ledger small { display: block; color: var(--dsw-alias-label-secondary); }
+.dialog .walletTask {
+  display: inline;
+  min-height: 0;
   padding: 0;
   background: transparent;
   color: var(--dsw-alias-label-primary);
-  font-weight: 650;
+  font-weight: 500;
   text-align: left;
   text-decoration: underline;
   text-underline-offset: 3px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: inherit;
 }
 .pagination { justify-content: center; }
-.withdrawForm label, .ledger li small { display: block; }
-.withdrawAmount { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
-.withdrawAmount input {
-  flex: 1;
-  min-width: 0;
-  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
-  border-radius: 8px;
-  padding: 6px 10px;
-  color: inherit;
-  background: transparent;
-}
+.withdrawForm label { display: block; }
+.withdrawForm h3 { font-size: 18px; }
+.withdrawAmount, .walletActions, .withdrawActions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.withdrawAmount { margin-block: 8px 12px; }
+.withdrawActions { justify-content: flex-end; margin-block-start: 16px; }
+.amountInput { flex: 1 1 128px; min-width: 0; }
 .eligibilityPanel { height: 100%; overflow-y: auto; padding: 20px; }
-.eligibilityPanel h2 { font-size: 17px; margin: 0 0 16px; }
-.eligibilityPanel button, .eligibilityCard {
+.eligibilityPanel h2 { font-size: 17px; font-weight: 500; margin: 0 0 16px; }
+.eligibilityPanel > .walletActions:last-child { margin-block-start: 16px; }
+.eligibilityCard {
+  text-align: left;
   margin: 8px 0;
   padding: 8px 12px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-sm);
   background: color-mix(in srgb, currentColor 8%, transparent);
 }
-.eligibilityCard { text-align: left; }
 .eligibilityCard small { display: block; margin-top: 4px; }
+.receivingSummary { display: grid; gap: 8px; margin-block-start: 12px; }
+.receivingSummary p { margin: 0; color: var(--dsw-alias-label-secondary); }
+.receipt { padding: 10px 12px; background: var(--dsw-alias-bg-module-platform); border-radius: var(--dsw-radius-sm); }

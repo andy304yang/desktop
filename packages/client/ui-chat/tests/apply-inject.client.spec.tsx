@@ -143,6 +143,35 @@ async function bench(initialSettings?: ChatSettings, withBrowserRegistry = true,
 }
 
 describe('Chat inject API', () => {
+  it('hands the onboarding action to its own composer without changing a draft or sending', async () => {
+    const b = await bench()
+    try {
+      const otherId = await b.runtime.sessions.add({ id: 'other-chat' })
+      using other = b.runtime.sessions.retain(otherId)
+      await other.ready
+      const input = b.runtime.ctx.conversation.input.for(b.rootReference.binding.ctx)
+      const otherInput = b.runtime.ctx.conversation.input.for(other.binding.ctx)
+      input.setDraft('Preserve the welcome draft')
+      otherInput.setDraft('Preserve the other draft')
+      const focus = vi.spyOn(input, 'focus')
+      const otherFocus = vi.spyOn(otherInput, 'focus')
+      const entry = b.runtime.slots.entries('conversation.chat.node').find(item => item.options.key === 'sprix-getting-started')
+      const inject = entry?.inject as ((sessionId: SessionId) => { focusComposer(): void }) | undefined
+      if (!inject) throw new Error('Unable to find the onboarding slot')
+
+      inject(ROOT).focusComposer()
+
+      expect(focus).toHaveBeenCalledOnce()
+      expect(otherFocus).not.toHaveBeenCalled()
+      expect(input.state.getSnapshot().draft).toBe('Preserve the welcome draft')
+      expect(otherInput.state.getSnapshot().draft).toBe('Preserve the other draft')
+      expect(b.session.prompt).not.toHaveBeenCalled()
+    } finally {
+      b.rootReference[Symbol.dispose]()
+      await b.runtime.dispose()
+    }
+  })
+
   it('routes text gestures from each Chat view to the registered consumer with its own Session', async () => {
     const b = await bench()
     try {

@@ -553,6 +553,7 @@ function makeHarness(
       insertText: () => false,
       setDraft: () => {},
       persistDraft: () => {},
+      pickFiles: () => false,
       addAttachments: () => true,
       removeAttachment: () => {},
       pruneAttachments: () => {},

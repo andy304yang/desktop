@@ -215,6 +215,8 @@ it('keeps earnings navigation available when withdrawal history fails to load', 
   expect(await screen.findByRole('alert')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: '收益明细' }))
   expect(await screen.findByText('暂无收益明细')).toBeTruthy()
+  expect(screen.getByRole('region', { name: '收益明细' })).toBeTruthy()
+  expect(screen.queryByRole('heading', { name: '收益明细' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '提现记录' }))
   expect(await screen.findByRole('alert')).toBeTruthy()
   failWithdrawals = false
@@ -238,6 +240,7 @@ it('resumes the saved withdrawal with its original amount and key even after the
   render(<SprixWallet accountId="1000000001" close={() => {}} />)
   fireEvent.click(screen.getByRole('button', { name: '收益' }))
   fireEvent.click(await screen.findByRole('button', { name: '核对待确认的提现' }))
+  expect(screen.getByRole('heading', { name: '核对原申请' })).toBeTruthy()
   const input = screen.getByRole<HTMLInputElement>('textbox', { name: '提现金额（元）' })
   expect(input.value).toBe('15.00')
   expect(input.disabled).toBe(true)
@@ -329,7 +332,7 @@ it('continues an unbound account after confirmed identity and the eligibility ag
   const market = { call: invoke as <T>(action: string, input?: Record<string, string>) => Promise<T> }
   const onBound = vi.fn()
   render(<SprixReceivingAccount accountId={accountId} current={{ bound: false }} market={market} onClose={() => {}} onBound={onBound} />)
-  fireEvent.click(await screen.findByRole('button', { name: '开通接单资格', exact: true }))
+  fireEvent.click(await screen.findByRole('button', { name: '开通接单资格' }))
   fireEvent.change(screen.getByRole('textbox', { name: '真实姓名' }), { target: { value: '测试用户' } })
   fireEvent.change(screen.getByRole('textbox', { name: '身份证号' }), { target: { value: '12345619990101002X' } })
   fireEvent.click(screen.getByRole('button', { name: '生成支付宝核验二维码' }))

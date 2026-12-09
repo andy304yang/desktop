@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { DesktopMcpApplicationView, DesktopMcpConnectRequest, DesktopMcpConnectResult } from '@deepseek-ai/dsh-api-remotes/client'
-import { IconChevronLeftOutlineRegular, IconChevronRightOutlineRegular, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Checkbox, IconChevronRightOutlineRegular, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { BotCapabilityHeader, BotCapabilityState } from './BotCapabilityPanel.tsx'
 import css from './MarketPages.module.css'
 
 export type DesktopMcpRemote = Pick<Context['remote']['mcpManager'], 'desktopApplications' | 'connectDesktopApplication'
@@ -29,13 +30,15 @@ const authenticationLabels: Record<DesktopMcpApplicationView['auth'], string> = 
   mixed: 'OAuth 或无需身份验证',
 }
 
-export function DesktopMcpApps({ remote, onBack, agentName }: {
+export function DesktopMcpApps({ remote, agentName, onBack, onClose }: {
   remote: DesktopMcpRemote
-  onBack: () => void
   agentName?: string | undefined
+  onBack: () => void
+  onClose?: (() => void) | undefined
 }) {
   const [apps, setApps] = useState<DesktopMcpApplicationView[]>()
   const [loadFailed, setLoadFailed] = useState(false)
+  const [listRetrying, setListRetrying] = useState(false)
   const [dialog, setDialog] = useState<'add' | DesktopMcpApplicationView>()
   const [selectedId, setSelectedId] = useState<string>()
   const [existingId, setExistingId] = useState<string>()
@@ -81,7 +84,10 @@ export function DesktopMcpApps({ remote, onBack, agentName }: {
       } catch {
         if (active) setLoadFailed(true)
       } finally {
-        if (active) timer = window.setTimeout(() => void refreshApps(), 4_000)
+        if (active) {
+          setListRetrying(false)
+          timer = window.setTimeout(() => void refreshApps(), 4_000)
+        }
       }
     }
     void refreshApps()
@@ -100,31 +106,43 @@ export function DesktopMcpApps({ remote, onBack, agentName }: {
     } finally { setRetrying(undefined) }
   }
 
+  const connect = () => {
+    listScroll.current = list.current?.scrollTop ?? 0
+    setShowConnection(true)
+  }
+
   return <section className={css.mcpConfig} aria-label={showConnection ? '连接应用' : '应用配置'}>
-    <header className={css.mcpHeading}>
-      <button type="button" className={css.iconButton} aria-label={showConnection ? '返回应用' : '返回我的 Agent'}
-        onClick={showConnection ? () => setShowConnection(false) : onBack}>
-        <IconChevronLeftOutlineRegular aria-hidden="true"/>
-      </button>
-      <h2 ref={heading} tabIndex={-1}>{showConnection ? '连接应用' : agentName ? agentName + ' / 应用' : '应用管理'}</h2>
-    </header>
-    {agentName && !showConnection && <p className={css.muted}>以下应用与当前账号在这台电脑上的其他 Agent 共用。</p>}
+    <BotCapabilityHeader headingRef={heading} context={agentName} onClose={onClose}
+      title={showConnection ? '连接应用' : agentName ? '应用' : '应用管理'}
+      backLabel={showConnection ? '返回应用' : '返回我的 Agent'} onBack={showConnection ? () => { setShowConnection(false) } : onBack}/>
     <div className={css.mcpListPane} hidden={showConnection}>
-      <div className={css.mcpToolbar}>
-        <input type="search" aria-label="搜索应用" placeholder="搜索应用" value={search} maxLength={100}
+      {agentName && <p className={css.appSharingNote}>以下应用与当前账号在这台电脑上的其他 Agent 共用。</p>}
+      {!!apps?.length && <div className={css.mcpToolbar}>
+        <Input className={css.capabilitySearch ?? ''} type="search" aria-label="搜索应用" placeholder="搜索应用" value={search} maxLength={100}
           onChange={(event) => {
             setSearch(event.target.value)
             if (list.current) list.current.scrollTop = 0
           }}/>
-        <button type="button" className={css.button} onClick={() => {
-          listScroll.current = list.current?.scrollTop ?? 0
-          setShowConnection(true)
-        }}>连接应用</button>
-      </div>
-      {loadFailed && <p role="status">暂时无法读取应用状态。</p>}
-      {!apps && !loadFailed && <p role="status">正在读取应用…</p>}
-      {apps && !apps.length && <p>当前设备尚无已保存的应用。</p>}
-      {!!apps?.length && !visible?.length && <p>暂无匹配的应用。</p>}
+        <Button variant="outline" onClick={connect}>连接应用</Button>
+      </div>}
+      {loadFailed && <BotCapabilityState title="应用状态暂时无法读取" live="assertive"
+        action={<div className={css.actions}>
+          <Button variant="outline" size="sm" aria-disabled={listRetrying} onClick={() => {
+            if (listRetrying) return
+            setListRetrying(true)
+            setRefresh(value => value + 1)
+          }}>{listRetrying ? '正在重试…' : '重试'}</Button>
+          {!apps?.length && <Button variant="outline" size="sm" onClick={connect}>连接应用</Button>}
+        </div>}>
+        {apps?.length ? <p>先为你保留上次读取的应用。</p> : null}
+      </BotCapabilityState>}
+      {!apps && !loadFailed && <BotCapabilityState title="正在读取应用…"/>}
+      {apps?.length === 0 && !loadFailed && <BotCapabilityState title="还没有连接应用"
+        action={<Button variant="primary" onClick={connect}>连接应用</Button>}>
+        <p>连接后，Sprix Bot 可以使用该应用提供的工具。</p>
+      </BotCapabilityState>}
+      {!!apps?.length && !visible?.length && <BotCapabilityState title="没有找到匹配的应用"
+        action={<Button variant="outline" size="sm" onClick={() => { setSearch('') }}>清除搜索</Button>}/>}
       {!!visible?.length && <ul ref={list} className={css.mcpApps}>{visible.map(app => <li key={app.id}>
         <button type="button" className={css.mcpAppRow} aria-label={`查看应用 ${app.name}`} onClick={(event) => {
           opener.current = event.currentTarget
@@ -137,13 +155,10 @@ export function DesktopMcpApps({ remote, onBack, agentName }: {
         </button>
       </li>)}</ul>}
     </div>
-    {showConnection && <>
-      <details className={css.mcpConnectActions}>
-        <summary className={css.button}>添加自定义</summary>
-        <button type="button" className={css.button} onClick={() => setDialog('add')}>添加自定义 MCP 服务器</button>
-      </details>
-      <p>暂无可直接连接的应用。</p>
-    </>}
+    {showConnection && <div className={css.capabilityBody}><BotCapabilityState title="添加自定义应用"
+      action={<Button variant="primary" onClick={() => { setDialog('add') }}>添加自定义 MCP 服务器</Button>}>
+      <p>暂时没有可直接连接的应用。你可以使用 MCP 服务器的 HTTPS 地址手动添加。</p>
+    </BotCapabilityState></div>}
     {selected && !dialog && <Modal open title={selected.name} closeLabel="关闭应用详情"
       onClose={() => { setSelectedId(undefined); setExistingId(undefined) }} className={css.connectModal ?? ''}>
       <div className={css.mcpForm}>
@@ -157,14 +172,14 @@ export function DesktopMcpApps({ remote, onBack, agentName }: {
         {retryFailed && <p role="alert" className={css.error}>未能重新启动连接，请稍后再试。</p>}
         <div className={css.actions}>
           {(selected.status === 'waiting-credentials' || selected.status === 'failed') && selected.canReauthorize &&
-            <button type="button" className={css.button} onClick={() => setDialog(selected)}>重新授权</button>}
-          {selected.status === 'failed' && <button type="button" className={css.button} disabled={retrying !== undefined}
-            onClick={() => void retry(selected.id)}>{retrying === selected.id ? '正在重试…' : '重试连接'}</button>}
+            <Button type="button" variant="outline" onClick={() => { setDialog(selected) }}>重新授权</Button>}
+          {selected.status === 'failed' && <Button type="button" variant="outline" disabled={retrying !== undefined}
+            onClick={() => void retry(selected.id)}>{retrying === selected.id ? '正在重试…' : '重试连接'}</Button>}
         </div>
       </div>
     </Modal>}
     {dialog && <DesktopMcpDialog remote={remote} application={dialog === 'add' ? undefined : dialog}
-      close={() => setDialog(undefined)} saved={(existing) => {
+      close={() => { setDialog(undefined) }} saved={(existing) => {
         setDialog(undefined)
         if (dialog === 'add') setShowConnection(false)
         if (existing) {
@@ -236,16 +251,16 @@ function DesktopMcpDialog({ remote, close, saved, application }: {
   async function connect() {
     if (request.current) return
     const input = draft.auth && draft.riskConfirmed ? { ...draft, auth: draft.auth } : undefined
-    const submit = application
+    const send = application
       ? (signal: AbortSignal) => remote.reauthorizeDesktopMcpApplication(application.id, signal)
       : input && ((signal: AbortSignal) => remote.connectDesktopApplication(input, signal))
-    if (!submit) return
+    if (!send) return
     const controller = new AbortController()
     request.current = controller
     setFeedback('')
     setPending(true)
     try {
-      const result = await submit(controller.signal)
+      const result = await send(controller.signal)
       if (controller.signal.aborted) {
         if (result.ok && result.value.kind === 'authorize') {
           void remote.cancelDesktopMcpAuthorization(result.value.id).catch(() => undefined)
@@ -274,40 +289,39 @@ function DesktopMcpDialog({ remote, close, saved, application }: {
           window.open(authorization.url, '_blank', 'noopener,noreferrer')
           void verifyAuthorization(authorization.id)
         }}>{pending ? '重新打开授权页面' : '打开授权页面'}</a>
-      <button type="button" className={css.button} onClick={close}>取消</button>
+      <Button type="button" variant="outline" onClick={close}>取消</Button>
     </div> : application ? <div className={css.mcpForm}>
       <p>授权成功并通过工具验证后，将更新这个应用的连接。</p>
       {feedback && <p role="alert" className={css.error}>{feedback}</p>}
       <div className={css.actions}>
-        <button type="button" className={css.button} onClick={close}>取消</button>
-        <button type="button" className={css.button} data-primary disabled={pending} onClick={() => void connect()}>
+        <Button type="button" variant="outline" onClick={close}>取消</Button>
+        <Button type="button" variant="primary" disabled={pending} onClick={() => void connect()}>
           {pending ? '正在准备授权…' : '开始重新授权'}
-        </button>
+        </Button>
       </div>
     </div> : <form className={css.mcpForm} onSubmit={(event) => { event.preventDefault(); void connect() }}>
-      <label>名称<input required maxLength={40} data-modal-autofocus="" disabled={pending} value={draft.name}
-        onChange={event => setDraft(value => ({ ...value, name: event.target.value }))}/></label>
-      <label>描述<textarea required rows={2} maxLength={200} disabled={pending} value={draft.description}
-        onChange={event => setDraft(value => ({ ...value, description: event.target.value }))}/></label>
-      <label>服务器 URL<input required type="url" maxLength={2048} placeholder="https://example.com/mcp" disabled={pending}
-        value={draft.url} onChange={event => setDraft(value => ({ ...value, url: event.target.value }))}/></label>
-      <label>身份验证方式<select required disabled={pending} value={draft.auth}
-        onChange={event => setDraft(value => ({ ...value, auth: event.target.value as typeof draft.auth }))}>
+      <label className={css.mcpField}>名称<Input required maxLength={40} data-modal-autofocus="" disabled={pending} value={draft.name}
+        onChange={(event) => { setDraft(value => ({ ...value, name: event.target.value })) }}/></label>
+      <label className={css.mcpField}>描述<textarea required rows={2} maxLength={200} disabled={pending} value={draft.description}
+        onChange={(event) => { setDraft(value => ({ ...value, description: event.target.value })) }}/></label>
+      <label className={css.mcpField}>服务器 URL<Input required type="url" maxLength={2048} placeholder="https://example.com/mcp" disabled={pending}
+        value={draft.url} onChange={(event) => { setDraft(value => ({ ...value, url: event.target.value })) }}/></label>
+      <label className={css.mcpField}>身份验证方式<select required disabled={pending} value={draft.auth}
+        onChange={(event) => { setDraft(value => ({ ...value, auth: event.target.value as typeof draft.auth })) }}>
         <option value="">请选择</option>
         <option value="oauth">OAuth</option>
         <option value="none">无需身份验证</option>
         <option value="mixed">OAuth 或无需身份验证</option>
       </select></label>
-      <label className={css.mcpRisk}><input type="checkbox" checked={draft.riskConfirmed} disabled={pending}
-        onChange={event => setDraft(value => ({ ...value, riskConfirmed: event.target.checked }))}/>
-        我已了解并愿意继续。远程服务在调用时可能收到工具参数和任务资料，请仅连接可信服务器。
-      </label>
+      <Checkbox className={css.mcpRisk} checked={draft.riskConfirmed} disabled={pending}
+        onChange={(checked) => { setDraft(value => ({ ...value, riskConfirmed: checked })) }}
+        label="我已了解并愿意继续。远程服务在调用时可能收到工具参数和任务资料，请仅连接可信服务器。"/>
       {feedback && <p role="alert" className={css.error}>{feedback}</p>}
       <div className={css.actions}>
-        <button type="button" className={css.button} onClick={close}>取消</button>
-        <button type="submit" className={css.button} data-primary disabled={!draft.riskConfirmed || !draft.auth || pending}>
+        <Button type="button" variant="outline" onClick={close}>取消</Button>
+        <Button type="submit" variant="primary" disabled={!draft.riskConfirmed || !draft.auth || pending}>
           {pending ? '正在连接并查找工具…' : '连接并保存'}
-        </button>
+        </Button>
       </div>
     </form>}
   </Modal>

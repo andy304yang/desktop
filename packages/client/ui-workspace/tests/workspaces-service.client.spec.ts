@@ -311,7 +311,8 @@ function bench(options: BenchOptions = {}) {
     view.actions,
     notify,
   )
-  return { ctx, directoryPicker, sessions, uiWorkspace, workspaces, layout, selectPanel, view, notify, requestDraftInitialization, requestWorkspaceDraft }
+  return { ctx, directoryPicker, sessions, uiWorkspace, workspaces, layout, selectPanel, view, notify,
+    requestDraftInitialization, requestWorkspaceDraft }
 }
 
 function lastOpening(open: MockInstance<UiWorkspaceService['openWorkspace']>): Promise<void> {
@@ -782,8 +783,12 @@ describe('UiWorkspaceService', () => {
         sessions: sessionState([projectDraft, ordinaryDraft, ordinaryChat], 'pending'),
         workspaces: workspaceState([workspace('project', [projectDraft.id]),
           { ...workspace('ordinary', [ordinaryDraft.id, ordinaryChat.id]), isDefault: true }]),
-        configureSessions: sessions => {
-          sessions.create.mockImplementation(async request => request.agentPreset === 'cordis' ? created : request.sessionId!)
+        configureSessions: (sessions) => {
+          sessions.create.mockImplementation(async (request) => {
+            if (request?.agentPreset === 'cordis') return created
+            if (!request?.sessionId) throw new Error('Expected the fixture to restore a known session')
+            return request.sessionId
+          })
         },
       })
       await b.uiWorkspace.openWorkspace(wid('project'))

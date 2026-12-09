@@ -219,28 +219,6 @@
   margin-left: auto;
 }
 
-/* Compact close control. */
-.close {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: none;
-  border-radius: var(--dsw-radius-sm);
-  background: transparent;
-  cursor: pointer;
-  color: var(--dsw-alias-label-primary);
-}
-
-@media (hover: hover) {
-  .close:hover {
-    background-color: var(--dsw-alias-interactive-bg-hover);
-  }
-}
-
 /* Options area (figma Options 501:29983): pad (24,0,24,24), scrolls. */
 .options {
   grid-area: options;
@@ -340,3 +318,26 @@
    ui-web base.css's `body > :not(#root)` subtraction covers it wherever it
    overlaps a chrome row's drag — including above every column, which an in-root
    overlay could not promise once a chrome row declares drag itself. */
+
+/* Keep the existing Sprix sections in one dialog; at the narrow desktop
+   floor, moving navigation above the content leaves room for account actions. */
+@media (max-width: 680px) {
+  .panel[data-sprix-settings] {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-areas:
+      'title header'
+      'nav nav'
+      'options options';
+    max-width: calc(100vw - 24px);
+  }
+  .panel[data-sprix-settings] .nav { padding: 0; }
+  .panel[data-sprix-settings] .navList {
+    flex-direction: row;
+    overflow: auto hidden;
+    padding: 4px 16px 12px;
+  }
+  .panel[data-sprix-settings] .navCell { flex: none; white-space: nowrap; }
+  .panel[data-sprix-settings] .navTitle { padding-inline-start: 16px; }
+  .panel[data-sprix-settings] .options { padding-inline: 16px; }
+}

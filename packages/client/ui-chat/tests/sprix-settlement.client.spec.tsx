@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
+import { SessionId, SessionSeq } from '@deepseek-ai/dsh-session/types'
 import { SprixSettlementNodeView } from '../src/client/chat/SprixSettlementNodeView.tsx'
 import type { ChatNode } from '../src/client/contract/chat-nodes.ts'
 import { sprixSettlementDefinition } from '../src/client/conversation-nodes/sprix-settlement.ts'
-import { zh } from '../src/client/locale.ts'
 
 afterEach(() => {
   cleanup()
@@ -29,7 +28,7 @@ it.each([
       ...(handoff ? { followupSessionId: sessionId } : {}),
     },
   }
-  render(<SprixSettlementNodeView node={node} sessionId={sessionId} t={makeTranslate(zh)} />)
+  render(<SprixSettlementNodeView node={node} sessionId={SessionId(sessionId)} />)
   expect(await screen.findByText('测试 Bot · ' + title)).toBeTruthy()
   expect(screen.getByText(/预计报酬.*12\.00/)).toBeTruthy()
   expect(screen.queryByText('不在聊天显示.pdf')).toBeNull()
@@ -59,7 +58,7 @@ it.each([
       ...(reason ? { reason } : {}),
     },
   }
-  render(<SprixSettlementNodeView node={node} sessionId="source" t={makeTranslate(zh)} />)
+  render(<SprixSettlementNodeView node={node} sessionId={SessionId('source')} />)
   expect(await screen.findByText('测试 Bot · ' + label)).toBeTruthy()
   expect(screen.getByText(new RegExp(moneyLabel + '.*' + rewardCny.toFixed(2)))).toBeTruthy()
   if (reason) expect(screen.getByText(reason)).toBeTruthy()
@@ -79,7 +78,7 @@ it('keeps the former failure outside the card while displaying the currently acc
       outcome: 'EXECUTION_FAILED', rewardCny: 0, reason: '首次执行连接中断',
     },
   }
-  render(<SprixSettlementNodeView node={node} sessionId="source" t={makeTranslate(zh)} />)
+  render(<SprixSettlementNodeView node={node} sessionId={SessionId('source')} />)
   const card = within(await screen.findByRole('button', { name: /首次执行 Bot.*执行异常/ }))
   expect(card.getByText('当前状态：执行中 · 等待平台验收')).toBeTruthy()
   expect(card.getByText(/预计报酬.*20\.00/)).toBeTruthy()
@@ -102,7 +101,7 @@ it('uses the current accepted record to identify who cancelled the task', async 
       attemptId: 'first', botId: 'first-bot', occurredAt: 123, outcome: 'VALIDATION_FAILED', cancelled: true,
     },
   }
-  render(<SprixSettlementNodeView node={node} sessionId="source" t={makeTranslate(zh)} />)
+  render(<SprixSettlementNodeView node={node} sessionId={SessionId('source')} />)
   expect(await screen.findByText('当前状态：已结束')).toBeTruthy()
   expect(screen.queryByText('需求方已取消')).toBeNull()
   fireEvent.focus(window)
@@ -115,18 +114,18 @@ it('reads and refreshes current progress while preserving the recovered publicat
     .mockResolvedValue({ id: 'group-id', title: '正式委托', status: 'FINALIZING',
       tasks: [{ id: 'task', status: 'COMPLETED' }] })
   vi.stubGlobal('sprixTestMarket', { call })
-  const node: ChatNode<'sprix-settlement'> = {
+  const node = {
     kind: 'sprix-settlement', target: 'chat', key: 'published', id: 'published',
     anchorSeq: 3, location: { kind: 'session' }, visibility: 'visible',
     data: {
       eventId: 'published', accountId: 'owner', sourceSessionId: 'source',
       groupId: 'group-id', groupNo: 'SPX-G-PUBLISHED', groupTitle: '测试委托', occurredAt: 123,
     },
-  }
+  } satisfies ChatNode<'sprix-settlement'>
   expect(sprixSettlementDefinition.match({
-    type: 'sprix/market-publication', data: node.data, seq: 3, time: 123,
+    type: 'sprix/market-publication', data: node.data, seq: SessionSeq(3), time: 123,
   })).toEqual({ id: 'published', role: 'start' })
-  render(<SprixSettlementNodeView node={node} sessionId="source" t={makeTranslate(zh)} />)
+  render(<SprixSettlementNodeView node={node} sessionId={SessionId('source')} />)
   expect(await screen.findByRole('region', { name: '市场任务已发布' })).toBeTruthy()
   expect(screen.getByText('正式委托 · SPX-G-PUBLISHED')).toBeTruthy()
   expect(screen.getByRole('button', { name: /市场任务已发布.*SPX-G-PUBLISHED/ })).toBeTruthy()
@@ -150,16 +149,16 @@ it('shows the settled receipt in its source chat and hides it on account change 
       finalResult: 'PARTIALLY_SUCCEEDED', refundedPoints: 12,
     },
   }
-  const view = render(<SprixSettlementNodeView node={node} sessionId="source" t={makeTranslate(zh)} />)
+  const view = render(<SprixSettlementNodeView node={node} sessionId={SessionId('source')} />)
   expect(await screen.findByText(/SPX-G-SETTLED · 部分完成 · 已退回 12 积分/)).toBeTruthy()
   let detail: unknown
-  window.addEventListener('sprix:open-chat-task', event => { detail = (event as CustomEvent).detail }, { once: true })
+  window.addEventListener('sprix:open-chat-task', (event) => { detail = (event as CustomEvent).detail }, { once: true })
   fireEvent.click(screen.getByRole('button', { name: /市场任务已结算.*SPX-G-SETTLED/ }))
   expect(detail).toEqual({ accountId: 'owner', recordId: 'official-group-id', sessionId: 'source' })
 
-  view.rerender(<SprixSettlementNodeView node={node} sessionId="fork" t={makeTranslate(zh)} />)
+  view.rerender(<SprixSettlementNodeView node={node} sessionId={SessionId('fork')} />)
   expect(screen.queryByText('市场任务已结算')).toBeNull()
-  view.rerender(<SprixSettlementNodeView node={node} sessionId="source" t={makeTranslate(zh)} />)
+  view.rerender(<SprixSettlementNodeView node={node} sessionId={SessionId('source')} />)
   expect(await screen.findByText('市场任务已结算')).toBeTruthy()
   readCard.mockResolvedValue(null)
   await act(async () => window.dispatchEvent(new Event('sprix:session-changed')))

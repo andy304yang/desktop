@@ -45,7 +45,7 @@ it.each([null, [], ['unlabelled']])('omits unavailable catalog %j from both menu
 
 it('keeps Open in on the Sprix conversation header only', async () => {
   vi.stubGlobal('sprixTestMarket', {})
-  onTestFinished(() => vi.unstubAllGlobals())
+  onTestFinished(() => { vi.unstubAllGlobals() })
   const b = bench()
   await b.fiber.await()
   expect(b.resolve().source.getSnapshot()).toEqual([])

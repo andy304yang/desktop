@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MyBotsPage } from '../src/client/MyBotsPage.tsx'
 import type { DesktopMcpRemote } from '../src/client/DesktopMcpApps.tsx'
@@ -23,7 +23,11 @@ it('opens the default Bot’s desktop skills and searches only the announced met
     desktopSkillDetail: vi.fn<DesktopSkillsRemote['desktopSkillDetail']>()
       .mockResolvedValue({ ok: true, value: { content: '## 执行步骤\n\n首先列出目标。' } }),
   }
-  render(<MyBotsPage skills={skills}/>)
+  const target = render(<div />).container.querySelector('div')
+  if (!target) throw new Error('Missing workspace host')
+  const setOpen = vi.fn()
+  const page = (canShow: boolean) => <MyBotsPage skills={skills} rightWorkspace={{ target, canShow, setOpen }} />
+  const view = render(page(true))
   fireEvent.click(await screen.findByRole('button', { name: /闪电 AI/ }))
   fireEvent.click(screen.getByRole('button', { name: '查看技能' }))
   expect(screen.getByRole('heading', { name: '闪电 AI / 技能' })).toBeTruthy()
@@ -33,16 +37,23 @@ it('opens the default Bot’s desktop skills and searches only the announced met
   fireEvent.change(search, { target: { value: '项目' } })
   expect(screen.queryByRole('button', { name: '查看技能 review' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '查看技能 write-plan' }))
-  const detail = within(screen.getByRole('dialog', { name: 'write-plan' }))
+  const dialog = screen.getByRole('dialog', { name: 'write-plan' })
+  const detail = within(dialog)
   expect(await detail.findByRole('heading', { name: '执行步骤' })).toBeTruthy()
-  expect(skills.desktopSkillDetail).toHaveBeenCalledWith('write-plan', expect.any(AbortSignal))
+  view.rerender(page(false))
+  expect(target.contains(search)).toBe(false)
+  expect(screen.getByRole('dialog', { name: 'write-plan' })).toBe(dialog)
+  view.rerender(page(true))
+  expect(target.contains(search)).toBe(true)
+  expect(skills.desktopSkillList).toHaveBeenCalledTimes(1)
+  expect(skills.desktopSkillDetail).toHaveBeenCalledExactlyOnceWith('write-plan', expect.any(AbortSignal))
   fireEvent.click(detail.getByRole('button', { name: '关闭技能详情' }))
   expect(search.value).toBe('项目')
   fireEvent.click(screen.getByRole('button', { name: '返回我的 Agent' }))
   expect(screen.getByRole('heading', { name: '主要负责工作' })).toBeTruthy()
 })
 
-it('opens shared applications from the Agent toolbar and preserves search in child views', async () => {
+it('preserves search and shared-app disclosure in an Agent’s capability panel', async () => {
   vi.stubGlobal('sprixTestMarket', { call: async (action: string) => {
     if (action === 'accountProfile') return { id: 'app-list-user' }
     if (action === 'linkedAgents') return []
@@ -57,12 +68,18 @@ it('opens shared applications from the Agent toolbar and preserves search in chi
     cancelDesktopMcpAuthorization: vi.fn(), reauthorizeDesktopMcpApplication: vi.fn(), restart: vi.fn(),
   }
   render(<MyBotsPage mcp={mcp}/>)
-  fireEvent.click(await screen.findByRole('button', { name: '应用管理' }))
-  expect(screen.getByRole('heading', { name: '应用管理' })).toBeTruthy()
+  fireEvent.click(await screen.findByRole('button', { name: /闪电 AI/ }))
+  fireEvent.click(screen.getByRole('button', { name: '管理应用' }))
+  const capabilityHeading = screen.getByRole('heading', { name: '闪电 AI / 应用' })
+  expect(capabilityHeading.textContent).toBe('应用')
+  expect(screen.getByText('以下应用与当前账号在这台电脑上的其他 Agent 共用。')).toBeTruthy()
+  const capabilityHeader = within(capabilityHeading.closest('header')!)
+  expect(capabilityHeader.getByRole('button', { name: '关闭详情' })).toBeTruthy()
+  expect(capabilityHeader.getByRole('button', { name: '返回我的 Agent' })).toBeTruthy()
   expect(screen.queryByRole('heading', { name: '主要负责工作' })).toBeNull()
-  const search = screen.getByRole('searchbox', { name: '搜索应用' }) as HTMLInputElement
+  const search = await screen.findByRole<HTMLInputElement>('searchbox', { name: '搜索应用' })
   fireEvent.change(search, { target: { value: '+.' } })
-  expect(await screen.findByText('暂无匹配的应用。')).toBeTruthy()
+  expect(await screen.findByRole('heading', { name: '没有找到匹配的应用' })).toBeTruthy()
   fireEvent.change(search, { target: { value: 'DOC' } })
   const docs = screen.getByRole('button', { name: '查看应用 Docs' })
   expect(screen.queryByRole('button', { name: '查看应用 Desk' })).toBeNull()
@@ -75,14 +92,21 @@ it('opens shared applications from the Agent toolbar and preserves search in chi
   const list = screen.getByRole('list')
   list.scrollTop = 22
   fireEvent.click(screen.getByRole('button', { name: '连接应用' }))
-  expect(screen.getByRole('heading', { name: '连接应用' })).toBeTruthy()
+  expect(screen.getByRole('heading', { name: '闪电 AI / 连接应用' })).toBeTruthy()
   expect(screen.queryByRole('button', { name: '查看应用 Docs' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '返回应用' }))
   expect(search.value).toBe('DOC')
   expect(screen.getByRole('button', { name: '查看应用 Docs' })).toBe(docs)
   expect(list.scrollTop).toBe(22)
   fireEvent.click(screen.getByRole('button', { name: '返回我的 Agent' }))
-  expect(screen.getByRole('heading', { name: '我的 Agent' })).toBeTruthy()
+  expect(screen.getByRole('heading', { name: '主要负责工作' })).toBeTruthy()
+  const manage = screen.getByRole('button', { name: '应用管理' })
+  fireEvent.click(manage)
+  expect(screen.getByRole('heading', { name: '应用管理' })).toBeTruthy()
+  expect(screen.queryByRole('heading', { name: '主要负责工作' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '返回我的 Agent' }))
+  expect(screen.getByRole('heading', { name: '主要负责工作' })).toBeTruthy()
+  await waitFor(() => expect(document.activeElement).toBe(manage))
   expect(mcp.connectDesktopApplication).not.toHaveBeenCalled()
 })
 
@@ -117,6 +141,91 @@ it('restores a collapsed Bot tab for the same account and clears it when the acc
     expect(setOpen).toHaveBeenLastCalledWith(false)
   } finally {
     cleanup()
+    target.remove()
+  }
+})
+
+it('opens a single Bot detail pane when the shell has no right track and returns focus to its list row', async () => {
+  vi.stubGlobal('sprixTestMarket', { call: async (action: string) =>
+    action === 'accountProfile' ? { id: 'narrow-bots-user' } : [] })
+  const target = render(<div />).container.querySelector('div')
+  if (!target) throw new Error('Missing workspace host')
+  const view = render(<MyBotsPage rightWorkspace={{ target, canShow: false, setOpen: vi.fn() }} />)
+  const opener = await screen.findByRole('button', { name: /^闪电 AI/ })
+  fireEvent.click(opener)
+  const detail = screen.getByRole('complementary', { name: 'Agent 详情' })
+  const main = view.container.querySelector('main')
+  expect(main?.hasAttribute('inert')).toBe(true)
+  const heading = within(detail).getByRole('heading', { name: '闪电 AI' })
+  await waitFor(() => { expect(document.activeElement).toBe(heading) })
+  fireEvent.click(within(detail).getByRole('button', { name: '关闭详情' }))
+  expect(main?.hasAttribute('inert')).toBe(false)
+  await waitFor(() => { expect(document.activeElement).toBe(opener) })
+})
+
+it.each(['complete', 'cancel'])('keeps an application authorization across both layout changes, then can %s', async (outcome) => {
+  vi.stubGlobal('sprixTestMarket', { call: async (action: string) =>
+    action === 'accountProfile' ? { id: 'resize-auth-user' } : [] })
+  vi.stubGlobal('open', vi.fn())
+  const app = { id: 'docs', name: '资料搜索', description: '查找资料', auth: 'oauth' as const, status: 'connected' as const }
+  const saved = Promise.withResolvers<Awaited<ReturnType<DesktopMcpRemote['completeDesktopMcpAuthorization']>>>()
+  const mcp: DesktopMcpRemote = {
+    desktopApplications: vi.fn<DesktopMcpRemote['desktopApplications']>()
+      .mockResolvedValueOnce({ ok: true, value: [] })
+      .mockResolvedValue({ ok: true, value: [app] }),
+    connectDesktopApplication: vi.fn<DesktopMcpRemote['connectDesktopApplication']>()
+      .mockResolvedValue({ ok: true, value: { kind: 'authorize', id: 'attempt', url: 'https://example.test/authorize' } }),
+    completeDesktopMcpAuthorization: vi.fn<DesktopMcpRemote['completeDesktopMcpAuthorization']>().mockReturnValue(saved.promise),
+    cancelDesktopMcpAuthorization: vi.fn<DesktopMcpRemote['cancelDesktopMcpAuthorization']>().mockResolvedValue({ ok: true, value: undefined }),
+    reauthorizeDesktopMcpApplication: vi.fn(), restart: vi.fn(),
+  }
+  const target = document.body.appendChild(document.createElement('div'))
+  const setOpen = vi.fn()
+  const page = (canShow: boolean) => <MyBotsPage mcp={mcp} rightWorkspace={{ target, canShow, setOpen }} />
+  const view = render(page(true))
+  try {
+    fireEvent.click(await screen.findByRole('button', { name: /闪电 AI/ }))
+    fireEvent.click(within(target).getByRole('button', { name: '管理应用' }))
+    fireEvent.click(await within(target).findByRole('button', { name: '连接应用' }))
+    fireEvent.click(within(target).getByRole('button', { name: '添加自定义 MCP 服务器' }))
+    const dialog = screen.getByRole('dialog', { name: '添加自定义 MCP 服务器' })
+    const name = within(dialog).getByLabelText<HTMLInputElement>('名称')
+    fireEvent.change(name, { target: { value: app.name } })
+    fireEvent.change(within(dialog).getByLabelText('描述'), { target: { value: app.description } })
+    fireEvent.change(within(dialog).getByLabelText('服务器 URL'), { target: { value: 'https://example.test/mcp' } })
+    fireEvent.change(within(dialog).getByLabelText('身份验证方式'), { target: { value: app.auth } })
+    fireEvent.click(within(dialog).getByRole('checkbox'))
+
+    view.rerender(page(false))
+    expect(target.childElementCount).toBe(0)
+    expect(screen.getByRole('dialog', { name: '添加自定义 MCP 服务器' })).toBe(dialog)
+    expect(name.value).toBe(app.name)
+    fireEvent.click(within(dialog).getByRole('button', { name: '连接并保存' }))
+    fireEvent.click(await within(dialog).findByRole('link', { name: '打开授权页面' }))
+    const requestSignal = vi.mocked(mcp.completeDesktopMcpAuthorization).mock.calls[0]?.[1]
+    expect(requestSignal?.aborted).toBe(false)
+
+    view.rerender(page(true))
+    expect(within(target).getByRole('heading', { name: '闪电 AI / 连接应用' })).toBeTruthy()
+    expect(screen.getByRole('dialog', { name: '添加自定义 MCP 服务器' })).toBe(dialog)
+    expect(within(dialog).getByText('正在等待浏览器完成授权…')).toBeTruthy()
+    expect(requestSignal?.aborted).toBe(false)
+    expect(mcp.cancelDesktopMcpAuthorization).not.toHaveBeenCalled()
+    expect(mcp.connectDesktopApplication).toHaveBeenCalledTimes(1)
+
+    if (outcome === 'complete') {
+      await act(async () => { saved.resolve({ ok: true, value: { kind: 'saved', app } }) })
+      expect(await within(target).findByRole('button', { name: '查看应用 ' + app.name })).toBeTruthy()
+      expect(mcp.cancelDesktopMcpAuthorization).not.toHaveBeenCalled()
+    } else {
+      fireEvent.click(within(dialog).getByRole('button', { name: '取消' }))
+      expect(requestSignal?.aborted).toBe(true)
+      expect(mcp.cancelDesktopMcpAuthorization).toHaveBeenCalledExactlyOnceWith('attempt')
+      await act(async () => { saved.resolve({ ok: true, value: { kind: 'saved', app } }) })
+    }
+    expect(screen.queryByRole('dialog', { name: '添加自定义 MCP 服务器' })).toBeNull()
+  } finally {
+    view.unmount()
     target.remove()
   }
 })
@@ -242,7 +351,7 @@ it('keeps a creation draft on the current account without showing it as an activ
   vi.stubGlobal('sprixTestMarket', { call })
   function openDraft() {
     fireEvent.click(screen.getByRole('button', { name: '创建 Agent' }))
-    fireEvent.click(screen.getByRole('button', { name: '创建新 Agent' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '创建新 Agent' }))
     return within(screen.getByRole('dialog', { name: '创建新 Agent' }))
   }
 

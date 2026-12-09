@@ -1,5 +1,6 @@
+import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import { useEffect, useRef, useState } from 'react'
-import { Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import { SprixReceivingAccount, type ReceivingAccount } from './SprixReceivingAccount.tsx'
 import { SprixJobEligibility } from './SprixJobEligibility.tsx'
 import { SprixHelp } from './SprixHelp.tsx'
@@ -24,8 +25,13 @@ export type SprixWalletOverview = {
     marketDelegationNetPoints?: number
     settledTaskPoints?: number
     entries: Page<Entry & {
-      label: string; detail?: string; taskTitle?: string; taskGroupId?: string; taskGroupNo?: string
-      points: number; balanceAfter: number
+      label: string
+      detail?: string
+      taskTitle?: string
+      taskGroupId?: string
+      taskGroupNo?: string
+      points: number
+      balanceAfter: number
     }>
   }
   receivingAccount?: { status: string; accountMasked?: string }
@@ -103,9 +109,9 @@ function WithdrawForm({ wallet, accountId, onBack, onSubmitted, onBusy, onRecove
   const numeric = Number(value)
   const invalid = !value ? '请输入提现金额'
     : !/^\d+(?:\.\d{1,2})?$/.test(value) ? '请输入有效的提现金额'
-    : numeric <= 0 ? '请输入大于 0 的金额'
-    : numeric > withdrawalCap ? '单笔提现金额不能超过 ¥1,000,000'
-    : !uncertain && numeric > available ? '提现金额不能超过当前可提现收益' : ''
+      : numeric <= 0 ? '请输入大于 0 的金额'
+        : numeric > withdrawalCap ? '单笔提现金额不能超过 ¥1,000,000'
+          : !uncertain && numeric > available ? '提现金额不能超过当前可提现收益' : ''
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -113,7 +119,7 @@ function WithdrawForm({ wallet, accountId, onBack, onSubmitted, onBusy, onRecove
     setAttempted(true)
     const market = sprixMarket()
     if (invalid || !market) return
-    const id = requestId.current ??= crypto.randomUUID()
+    const id = requestId.current ??= randomUUID()
     pending.current = true
     setBusy(true)
     onBusy(true)
@@ -143,41 +149,44 @@ function WithdrawForm({ wallet, accountId, onBack, onSubmitted, onBusy, onRecove
     }
   }
 
-  return <form className={css.withdrawForm} onSubmit={event => { void submit(event) }}>
-    <h3>申请提现</h3>
+  return <form className={css.withdrawForm} onSubmit={(event) => { void submit(event) }}>
+    <h3>{uncertain ? '核对原申请' : '申请提现'}</h3>
+    {uncertain && <p>尚未收到明确回执。再次核对会沿用原金额，不会新建一笔申请。</p>}
     <p>支付宝收款账户 · {wallet.receivingAccount?.accountMasked || '已绑定'}</p>
     <p>可提现 {formatAsset(available, yuan)} · 提现处理中 {formatAsset(wallet.earnings.processingEarnings, yuan)}</p>
     <label htmlFor="sprix-withdrawal-amount">提现金额（元）</label>
     <div className={css.withdrawAmount}>
-      <input id="sprix-withdrawal-amount" type="text" inputMode="decimal" autoFocus
-        disabled={busy || uncertain || recovery !== undefined} value={value} onChange={event => {
+      <Input className={css.amountInput ?? ''} id="sprix-withdrawal-amount" type="text" inputMode="decimal" autoFocus
+        disabled={busy || uncertain || recovery !== undefined} value={value} onChange={(event) => {
           const next = event.target.value
           if (!/^\d{0,7}(?:\.\d{0,2})?$/.test(next)) return
           setValue(next)
           setError('')
           requestId.current = undefined
         }} />
-      <button type="button" disabled={busy || uncertain || recovery !== undefined} onClick={() => {
+      <Button variant="outline" type="button" disabled={busy || uncertain || recovery !== undefined} onClick={() => {
         setValue(Math.min(available, withdrawalCap).toFixed(2))
         setError('')
         requestId.current = undefined
-      }}>全部</button>
+      }}>全部</Button>
     </div>
-    <p>提现申请提交成功后，预计在 7 个工作日内完成处理。</p>
+    {!uncertain && <p>提现申请提交成功后，预计在 7 个工作日内完成处理。</p>}
     {(error || (attempted && invalid)) && <p role="alert">{error || invalid}</p>}
-    <div className={css.withdrawAmount}>
-      <button type="button" disabled={busy} onClick={() => onBack(uncertain ? 'withdrawals' : 'earnings')}>
+    <div className={css.withdrawActions}>
+      <Button variant="outline" type="button" disabled={busy} onClick={() => onBack(uncertain ? 'withdrawals' : 'earnings')}>
         {uncertain ? '查看提现记录' : '返回收益'}
-      </button>
-      {recovery ? <button type="button" disabled={busy} onClick={() => onRecover(recovery)}>
+      </Button>
+      {recovery ? <Button variant="primary" type="button" disabled={busy} onClick={() => onRecover(recovery)}>
         {withdrawalRecoveryLabel[recovery]}
-      </button> : <button type="submit" disabled={busy}>{busy ? '提交中…' : uncertain ? '重试同一笔申请' : '确认申请'}</button>}
+      </Button> : <Button variant="primary" type="submit" disabled={busy}>{busy ? '提交中…' : uncertain ? '重试同一笔申请' : '确认申请'}</Button>}
     </div>
   </form>
 }
 
 export function SprixWallet({ close, accountId, onTaskOpened }: {
-  close: () => void; accountId: string; onTaskOpened?: () => void
+  close: () => void
+  accountId: string
+  onTaskOpened?: () => void
 }) {
   const [tab, setTab] = useState<Tab>('points')
   const [page, setPage] = useState(1)
@@ -195,7 +204,7 @@ export function SprixWallet({ close, accountId, onTaskOpened }: {
   useEffect(() => {
     let active = true
     void (market?.call<SprixWalletOverview>('walletOverview', { accountId, tab, page: String(page) })
-      ?? Promise.resolve(null)).then(value => {
+      ?? Promise.resolve(null)).then((value) => {
       if (!active) return
       const available = tab === 'points' ? value?.points : value?.earnings
       setLoaded({ accountId, tab, page, request, wallet: available ? value : null })
@@ -250,116 +259,118 @@ export function SprixWallet({ close, accountId, onTaskOpened }: {
     }} />
   if (helpOpen) return <SprixHelp close={() => setHelpOpen(false)} />
   const earningsTabs = <div className={css.tabs} aria-label="收益记录类型">
-    <button aria-pressed={tab === 'earnings'} onClick={() => select('earnings')}>收益明细</button>
-    <button aria-pressed={tab === 'withdrawals'} onClick={() => select('withdrawals')}>提现记录</button>
+    <Button aria-pressed={tab === 'earnings'} onClick={() => select('earnings')}>收益明细</Button>
+    <Button aria-pressed={tab === 'withdrawals'} onClick={() => select('withdrawals')}>提现记录</Button>
   </div>
   return <Modal open title="钱包" closeLabel="关闭钱包" onClose={() => { if (!submitting) close() }}
     className={css.dialog as string} contentClassName={css.dialogContent as string}>
     {applying && wallet ? <WithdrawForm wallet={wallet} accountId={accountId} onBusy={setSubmitting} onRecover={recoverWithdrawal}
-      onBack={next => {
+      onBack={(next) => {
         select(next)
         retry(value => value + 1)
-      }} onSubmitted={applicationNo => {
+      }} onSubmitted={(applicationNo) => {
         setReceipt(applicationNo)
         select('withdrawals')
         retry(value => value + 1)
       }} /> : <>
-    <div className={css.tabs} aria-label="钱包分类">
-      <button aria-pressed={tab === 'points'} onClick={() => select('points')}>积分</button>
-      <button aria-pressed={tab !== 'points'} onClick={() => select('earnings')}>收益</button>
-    </div>
-    {receipt && tab !== 'points' && <p role="status">提现申请已提交 · {receipt}</p>}
-    {receivingFeedback && tab !== 'points' && <p role="status">{receivingFeedback}</p>}
-    {wallet && <>
-          <div className={css.balances}>
-            {tab === 'points' ? <>
-              <div><small>当前积分余额</small><strong>{formatAsset(wallet.points.balance)}</strong></div>
-              <div><small>{cumulativeConsumption === undefined ? '已结算委托消耗' : '累计消耗'}</small>
-                <strong>{formatAsset(cumulativeConsumption ?? wallet.points.settledTaskPoints)}</strong></div>
-            </> : <>
-              <div><small>可提现</small><strong>{formatAsset(wallet.earnings.availableEarnings, yuan)}</strong></div>
-              <div><small>累计收益</small><strong>{formatAsset(wallet.earnings.totalEarnings, yuan)}</strong></div>
-              <div><small>提现处理中</small><strong>{formatAsset(wallet.earnings.processingEarnings, yuan)}</strong></div>
-            </>}
-          </div>
-          {tab !== 'points' && <>
-            <div className={css.ledger}>
-              <p>支付宝收款账户 · {wallet.receivingAccount?.status === 'BOUND'
-                ? wallet.receivingAccount.accountMasked || '已绑定'
-                : wallet.receivingAccount?.status === 'UNBOUND' ? '未绑定' : '状态待确认'}</p>
-              <button type="button" disabled={wallet.withdrawalRecoveryUnavailable
-                || (!wallet.pendingWithdrawal && wallet.earnings.canWithdraw !== true)}
-                onClick={() => { setReceipt(''); setApplying(true) }}>
-                {wallet.pendingWithdrawal ? '核对待确认的提现' : '申请提现'}
-              </button>
-              {wallet.withdrawalRecoveryUnavailable && <p role="status">暂时无法读取待核对的提现申请。
-                {' '}<button type="button" onClick={() => retry(value => value + 1)}>重试读取</button>
-              </p>}
-              {(wallet.receivingAccount?.status === 'BOUND' || wallet.receivingAccount?.status === 'UNBOUND') &&
-                <button type="button" onClick={() => {
-                  setReceivingFeedback('')
-                  setReceiving({ bound: wallet.receivingAccount?.status === 'BOUND' })
-                }}>{wallet.receivingAccount.status === 'BOUND' ? '换绑提现账户' : '绑定提现账户'}</button>}
-              {wallet.earnings.canWithdraw === false && wallet.earnings.withdrawalBlockedReason &&
-                <p>{wallet.earnings.withdrawalBlockedReason}</p>}
-              <p>收益相关金额均为税前金额，实际打款时将根据第三方结算结果代扣税费。</p>
-            </div>
+      <div className={css.tabs} aria-label="钱包分类">
+        <Button aria-pressed={tab === 'points'} onClick={() => select('points')}>积分</Button>
+        <Button aria-pressed={tab !== 'points'} onClick={() => select('earnings')}>收益</Button>
+      </div>
+      {receipt && tab !== 'points' && <p role="status" className={css.receipt}>提现申请已提交 · {receipt}</p>}
+      {receivingFeedback && tab !== 'points' && <p role="status">{receivingFeedback}</p>}
+      {wallet && <>
+        <div className={css.balances}>
+          {tab === 'points' ? <>
+            <div><small>当前积分余额</small><strong>{formatAsset(wallet.points.balance)}</strong></div>
+            <div><small>{cumulativeConsumption === undefined ? '已结算委托消耗' : '累计消耗'}</small>
+              <strong>{formatAsset(cumulativeConsumption ?? wallet.points.settledTaskPoints)}</strong></div>
+          </> : <>
+            <div><small>可提现</small><strong>{formatAsset(wallet.earnings.availableEarnings, yuan)}</strong></div>
+            <div><small>累计收益</small><strong>{formatAsset(wallet.earnings.totalEarnings, yuan)}</strong></div>
+            <div><small>提现处理中</small><strong>{formatAsset(wallet.earnings.processingEarnings, yuan)}</strong></div>
           </>}
+        </div>
+        {tab !== 'points' && <>
+          <div className={css.receivingSummary}>
+            <p>支付宝收款账户 · {wallet.receivingAccount?.status === 'BOUND'
+              ? wallet.receivingAccount.accountMasked || '已绑定'
+              : wallet.receivingAccount?.status === 'UNBOUND' ? '未绑定' : '状态待确认'}</p>
+            <div className={css.walletActions}>
+              <Button variant="primary" type="button" disabled={wallet.withdrawalRecoveryUnavailable
+                  || (!wallet.pendingWithdrawal && wallet.earnings.canWithdraw !== true)}
+              onClick={() => { setReceipt(''); setApplying(true) }}>
+                {wallet.pendingWithdrawal ? '核对待确认的提现' : '申请提现'}
+              </Button>
+              {(wallet.receivingAccount?.status === 'BOUND' || wallet.receivingAccount?.status === 'UNBOUND') &&
+                  <Button variant="outline" type="button" onClick={() => {
+                    setReceivingFeedback('')
+                    setReceiving({ bound: wallet.receivingAccount?.status === 'BOUND' })
+                  }}>{wallet.receivingAccount.status === 'BOUND' ? '换绑提现账户' : '绑定提现账户'}</Button>}
+            </div>
+            {wallet.withdrawalRecoveryUnavailable && <p role="status">暂时无法读取待核对的提现申请。
+              {' '}<Button type="button" onClick={() => retry(value => value + 1)}>重试读取</Button>
+            </p>}
+            {wallet.earnings.canWithdraw === false && wallet.earnings.withdrawalBlockedReason &&
+                <p>{wallet.earnings.withdrawalBlockedReason}</p>}
+            <p>收益相关金额均为税前金额，实际打款时将根据第三方结算结果代扣税费。</p>
+          </div>
         </>}
-        {tab !== 'points' && earningsTabs}
-    {failed ? <p role="alert">钱包暂时无法读取。 <button onClick={() => retry(value => value + 1)}>重试</button></p>
-      : !wallet ? <p role="status">正在读取钱包…</p>
-        : <>
-          <h3>{tab === 'points' ? '积分流水' : tab === 'earnings' ? '收益明细' : '提现记录'}</h3>
-          {navigationError && <p role="alert">{navigationError}</p>}
-          {tab === 'withdrawals' ? (
-            !wallet.withdrawals ? <p role="status">暂时无法读取提现记录</p>
-              : wallet.withdrawals.items.length ? <ul className={css.ledger}>
-                {wallet.withdrawals.items.map(entry => <li key={entry.id}>
-                  <span>
-                    <strong>{entry.applicationNo || '提现申请'}</strong>
-                    <small>{date.format(new Date(entry.appliedAt))}</small>
-                    {(entry.receivingAccountNameMasked || entry.receivingAccountMasked) &&
+      </>}
+      {tab !== 'points' && earningsTabs}
+      {failed ? <p role="alert">钱包暂时无法读取。 <Button onClick={() => retry(value => value + 1)}>重试</Button></p>
+        : !wallet ? <p role="status">正在读取钱包…</p>
+          : <section className={css.history} aria-label={tab === 'points' ? '积分流水' : tab === 'earnings' ? '收益明细' : '提现记录'}>
+            {tab === 'points' && <h3>积分流水</h3>}
+            {navigationError && <p role="alert">{navigationError}</p>}
+            {tab === 'withdrawals' ? (
+              !wallet.withdrawals ? <p role="status">暂时无法读取提现记录</p>
+                : wallet.withdrawals.items.length ? <ul className={css.ledger}>
+                  {wallet.withdrawals.items.map(entry => <li key={entry.id}>
+                    <span>
+                      <strong>{entry.applicationNo || '提现申请'}</strong>
+                      <small>{date.format(new Date(entry.appliedAt))}</small>
+                      {(entry.receivingAccountNameMasked || entry.receivingAccountMasked) &&
                       <small>{[entry.receivingAccountNameMasked, entry.receivingAccountMasked].filter(Boolean).join(' · ')}</small>}
-                    {entry.status === 'PAID' && entry.payoutAt && <small>打款时间 {date.format(new Date(entry.payoutAt))}</small>}
-                    {entry.status === 'REJECTED' && entry.auditReason && <small>原因 {entry.auditReason}</small>}
-                    {entry.status === 'PAYOUT_FAILED' && <small>
-                      本次提现未能完成，提现金额已退回可提现收益。请检查收款账户状态后重试。
-                      {' '}<button type="button" className={css.walletTask} onClick={() => setHelpOpen(true)}>帮助与说明</button>
-                    </small>}
-                  </span>
-                  <span>{formatAsset(entry.amountCny, yuan)}
-                    <small>{withdrawalStatus[entry.status] ?? '状态待确认'}</small>
-                    {entry.status === 'PAID' && entry.withheldTaxCny != null && <small>代扣税额 {formatAsset(entry.withheldTaxCny, yuan)}</small>}
-                  </span>
-                </li>)}
-              </ul> : <p>暂无提现记录</p>
-          ) : ledger?.items.length ? <ul className={css.ledger}>
-            {ledger.items.map(entry => {
-              const isPoints = 'points' in entry
-              const recordId = isPoints ? entry.taskGroupId : entry.taskId
-              const title = isPoints ? entry.taskTitle || entry.label : entry.title || '收益记录'
-              const context = isPoints
-                ? [entry.taskTitle ? entry.label : entry.detail, entry.taskGroupNo].filter(Boolean)
-                : []
-              return <li key={entry.id}>
-                <span>{recordId && taskIdPattern.test(recordId) ? <button type="button" className={css.walletTask}
-                  onClick={() => openWalletTask(recordId, isPoints ? 'published' : 'accepted')}
-                  aria-label={(isPoints ? '查看委托详情 ' : '查看接单详情 ') + title}>{title}</button> : <strong>{title}</strong>}
+                      {entry.status === 'PAID' && entry.payoutAt && <small>打款时间 {date.format(new Date(entry.payoutAt))}</small>}
+                      {entry.status === 'REJECTED' && entry.auditReason && <small>原因 {entry.auditReason}</small>}
+                      {entry.status === 'PAYOUT_FAILED' && <small>
+                        本次提现未能完成，提现金额已退回可提现收益。请检查收款账户状态后重试。
+                        {' '}<Button type="button" className={css.walletTask} onClick={() => setHelpOpen(true)}>帮助与说明</Button>
+                      </small>}
+                    </span>
+                    <span>{formatAsset(entry.amountCny, yuan)}
+                      <small>{withdrawalStatus[entry.status] ?? '状态待确认'}</small>
+                      {entry.status === 'PAID' && entry.withheldTaxCny != null && <small>代扣税额 {formatAsset(entry.withheldTaxCny, yuan)}</small>}
+                    </span>
+                  </li>)}
+                </ul> : <p>暂无提现记录</p>
+            ) : ledger?.items.length ? <ul className={css.ledger}>
+              {ledger.items.map((entry) => {
+                const isPoints = 'points' in entry
+                const recordId = isPoints ? entry.taskGroupId : entry.taskId
+                const title = isPoints ? entry.taskTitle || entry.label : entry.title || '收益记录'
+                const context = isPoints
+                  ? [entry.taskTitle ? entry.label : entry.detail, entry.taskGroupNo].filter(Boolean)
+                  : []
+                return <li key={entry.id}>
+                  <span>{recordId && taskIdPattern.test(recordId) ? <Button type="button" className={css.walletTask}
+                    onClick={() => openWalletTask(recordId, isPoints ? 'published' : 'accepted')}
+                    aria-label={(isPoints ? '查看委托详情 ' : '查看接单详情 ') + title}>{title}</Button> : <strong>{title}</strong>}
                   <small>{[date.format(new Date(entry.createdAt)), ...context].join(' · ')}</small>
-                </span>
-                <span>{isPoints ? formatAsset(entry.points, pointsChange) + ' 积分' : formatAsset(entry.amountCny, yuan)}
-                  {isPoints && <small>余额 {formatAsset(entry.balanceAfter)}</small>}
-                </span>
-              </li>
-            })}
-          </ul> : <p>暂无{tab === 'points' ? '积分流水' : '收益明细'}</p>}
-          {pagination && pagination.totalPages > 1 && <div className={css.pagination}>
-            <button disabled={!pagination.hasPrevious} onClick={() => setPage(page - 1)}>上一页</button>
-            <span>{pagination.page} / {pagination.totalPages}</span>
-            <button disabled={!pagination.hasNext} onClick={() => setPage(page + 1)}>下一页</button>
-          </div>}
-        </>}
+                  </span>
+                  <span>{isPoints ? formatAsset(entry.points, pointsChange) + ' 积分' : formatAsset(entry.amountCny, yuan)}
+                    {isPoints && <small>余额 {formatAsset(entry.balanceAfter)}</small>}
+                  </span>
+                </li>
+              })}
+            </ul> : <p>暂无{tab === 'points' ? '积分流水' : '收益明细'}</p>}
+            {pagination && pagination.totalPages > 1 && <div className={css.pagination}>
+              <Button disabled={!pagination.hasPrevious} onClick={() => setPage(page - 1)}>上一页</Button>
+              <span>{pagination.page} / {pagination.totalPages}</span>
+              <Button disabled={!pagination.hasNext} onClick={() => setPage(page + 1)}>下一页</Button>
+            </div>}
+          </section>}
     </>}
   </Modal>
 }

@@ -67,12 +67,12 @@ export interface DesktopAccountBackend {
    * @param listener - state recipient.
    * @param failed - stream failure recipient.
    * @param expired - live credential-expiry recipient.
-   * @param onAnalyticsEnabledChanged - optional Desktop collection-policy recipient; disconnected streams publish false.
+   * @param onAnalyticsEnabledChanged - optional Desktop collection-policy recipient; an unavailable policy is undefined.
    * @returns stream disposer.
    */
   watch(
     listener: (state: AccountView) => void, failed: () => void, expired: () => void,
-    onAnalyticsEnabledChanged?: (enabled: boolean) => void,
+    onAnalyticsEnabledChanged?: (enabled: boolean | undefined) => void,
   ): () => void
 }
 
@@ -112,7 +112,7 @@ export function desktopAccountBackend(origin: string, invoke: AccountInvoke, coo
             const frame = parseRemoteStreamServerMessage(bytes.toString('utf8'))
             if (frame.streamId === analyticsPolicyStreamId) {
               if (frame.type === 'item' && typeof frame.value === 'boolean') onAnalyticsEnabledChanged?.(frame.value)
-              else onAnalyticsEnabledChanged?.(false)
+              else onAnalyticsEnabledChanged?.(undefined)
               return
             }
             if (frame.streamId === expiryStreamId && frame.type === 'item' && frame.value === 'session-expired') { expired(); return }
@@ -129,10 +129,10 @@ export function desktopAccountBackend(origin: string, invoke: AccountInvoke, coo
           } catch { socket?.close() }
         })
         socket.on('error', () => { socket?.close() })
-        socket.on('close', () => { if (!closed) { onAnalyticsEnabledChanged?.(false); failed(); retry = setTimeout(connect, 1000) } })
+        socket.on('close', () => { if (!closed) { onAnalyticsEnabledChanged?.(undefined); failed(); retry = setTimeout(connect, 1000) } })
       }
       connect()
-      return () => { closed = true; onAnalyticsEnabledChanged?.(false); clearTimeout(retry); socket?.close() }
+      return () => { closed = true; onAnalyticsEnabledChanged?.(undefined); clearTimeout(retry); socket?.close() }
     },
   }
 }

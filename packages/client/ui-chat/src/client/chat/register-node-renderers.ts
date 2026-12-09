@@ -32,8 +32,14 @@ export function registerChatNodeRenderers(
   presentation: ObservableSnapshot<ChatPresentationPolicy>,
 ): void {
   ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({
-    name: 'conversation.chat.node', key: 'sprix-getting-started',
-    inject: sessionId => ({ sessionId }),
+    name: 'conversation.chat.node', key: 'sprix-getting-started', locale: NS,
+    inject: sessionId => ({
+      sessionId,
+      focusComposer: () => {
+        const binding = ctx.sessions.binding(sessionId)
+        if (binding) binding.ctx.get('conversation')?.input.for(binding.ctx).focus()
+      },
+    }),
   }, SprixGettingStartedNodeView))
   ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({
     name: 'conversation.chat.node', key: 'sprix-settlement', locale: NS,

@@ -678,7 +678,7 @@ exports[`sidebar shell snapshots > renders the expanded column in the default lo
               <span
                 class="newSessionLabel wide"
               >
-                新会话
+                新聊天
               </span>
             </span>
           </span>

@@ -144,6 +144,7 @@ const kitBase: Omit<QuestionComposerProps, 'matched' | 'useStore' | 'useQuestion
     insertText: () => false,
     setDraft: () => { throw new Error('unused') },
     persistDraft: () => { throw new Error('unused') },
+    pickFiles: () => false,
     addAttachments: () => { throw new Error('unused') },
     removeAttachment: () => { throw new Error('unused') },
     pruneAttachments: () => { throw new Error('unused') },

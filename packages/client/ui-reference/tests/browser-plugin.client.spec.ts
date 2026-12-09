@@ -682,17 +682,17 @@ describe('pick and codec', () => {
 describe('reference preview', () => {
   it('checks a desktop file under the originating Session and preserves missing versus unavailable', async () => {
     vi.stubGlobal('__DSH_HOST_PATHS__', {})
-    onTestFinished(() => vi.unstubAllGlobals())
+    onTestFinished(() => { vi.unstubAllGlobals() })
     const { ctx } = await bench()
+    const target = '/workspace/docs/a b.md'
     const stat = vi.mocked(ctx.remote.workspaceFiles.stat)
-      .mockResolvedValueOnce({ ok: false, error: { code: 'workspace-file/not-found' } })
-      .mockResolvedValueOnce({ ok: false, error: { code: 'gateway/internal' } })
-      .mockResolvedValueOnce({ ok: true, value: {} })
+      .mockResolvedValueOnce({ ok: false, error: new RemoteError('workspace-file/not-found', 'not found', { path: target }) })
+      .mockResolvedValueOnce({ ok: false, error: new RemoteError('gateway/internal', 'file check unavailable', {}) })
+      .mockResolvedValueOnce({ ok: true, value: { absolutePath: target, version: 'fixture-v1' } })
     const entry = ctx.slots.entries('conversation.user.text.node').find(candidate => candidate.options.key === 'file')!
     const factory = entry.inject as NonNullable<typeof entry.inject> & ((id: SessionId) => FileReferenceInjected)
     const file = factory(session.sessionId)
     const signal = new AbortController().signal
-    const target = '/workspace/docs/a b.md'
     await expect(file.checkFile?.(target, signal)).resolves.toBe('missing')
     await expect(file.checkFile?.(target, signal)).resolves.toBe('unavailable')
     await expect(file.checkFile?.(target, signal)).resolves.toBe('available')

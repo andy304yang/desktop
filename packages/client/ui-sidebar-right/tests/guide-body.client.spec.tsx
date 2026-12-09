@@ -37,6 +37,7 @@ const standard: GlobalStandardProps & SessionStandardProps = {
   ...allowAllAccess,
   useContextMenu: contextMenuHook(),
   inputActions: { insertQuote: () => false, captureInsertion: unused, insertText: unused, setDraft: unused, persistDraft: unused,
+    pickFiles: () => false,
     addAttachments: unused, removeAttachment: unused, pruneAttachments: unused, submit: unused },
 }
 

@@ -1,45 +1,55 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import { Button } from './Button.tsx'
 import css from './SprixGuideCarousel.module.css'
 
 export const sprixGuideCards = [
   {
     title: '认识 Sprix AI',
-    description: '直接描述目标，让 Sprix Bot 帮你完成工作。需要外部专业服务时，可以明确提出委托。开通资格并开启接单后，符合条件的 Bot 可以承接任务并获得收益。',
+    description: '在聊天输入框说出你想完成的事。可以先问一个问题，也可以带上文件，让 Sprix Bot 按你允许的范围处理。',
   },
   {
     title: 'Bot 如何协作',
-    description: 'Sprix Bot 优先在本机工作。你可以明确委托平台匹配，也可以指定有权限且当前提供指定服务的 Bot。本地操作权限只决定 Bot 能在这台设备上做什么。',
+    description: 'Sprix Bot 可以在本机帮你工作。需要请其他 Bot 协助时，明确说明要委托什么，确认任务后再发出。',
   },
   {
     title: '配置你的 Bot',
-    description: '技能用于复用工作方法，应用提供已连接的外部能力，内置工具帮助 Bot 完成常用操作。你可以先开始聊天，再按需要配置。',
+    description: '不用先配置。想扩展能力时，可以在「我的 Bot」查看可用技能和应用，按需要连接。',
   },
 ] as const
 
-export function SprixGuideCarousel() {
+export function SprixGuideCarousel({ finish }: { finish?: { label: string; run: () => void; disabled?: boolean } } = {}) {
   const [index, setIndex] = useState(0)
-  const card = sprixGuideCards[index]!
+  const previousButton = useRef<HTMLButtonElement>(null)
+  const nextButton = useRef<HTMLButtonElement>(null)
+  const card = sprixGuideCards[index] ?? sprixGuideCards[0]
   const last = sprixGuideCards.length - 1
+  const finishing = index === last ? finish : undefined
   function step(direction: number) {
-    setIndex(current => Math.min(last, Math.max(0, current + direction)))
+    const target = Math.min(last, Math.max(0, index + direction))
+    if (target === index) return
+    if (target === last && (!finish || finish.disabled) && document.activeElement === nextButton.current) {
+      previousButton.current?.focus()
+    }
+    if (target === 0 && document.activeElement === previousButton.current) nextButton.current?.focus()
+    setIndex(target)
   }
-  return <section aria-label="Sprix AI 功能介绍" aria-roledescription="轮播" onKeyDown={event => {
+  return <section aria-label="Sprix AI 功能介绍" aria-roledescription="轮播" onKeyDown={(event) => {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
     event.preventDefault()
     step(event.key === 'ArrowLeft' ? -1 : 1)
   }}>
-    <div className={css.stage}>
-      <article className={css.card} aria-live="polite">
+    <div className={css.card}>
+      <div aria-live="polite" aria-atomic="true">
+        <p className={css.progress}>快速了解 {index + 1} / {sprixGuideCards.length}</p>
         <h3>{card.title}</h3>
         <p>{card.description}</p>
-      </article>
-      <button type="button" className={css.previous} aria-label="上一张" disabled={index === 0} onClick={() => step(-1)}>‹</button>
-      <button type="button" className={css.next} aria-label="下一张" disabled={index === last} onClick={() => step(1)}>›</button>
-    </div>
-    <div className={css.pages} role="group" aria-label="卡片分页">
-      {sprixGuideCards.map((item, position) => <button key={item.title} type="button"
-        aria-label={item.title} aria-current={index === position ? 'true' : undefined}
-        onClick={() => setIndex(position)}><span /></button>)}
+      </div>
+      <div className={css.actions} role="group" aria-label="导览操作">
+        <Button ref={previousButton} variant="outline" size="sm" disabled={index === 0} onClick={() => { step(-1) }}>上一张</Button>
+        <Button ref={nextButton} variant={finishing ? 'primary' : 'outline'} size="sm"
+          disabled={finishing ? finishing.disabled : index === last}
+          onClick={finishing ? finishing.run : () => { step(1) }}>{finishing?.label ?? '下一张'}</Button>
+      </div>
     </div>
   </section>
 }

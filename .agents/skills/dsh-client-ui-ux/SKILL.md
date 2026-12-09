@@ -37,6 +37,8 @@ Before handoff, review or push, check only new cumulative interactions, missing 
 
 These effort levels change only the additional design-review procedure. Existing [client test requirements](../../../packages/client/AGENTS.md), [GUI PR GIF requirements](../record-browser-gif/SKILL.md#every-gui-pull-request-includes-a-gif), and [designer/product approval](#design-review-escalation) still apply, including to local changes when their original triggers are met.
 
+For Sprix desktop shell work, use the [pinned Harness baseline and Figma mapping](../../../docs/sprix-desktop-design-baseline.md). Reuse the native shell, workspace tree, and session composer before introducing variants. Compare a representative assembled page against the running baseline before propagating a new shared treatment. This does not add review steps to local fixes. Reuse the existing semantic token and component variant. If a shared mapping changes, inspect assembled consumers at the same data, window size and theme before promoting it from design review.
+
 ## Select the rule owners
 
 For layout changes, read the alignment and spacing references. Read the icon reference when selecting, drawing or reviewing artwork, or when adding, changing or reviewing icon buttons, icon-only actions or informational icons, including reuse without artwork changes. Other tasks use the relevant sections below. Do not load all references by default. Existing responsive and official-artwork skills retain their scopes; numeric scales stay with their implementation owners.

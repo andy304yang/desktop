@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { SprixProfile, sprixMarket } from './SprixWallet.tsx'
 import css from './SprixWallet.module.css'
 import accountCss from './AccountSection.module.css'
@@ -65,8 +65,8 @@ export function SprixPhoneChange({ profile, market, onClose }: {
 
   const canSubmit = !busy && sentTo === target && code.length === 6 && (!verified || validPhone)
   return <Modal open title="换绑手机号" closeLabel="关闭手机号换绑" onClose={close}
-    className={accountCss.phoneChangeDialog as string} contentClassName={css.dialogContent as string}>
-    <form className={accountCss.phoneChangeForm} aria-label="手机号换绑" onSubmit={event => {
+    className={css.flowDialog as string} contentClassName={css.dialogContent as string}>
+    <form className={accountCss.phoneChangeForm} aria-label="手机号换绑" onSubmit={(event) => {
       event.preventDefault()
       if (!canSubmit) return
       void run(async () => {
@@ -83,16 +83,16 @@ export function SprixPhoneChange({ profile, market, onClose }: {
         <p>当前手机号已验证。换绑成功后，请使用新手机号重新登录。</p>
         <label htmlFor="sprix-new-phone">新手机号</label>
         <div className={css.withdrawAmount}>
-          <span>+86</span><input id="sprix-new-phone" autoComplete="tel-national" inputMode="tel" maxLength={11}
+          <span>+86</span><Input className={css.amountInput ?? ''} id="sprix-new-phone" autoComplete="tel-national" inputMode="tel" maxLength={11}
             value={newPhone} disabled={busy} aria-invalid={newPhone.length > 0 && !validPhone}
-            onChange={event => { setNewPhone(event.target.value.replace(/\D/g, '')); setCode(''); setError('') }} />
+            onChange={(event) => { setNewPhone(event.target.value.replace(/\D/g, '')); setCode(''); setError('') }} />
         </div>
         {newPhone && !validPhone && <p role="status">请输入正确手机号</p>}
       </> : <p>请先验证当前绑定的手机号 {profile.maskedPhone}。</p>}
       <label htmlFor="sprix-phone-change-code">短信验证码</label>
       <div className={css.withdrawAmount}>
-        <input id="sprix-phone-change-code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code}
-          disabled={busy} onChange={event => { setCode(event.target.value.replace(/\D/g, '')); setError('') }} />
+        <Input className={css.amountInput ?? ''} id="sprix-phone-change-code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code}
+          disabled={busy} onChange={(event) => { setCode(event.target.value.replace(/\D/g, '')); setError('') }} />
         <Button type="button" variant="outline" disabled={busy || seconds > 0 || (verified && !validPhone)} onClick={send}>
           {seconds > 0 ? seconds + ' 秒后重新获取' : sentTo === target ? '重新获取验证码' : '获取验证码'}
         </Button>

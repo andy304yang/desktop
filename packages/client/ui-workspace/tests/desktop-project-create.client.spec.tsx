@@ -28,12 +28,12 @@ it('starts in the project form and preserves the name across the native folder p
   fireEvent.click(view.getByRole('button', { name: '选择源文件夹' }))
   expect(view.queryByRole('dialog')).toBeNull()
   await act(async () => { first.resolve(null) })
-  expect(view.getByRole<HTMLInputElement>('textbox', { name: '项目名称' }).value).toBe('已有资料')
+  expect((view.getByRole('textbox', { name: '项目名称' }) as HTMLInputElement).value).toBe('已有资料')
   expect(createWorkspace).not.toHaveBeenCalled()
 
   fireEvent.click(view.getByRole('button', { name: '选择源文件夹' }))
   expect(await view.findByText(path)).toBeTruthy()
-  expect(view.getByRole<HTMLInputElement>('textbox', { name: '项目名称' }).value).toBe('已有资料')
+  expect((view.getByRole('textbox', { name: '项目名称' }) as HTMLInputElement).value).toBe('已有资料')
   expect(view.queryByRole('button', { name: '选择源文件夹' })).toBeNull()
   fireEvent.click(view.getByRole('button', { name: '创建项目' }))
   fireEvent.click(await view.findByRole('button', { name: '确认并创建' }))
@@ -55,7 +55,7 @@ it('returns to the draft when folder confirmation is canceled and closes when th
   fireEvent.click(view.getByRole('button', { name: '创建项目' }))
   await view.findByText(path)
   fireEvent.click(view.getByRole('button', { name: 'cancel' }))
-  expect(view.getByRole<HTMLInputElement>('textbox').value).toBe('报告')
+  expect((view.getByRole('textbox') as HTMLInputElement).value).toBe('报告')
   expect(onClose).not.toHaveBeenCalled()
   fireEvent.click(view.getByRole('button', { name: 'cancel' }))
   expect(onClose).toHaveBeenCalledOnce()
@@ -66,7 +66,7 @@ it('returns to the draft when folder confirmation is canceled and closes when th
 it('coalesces duplicate folder confirmations before a project is created', async () => {
   const path = '/projects/报告'
   let finishFolder!: (path: string) => void
-  const createProjectFolder = vi.fn(() => new Promise<string>(resolve => { finishFolder = resolve }))
+  const createProjectFolder = vi.fn(() => new Promise<string>((resolve) => { finishFolder = resolve }))
   const project = { workspaceId: 'reports' as WorkspaceId } as WorkspaceView
   const createWorkspace = vi.fn<WorkspaceBrowserProps['createWorkspace']>().mockResolvedValue(project)
   const onCreated = vi.fn()

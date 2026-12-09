@@ -604,12 +604,11 @@ async function main(): Promise<void> {
         hostUrl = ready.url
         void removeLegacyHostCookies(session.defaultSession.cookies, ready.url)
           .catch((error: unknown) => { console.error('desktop: legacy Host cookie cleanup failed', error) })
-        welcomeBackend = connectDesktopWelcome(ready.url, cookie)
-        analyticsEnabled = await welcomeBackend.analyticsEnabled().catch(() => false)
-        if (!reportedLaunch) { reportedLaunch = true; void track('desktop_app_launch', {}) }
         stopAccount?.()
-        const accountBackend = welcomeBackend.account
-        stopAccount = accountBackend.watch((state) => {
+        const connected = connectDesktopWelcome(ready.url, cookie)
+        welcomeBackend = connected
+        analyticsEnabled = false
+        stopAccount = connected.account.watch((state) => {
           if (quitting) return
           const attempt = state.attempt
           if (attempt?.phase === 'waiting-browser' && attempt.authorizeUrl !== undefined && openedAttempt !== attempt.id) {
@@ -624,7 +623,18 @@ async function main(): Promise<void> {
           // The stream reconnects; a transport failure does not change account state.
         }, () => {
           // An expired model login does not close the workspace.
-        }, (enabled) => { analyticsEnabled = enabled })
+        }, (enabled) => {
+          analyticsEnabled = enabled === true
+          if (reportedLaunch || enabled === undefined) return
+          if (!enabled) { reportedLaunch = true; return }
+          // A missing policy pauses collection without consuming the one startup report.
+          // Neither policy loading nor device probes should block the native window.
+          void Promise.resolve(startup).then(() => {
+            if (reportedLaunch || !analyticsEnabled || welcomeBackend !== connected || isQuitting()) return
+            reportedLaunch = true
+            return track('desktop_app_launch', {})
+          }).catch(() => {})
+        })
       },
       stop: async () => {
         analyticsEnabled = false
@@ -1621,7 +1631,8 @@ async function main(): Promise<void> {
   }
   const openInitialWindow = async (): Promise<void> => {
     if (quitting || recovery.active) return
-    const state = await readWelcomeState()
+    if (backend.host === undefined || welcomeBackend === undefined) throw new Error('desktop welcome: backend unavailable')
+    const state = await welcomeBackend.readStartupPreferences()
     if (isQuitting() || backend.state.phase !== 'ready') return
     nativeTheme.themeSource = state.themePreference
     locale = resolveDesktopStartupLocale(state.localePreference, systemLanguages)

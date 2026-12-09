@@ -19,7 +19,6 @@ function transport(preference?: string) {
     if (method === 'account/getState') value = { links: { usageUrl: 'http://localhost/usage', topUpUrl: 'http://localhost/top_up' }, status: 'signed-out', attempt: null }
     else if (method === 'settings/describe') value = { namespaces }
     else if (method === 'llm/listConfigurableProviders') value = [{ settingsNs: 'llm-pi-ai', settingsPath: ['profiles', 'example'] }]
-    else if (method === 'productAnalytics/enabled') value = true
     else if (method === 'productAnalytics/report') value = undefined
     else if (method === 'credentials/set') keys.set(payload.args.ref, payload.args.value)
     else value = Object.fromEntries(payload.args.refs.map(ref => [ref, { configured: keys.has(ref), writable: true }]))
@@ -32,14 +31,27 @@ const url = 'http://127.0.0.1:19387/'
 const cookie = 'dsh-auth-fixture=signed'
 
 describe('desktop welcome Web operations', () => {
+  it('reads startup appearance without waiting for provider, credential, or account APIs', async () => {
+    const host = transport('zh')
+    host.namespaces.push({ ns: 'ui-theme', value: { preference: 'dark' } })
+    const send: typeof host.send = vi.fn((input, init) => {
+      if (!input.endsWith('/api/settings/describe')) throw new Error('non-startup endpoint unavailable')
+      return host.send(input, init)
+    })
+    const backend = connectDesktopWelcome(url, cookie, send)
+    await expect(backend.readStartupPreferences()).resolves.toEqual({ localePreference: 'zh', themePreference: 'dark' })
+    expect(send).toHaveBeenCalledOnce()
+    expect(send.mock.calls[0]?.[1]?.headers).toMatchObject({ cookie })
+  })
+
   it.each(['light', 'dark', 'system'] as const)('reads the live %s theme in the existing settings request', async (preference) => {
     const host = transport()
     host.namespaces.push({ ns: 'ui-theme', value: { preference } })
     const backend = connectDesktopWelcome(url, cookie, host.send)
-    expect(await backend.read()).toMatchObject({ themePreference: preference })
+    expect(await backend.readStartupPreferences()).toMatchObject({ themePreference: preference })
     expect(host.send.mock.calls.filter(([input]) => input.endsWith('/api/settings/describe'))).toHaveLength(1)
     host.namespaces.find(item => item.ns === 'ui-theme')!.value.preference = 'system'
-    expect(await backend.read()).toMatchObject({ themePreference: 'system' })
+    expect(await backend.readStartupPreferences()).toMatchObject({ themePreference: 'system' })
   })
 
   it('falls back for an invalid optional theme without blocking startup metadata', async () => {
@@ -47,7 +59,7 @@ describe('desktop welcome Web operations', () => {
     host.namespaces.push({ ns: 'ui-theme', value: { preference: 'invalid' } })
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
-      expect(await connectDesktopWelcome(url, cookie, host.send).read()).toMatchObject({ themePreference: 'system' })
+      expect(await connectDesktopWelcome(url, cookie, host.send).readStartupPreferences()).toMatchObject({ themePreference: 'system' })
       expect(warn).toHaveBeenCalledOnce()
     } finally { warn.mockRestore() }
   })
@@ -55,7 +67,6 @@ describe('desktop welcome Web operations', () => {
   it('authenticates with the explicit Host cookie and stores only through the configured credential reference', async () => {
     const host = transport()
     const backend = connectDesktopWelcome(url, cookie, host.send)
-    expect(await backend.analyticsEnabled()).toBe(true)
     expect(await backend.save('sk-example')).toEqual({ ok: true })
     expect(host.keys.get('CUSTOM_DEEPSEEK_KEY')).toBe('sk-example')
     expect(await backend.read()).toEqual({ loggedIn: false, hasApiKey: true, writable: true, localePreference: null, themePreference: 'system' })

@@ -257,6 +257,7 @@ const unusedFactoryProps = {
     insertText: unusedFrameworkProp,
     setDraft: unusedFrameworkProp,
     persistDraft: unusedFrameworkProp,
+    pickFiles: () => false,
     addAttachments: unusedFrameworkProp,
     removeAttachment: unusedFrameworkProp,
     pruneAttachments: unusedFrameworkProp,

@@ -504,7 +504,12 @@
   pointer-events: none;
 }
 
-.projectsHeader:hover .projectAdd,
+@media (hover: hover) {
+  .projectsHeader:hover .projectAdd { opacity: 1; pointer-events: auto; }
+}
+@media (hover: none) {
+  .projectsHeader .projectAdd { opacity: 1; pointer-events: auto; }
+}
 .projectsHeader:focus-within .projectAdd {
   opacity: 1;
   pointer-events: auto;

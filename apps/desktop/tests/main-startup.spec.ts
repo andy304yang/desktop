@@ -205,7 +205,8 @@ const harness = await vi.hoisted(async () => {
   })
   let accountListener: ((state: AccountView) => void) | undefined
   let analyticsEnabled = true
-  let analyticsEnabledListener: ((enabled: boolean) => void) | undefined
+  let emitInitialAnalyticsPolicy = true
+  let analyticsEnabledListener: ((enabled: boolean | undefined) => void) | undefined
   const analytics = vi.fn(async (_event: unknown) => {})
   const nativeTheme = new class extends EventEmitter {
     themeSource = 'system'
@@ -233,12 +234,15 @@ const harness = await vi.hoisted(async () => {
 
     get analyticsEnabled() { return analyticsEnabled },
     set analyticsEnabled(value: boolean) { analyticsEnabled = value; analyticsEnabledListener?.(value) },
+    set emitInitialAnalyticsPolicy(value: boolean) { emitInitialAnalyticsPolicy = value },
+    disconnectAnalyticsPolicy() { analyticsEnabledListener?.(undefined) },
     watchAccount: (
       listener: (state: AccountView) => void, _failed: () => void, _expired: () => void,
-      onAnalyticsEnabledChanged?: (enabled: boolean) => void,
+      onAnalyticsEnabledChanged?: (enabled: boolean | undefined) => void,
     ) => {
       analyticsEnabledListener = onAnalyticsEnabledChanged
       accountListener = listener
+      if (emitInitialAnalyticsPolicy) onAnalyticsEnabledChanged?.(analyticsEnabled)
       return () => { accountListener = undefined; analyticsEnabledListener = undefined }
     },
     publishAccount(state: AccountView) { accountListener?.(state) },
@@ -273,6 +277,7 @@ const harness = await vi.hoisted(async () => {
     set closeWindowsOnQuit(value: boolean) { closeWindowsOnQuit = value },
     reset() {
       accountListener = undefined
+      emitInitialAnalyticsPolicy = true
       windows.length = 0
       views.length = 0; hosts.length = 0; handlers.clear(); app.removeAllListeners()
       trays.length = 0
@@ -423,10 +428,10 @@ vi.mock('../src/welcome-backend.ts', () => ({
   connectDesktopWelcome: (...args: unknown[]) => {
     harness.connectWelcome(...args)
     return {
-      analyticsEnabled: async () => harness.analyticsEnabled,
       report: harness.analytics,
       readLocalePreference: async () => null,
       read: async (): Promise<unknown> => (await harness.hosts.at(-1)!.fetch()).json() as Promise<unknown>,
+      readStartupPreferences: async (): Promise<unknown> => (await harness.hosts.at(-1)!.fetch()).json() as Promise<unknown>,
       save: async () => ({ ok: true }),
       account: { watch: harness.watchAccount, state: async () => ({ status: 'signed-out', attempt: null }) },
     }
@@ -746,6 +751,25 @@ describe('desktop main startup', () => {
     expect(existsSync(harness.app.getPath('logs'))).toBe(false)
     expect(writeCrashReport).not.toHaveBeenCalled()
     expect(harness.dialog.showMessageBox).not.toHaveBeenCalledWith(expect.objectContaining({ title: en.startupFailed }))
+  })
+
+  it('reveals the workspace before analytics policy arrives without double reporting launch', async () => {
+    harness.emitInitialAnalyticsPolicy = false
+    await readyForUpdate()
+    await invoke(DESKTOP_IPC.boot)
+    expect(harness.windows[0]?.show).toHaveBeenCalledOnce()
+    expect(harness.analytics).not.toHaveBeenCalled()
+    harness.disconnectAnalyticsPolicy()
+    await Promise.resolve()
+    expect(harness.analytics).not.toHaveBeenCalled()
+    harness.analyticsEnabled = true
+    await vi.waitFor(() => {
+      expect(harness.analytics).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ eventName: 'desktop_app_launch' }))
+    })
+    harness.analyticsEnabled = false
+    harness.analyticsEnabled = true
+    await Promise.resolve()
+    expect(harness.analytics).toHaveBeenCalledTimes(1)
   })
 
   it('starts the Host with authentication popups disabled when local settings are invalid', async () => {
@@ -3203,7 +3227,9 @@ it('disables native product events for a disabled Desktop launch', async () => {
   harness.prepared.resolve()
   await harness.hostStarted.promise
   harness.hosts[0]!.ready.resolve()
-  await harness.navigated.promise
+  await invoke(DESKTOP_IPC.boot)
   expect(harness.analytics).not.toHaveBeenCalled()
   harness.analyticsEnabled = true
+  await Promise.resolve()
+  expect(harness.analytics).not.toHaveBeenCalled()
 })

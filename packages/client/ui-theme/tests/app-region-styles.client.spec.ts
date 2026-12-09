@@ -67,6 +67,18 @@ interface ChromeRow {
 
 const CHROME_ROWS: readonly ChromeRow[] = [
   {
+    file: 'client/ui-brand-official/src/client/WorkspacePages.module.css',
+    selector: '.loginHeader',
+    markup: 'client/ui-brand-official/src/client/DesktopMarket.tsx',
+    height: ['min-height', 'var(--dsh-frame-top-clearance, 49px)'],
+  },
+  {
+    file: 'client/ui-brand-official/src/client/MarketPages.module.css',
+    selector: '.panelHeader',
+    markup: 'client/ui-brand-official/src/client/MarketWorkspace.tsx',
+    height: ['min-block-size', '48px'],
+  },
+  {
     file: 'client/ui-settings-account/src/client/OnboardingSurface.module.css',
     selector: '.dragBand',
     markup: 'client/ui-settings-account/src/client/OnboardingSurface.tsx',

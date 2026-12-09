@@ -42,7 +42,10 @@ export function apply(ctx: ClientContext): void {
       // Read the optional namespace directly so profiles without MCP still render.
       const mcp = page.id === 'sprix-bots' ? ctx.get('remote.mcpManager') : undefined
       const skills = page.id === 'sprix-bots' && productDesktop() ? ctx.get('remote.skills') : undefined
-      return createElement(WorkspacePage, { page, rightWorkspace, mcp, skills })
+      const layout = ctx.get('layout')
+      return createElement(WorkspacePage, { page, rightWorkspace, mcp, skills,
+        onNavigate: layout ? destination => layout.selectPanel(destination as Parameters<typeof layout.selectPanel>[0]) : undefined,
+      })
     }))
     ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
       name: 'sidebar.panellist', id: page.id, order: order - workspacePages.length, label: () => page.label,
@@ -92,7 +95,7 @@ export function apply(ctx: ClientContext): void {
       return () => window.removeEventListener('sprix:open-wallet-task', openWalletTask)
     }, 'Sprix wallet task navigation'))
     ctx.slots.inject('sidebar.brand.name', () =>
-      ctx.slots.register({ name: 'sidebar.brand.name' }, () => createElement('span', null, 'Sprix AI')))
+      ctx.slots.register({ name: 'sidebar.brand.name' }, () => createElement('span', { 'data-sprix-sidebar-brand': '' }, 'Sprix AI')))
     ctx.slots.inject('sidebar.footer.action', () =>
       ctx.slots.register({ name: 'sidebar.footer.action', id: 'sprix-receiving-status' }, WorkspaceReceivingStatus))
     ctx.slots.inject('conversation.input.right', () =>

@@ -1,9 +1,28 @@
+import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
+import { Button, Checkbox, Input } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { marketSessionChanged } from './MarketBridge.ts'
 import { OfficialBrandMark } from './Brand.tsx'
 import css from './WorkspacePages.module.css'
 
-type Row = { id: string; kind?: string; data?: { runId?: string; state?: string }; title?: string; summary?: string; status?: string; displayStatus?: string; content?: string; myClaimId?: string; taskNo?: string; executorAgentName?: string; taskId?: string; groupNo?: string; remaining?: number; rewardCny?: number; description?: string }
+type Row = {
+  id: string
+  kind?: string
+  data?: { runId?: string; state?: string }
+  title?: string
+  summary?: string
+  status?: string
+  displayStatus?: string
+  content?: string
+  myClaimId?: string
+  taskNo?: string
+  executorAgentName?: string
+  taskId?: string
+  groupNo?: string
+  remaining?: number
+  rewardCny?: number
+  description?: string
+}
 type Bridge = {
   call<T>(action: string, input?: Record<string,string>): Promise<T>
   onSessionExpired?(listener: (reason?: 'expired' | 'signed-out' | 'phone-changed') => void): () => void
@@ -40,7 +59,7 @@ export function DesktopLogin() {
   useEffect(() => {
     if (!api) return
     const current = ++verification.current
-    void api.call<boolean>('session').then(async value => {
+    void api.call<boolean>('session').then(async (value) => {
       const [activation, notice] = value ? [false, undefined] : await Promise.all([
         api.call<boolean>('activationStatus'), api.call<string | undefined>('sessionNotice'),
       ])
@@ -48,7 +67,7 @@ export function DesktopLogin() {
       setNeedsActivation(activation)
       setReady(value)
       if (notice) setFeedback(notice)
-    }).catch(error => {
+    }).catch((error) => {
       if (current !== verification.current) return
       setVerifyFailed(true)
       setFeedback(message(error))
@@ -56,7 +75,7 @@ export function DesktopLogin() {
     return () => { verification.current++ }
   }, [api, revision])
 
-  useEffect(() => api?.onSessionExpired?.(reason => {
+  useEffect(() => api?.onSessionExpired?.((reason) => {
     verification.current++
     setReady(false)
     setVerifyFailed(false)
@@ -75,9 +94,9 @@ export function DesktopLogin() {
   useEffect(() => {
     if (!api || !ready) return
     let active = true
-    void api.call<string | undefined>('gettingStarted').then(sessionId => {
+    void api.call<string | undefined>('gettingStarted').then((sessionId) => {
       if (active && sessionId) window.dispatchEvent(new CustomEvent('sprix:open-getting-started', { detail: sessionId }))
-    }).catch(error => { console.warn('Sprix welcome could not be opened', error) })
+    }).catch((error) => { console.warn('Sprix welcome could not be opened', error) })
     return () => { active = false }
   }, [api, ready])
 
@@ -101,7 +120,7 @@ export function DesktopLogin() {
     setFeedback('')
     try {
       if (action === 'sms') {
-        const result = await call<{resendAfter: number}>('sms', { phone })
+        const result = await call<{ resendAfter: number }>('sms', { phone })
         const time = Date.now()
         setNow(time)
         setResendAt(time + result.resendAfter * 1000)
@@ -133,36 +152,39 @@ export function DesktopLogin() {
     } catch (e) { setFeedback(message(e)) } finally { setPending(false) }
   }
   const valid = /^1\d{10}$/.test(phone)
-  return <dialog ref={dialog} className={css.login} aria-label={needsActivation ? '激活 Sprix 账户' : '登录你的工作区'} onCancel={event => event.preventDefault()}>
-    <header><OfficialBrandMark size={23}/><strong>Sprix AI</strong><small>桌面客户端</small></header>
-    {ready === undefined ? <form onSubmit={event => {
+  return <dialog ref={dialog} className={css.login} aria-label={needsActivation ? '激活 Sprix 账户' : '登录你的工作区'}
+    onCancel={event => event.preventDefault()}>
+    <header className={css.loginHeader} data-window-drag>
+      <OfficialBrandMark size={23}/><strong>Sprix AI</strong><small>桌面客户端</small>
+    </header>
+    {ready === undefined ? <form onSubmit={(event) => {
       event.preventDefault()
       setVerifyFailed(false)
       setFeedback('')
       retry(value => value + 1)
     }}>
       <h1>{verifyFailed ? '暂时无法核对登录状态' : '正在核对登录状态…'}</h1>
-      {verifyFailed && <><p role="status">{feedback}</p><button className={css.submit}>重试</button></>}
-    </form> : needsActivation ? <form onSubmit={event => { event.preventDefault(); void submit('activate') }}>
+      {verifyFailed && <><p role="status">{feedback}</p><Button type="submit" variant="primary" className={css.submit}>重试</Button></>}
+    </form> : needsActivation ? <form onSubmit={(event) => { event.preventDefault(); void submit('activate') }}>
       <div className={css.mark}><OfficialBrandMark size={39}/></div>
       <h1>激活 Sprix 账户</h1><p>手机号已验证。输入邀请码后进入工作区。</p>
-      <label>邀请码<span><input autoComplete="off" placeholder="请输入邀请码" value={invitationCode} maxLength={64}
+      <label className={css.formField}>邀请码<span className={css.fieldRow}><Input className={css.loginInput ?? ''} autoComplete="off" placeholder="请输入邀请码" value={invitationCode} maxLength={64}
         disabled={pending} onChange={event => setInvitationCode(event.target.value)}/></span></label>
       {feedback && <p role="status">{feedback}</p>}
       <div className={css.loginActions}>
-        <button type="button" disabled={pending} onClick={() => void submit('cancelActivation')}>返回登录</button>
-        <button className={css.submit} disabled={pending || !invitationCode.trim()}>激活并进入</button>
+        <Button variant="outline" disabled={pending} onClick={() => void submit('cancelActivation')}>返回登录</Button>
+        <Button type="submit" variant="primary" disabled={pending || !invitationCode.trim()}>激活并进入</Button>
       </div>
-    </form> : <form onSubmit={e => { e.preventDefault(); void submit('login') }}>
+    </form> : <form onSubmit={(e) => { e.preventDefault(); void submit('login') }}>
       <div className={css.mark}><OfficialBrandMark size={39}/></div>
-      <small>欢迎使用 SPRIX AI</small><h1>登录你的工作区</h1><p>使用手机号登录测试工作区。</p>
-      <label>手机号<span><b>+86</b><input autoComplete="tel-national" inputMode="tel" placeholder="请输入手机号" value={phone} maxLength={11} disabled={pending}
-        aria-invalid={phone.length > 0 && !valid} onChange={e => { setPhone(e.target.value.replace(/\D/g,'')); setCode(''); setFeedback('') }}/></span></label>
+      <h1>登录你的工作区</h1><p>使用手机号登录测试工作区。</p>
+      <label className={css.formField}>手机号<span className={css.fieldRow}><span className={css.countryCode}>+86</span><Input className={css.loginInput ?? ''} autoComplete="tel-national" inputMode="tel" placeholder="请输入手机号" value={phone} maxLength={11} disabled={pending}
+        aria-invalid={phone.length > 0 && !valid} onChange={(e) => { setPhone(e.target.value.replace(/\D/g,'')); setCode(''); setFeedback('') }}/></span></label>
       {phone.length > 0 && !valid && <p role="status">请输入正确手机号</p>}
-      <label>短信验证码<span><input autoComplete="one-time-code" inputMode="numeric" placeholder="请输入 6 位验证码" value={code} maxLength={6} disabled={pending} onChange={e => setCode(e.target.value.replace(/\D/g,''))}/><button type="button" disabled={!valid || pending || remaining > 0} onClick={() => void submit('sms')}>{remaining ? remaining + ' 秒后重新获取' : sentCode ? '重新获取验证码' : '获取验证码'}</button></span></label>
-      <label className={css.agree}><input type="checkbox" checked={agreed} disabled={pending} onChange={e => setAgreed(e.target.checked)}/>我已阅读并同意 <a href="https://a2a-test.shandian.work/terms" target="_blank" rel="noreferrer">用户协议</a> 和 <a href="https://a2a-test.shandian.work/privacy" target="_blank" rel="noreferrer">隐私政策</a></label>
+      <label className={css.formField}>短信验证码<span className={css.fieldRow}><Input className={css.loginInput ?? ''} autoComplete="one-time-code" inputMode="numeric" placeholder="请输入 6 位验证码" value={code} maxLength={6} disabled={pending} onChange={e => setCode(e.target.value.replace(/\D/g,''))}/><Button variant="outline" disabled={!valid || pending || remaining > 0} onClick={() => void submit('sms')}>{remaining ? remaining + ' 秒后重新获取' : sentCode ? '重新获取验证码' : '获取验证码'}</Button></span></label>
+      <div className={css.agree}><Checkbox label="我已阅读并同意" checked={agreed} disabled={pending} onChange={setAgreed} /><span><a href="https://a2a-test.shandian.work/terms" target="_blank" rel="noreferrer">用户协议</a> 和 <a href="https://a2a-test.shandian.work/privacy" target="_blank" rel="noreferrer">隐私政策</a></span></div>
       {feedback && <p role="status">{feedback}</p>}
-      <button className={css.submit} disabled={pending || !valid || code.length !== 6 || !agreed}>登录 →</button>
+      <Button type="submit" variant="primary" className={css.submit} disabled={pending || !valid || code.length !== 6 || !agreed}>登录 →</Button>
     </form>}<footer>Sprix AI · 你的本地工作伙伴</footer>
   </dialog>
 }
@@ -177,13 +199,13 @@ export function MarketList({ action }: { action: 'listings' | 'published' | 'acc
   useEffect(() => {
     let active = true
     setRows([]); setFeedback('正在读取…')
-    void call<Row[] | { items: Row[]; assessmentRequired: boolean }>(action).then(result => {
+    void call<Row[] | { items: Row[]; assessmentRequired: boolean }>(action).then((result) => {
       if (!active) return
       const items = Array.isArray(result) ? result : result.items
       requireAssessment(!Array.isArray(result) && result.assessmentRequired)
       setRows(items)
       setFeedback(items.length ? '' : '暂无记录')
-    }).catch(e => { if (active) setFeedback(message(e)) })
+    }).catch((e) => { if (active) setFeedback(message(e)) })
     return () => { active = false }
   }, [action, revision])
   async function claim(id: string) {
@@ -256,7 +278,7 @@ function RunDiagnostic({ runId }: { runId: string }) {
   const [detail, setDetail] = useState('')
   async function inspect() {
     try {
-      const result = await call<{code: string; stage?: string; status?: number} | null>('runDiagnostics', { runId })
+      const result = await call<{ code: string; stage?: string; status?: number } | null>('runDiagnostics', { runId })
       setDetail(result ? [result.code, result.stage, result.status && 'HTTP ' + result.status].filter(Boolean).join(' · ') : '后台暂无诊断码')
     } catch (error) { setDetail(message(error)) }
   }
@@ -268,12 +290,12 @@ export function Publish() {
   const [sid, session] = useState('')
   const [rows, show] = useState<Row[]>([])
   const [feedback, info] = useState('')
-  const [id, next] = useState(() => crypto.randomUUID())
+  const [id, next] = useState(randomUUID)
   const [busy, pending] = useState(false)
   useEffect(() => {
     if (!sid) return
     let active = true
-    const load = () => call<Row[]>('messages', { sessionId: sid }).then(items => { if (active) show(items) }).catch(e => { if (active) info(message(e)) })
+    const load = () => call<Row[]>('messages', { sessionId: sid }).then((items) => { if (active) show(items) }).catch((e) => { if (active) info(message(e)) })
     void load()
     const timer = setInterval(load, 3500)
     return () => { active = false; clearInterval(timer) }
@@ -281,9 +303,9 @@ export function Publish() {
   async function send() {
     pending(true)
     try {
-      const result = await call<{sessionId:string}>('publish', { text, sessionId: sid, messageId: id })
-      session(result.sessionId); next(crypto.randomUUID()); edit(''); info('消息已发送，可在任务记录中核对是否成单。')
+      const result = await call<{ sessionId:string }>('publish', { text, sessionId: sid, messageId: id })
+      session(result.sessionId); next(randomUUID()); edit(''); info('消息已发送，可在任务记录中核对是否成单。')
     } catch (e) { info(message(e)) } finally { pending(false) }
   }
-  return <section>{rows.map(row => <div key={row.id}><p>{row.content}</p>{row.kind === 'RUN_RESULT' && row.data?.runId && <RunDiagnostic runId={row.data.runId}/>}</div>)}<textarea aria-label="委托内容" placeholder="描述要委托其他 Bot 完成的任务" value={text} disabled={busy} onChange={e => { edit(e.target.value); next(crypto.randomUUID()) }}/><button disabled={busy || !text.trim()} onClick={() => void send()}>发送委托消息</button><p role="status">{feedback}</p></section>
+  return <section>{rows.map(row => <div key={row.id}><p>{row.content}</p>{row.kind === 'RUN_RESULT' && row.data?.runId && <RunDiagnostic runId={row.data.runId}/>}</div>)}<textarea aria-label="委托内容" placeholder="描述要委托其他 Bot 完成的任务" value={text} disabled={busy} onChange={(e) => { edit(e.target.value); next(randomUUID()) }}/><button disabled={busy || !text.trim()} onClick={() => void send()}>发送委托消息</button><p role="status">{feedback}</p></section>
 }

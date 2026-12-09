@@ -1,34 +1,17 @@
-.stage { position: relative; }
 .card {
-  min-height: 128px;
-  padding: 20px 42px;
+  display: grid;
+  gap: 16px;
+  padding: 16px;
+  min-inline-size: 0;
   border-radius: var(--dsw-radius-xl);
-  background: var(--dsw-alias-settings-card-fill);
-  border: 1px solid var(--dsw-alias-settings-card-stroke);
+  background: var(--dsw-alias-bg-module-platform);
 }
-.card h3 { margin: 0 0 10px; }
-.card p { margin: 0; line-height: 1.6; }
-.previous, .next, .pages button {
-  border: 0;
-  color: inherit;
-  background: transparent;
-  cursor: pointer;
+.card h3 {
+  margin: 4px 0 6px;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 24px;
 }
-.previous, .next {
-  position: absolute;
-  inset-block-start: 50%;
-  translate: 0 -50%;
-  width: 36px;
-  height: 38px;
-  border-radius: var(--dsw-radius-md);
-  font-size: 24px;
-  opacity: 0;
-}
-.previous { inset-inline-start: 4px; }
-.next { inset-inline-end: 4px; }
-.stage:hover button:not(:disabled), .stage:focus-within button:not(:disabled) { opacity: 1; }
-.previous:disabled, .next:disabled { visibility: hidden; }
-.pages { display: flex; justify-content: center; margin-top: 12px; }
-.pages button { display: grid; place-items: center; width: 30px; height: 30px; }
-.pages span { width: 8px; height: 8px; border-radius: 50%; background: currentColor; opacity: 0.28; }
-.pages button[aria-current="true"] span { opacity: 1; }
+.card p { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 14px; line-height: 22px; }
+.card .progress { font-size: 12px; line-height: 18px; font-variant-numeric: tabular-nums; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }

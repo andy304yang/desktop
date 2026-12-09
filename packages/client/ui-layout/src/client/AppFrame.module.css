@@ -146,6 +146,12 @@
   }
 }
 
+/* Sprix uses the same flat semantic sidebar surface as its Figma shell. The
+   brand seat narrows this treatment to the Sprix desktop, leaving Harness glass intact. */
+:global([data-platform='darwin']) .frame:not([data-sidebar-drawer]) .sidebarCol:has(:global([data-sprix-sidebar-brand])) {
+  background: var(--dsw-specific-sidebar-fill);
+}
+
 :global([data-platform='darwin']) .centerCol {
   background: var(--dsw-alias-bg-base);
   border-left: 0.5px solid var(--dsw-alias-border-l3);

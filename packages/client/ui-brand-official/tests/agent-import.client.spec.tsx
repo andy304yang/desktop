@@ -66,7 +66,7 @@ it('creates profiles in one click, keeps them across remounts, and avoids duplic
   })
   async function createBatch() {
     fireEvent.click(await screen.findByRole('button', { name: '创建 Agent' }))
-    fireEvent.click(screen.getByRole('button', { name: '从本机拆分 Agent' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '从本机拆分 Agent' }))
     const dialog = within(screen.getByRole('dialog'))
     fireEvent.click(dialog.getByRole('radio', { name: 'Codex' }))
     fireEvent.click(await dialog.findByRole('button', { name: '创建本机 Agent（2）' }))

@@ -2,7 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import {
-  IconAgentPresetOutlineRegular, IconBrowseOutlineRegular, IconChecklistOutlineRegular,
+  Button, IconAgentPresetOutlineRegular, IconBrowseOutlineRegular, IconChecklistOutlineRegular,
   IconListPenOutlineRegular, IconSendOutlineRegular, IconSparkleRegular, Modal,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import css from './HomeWorkspace.module.css'
@@ -54,7 +54,7 @@ function refreshParticipation(whenInFlight = false) {
 
   const request = api.call<Participation>('agentParticipation')
     .then(
-      status => {
+      (status) => {
         if (refreshInFlight === request) {
           publishParticipation(receivingState(status))
         }
@@ -158,37 +158,36 @@ Pick<PropsRuntime<'conversation.hero.actions'>, 'inputActions' | 'useInput'> & {
   return <>
     <div className={compact ? css.quickActions : css.heroActions} data-sprix-hero-actions={!compact || undefined}
       role="group" aria-label="对话快捷操作">
-      <button type="button" disabled={blocked} aria-label={compact ? '发布任务' : undefined} onClick={prefillDelegation}>
-        <IconSendOutlineRegular size={compact ? 15 : 18} />
-        <span><strong>{compact ? '发布任务' : '发布任务，委托其他 Bot 执行'}</strong></span>
-      </button>
-      <button type="button" disabled={blocked} aria-label={compact ? receivingLabel : undefined} onClick={prefillReceiving}>
-        <IconSparkleRegular size={compact ? 15 : 18} />
-        <span>
-          <strong>{compact ? receivingLabel : '让我的 Bot 接单赚钱'}</strong>
-          {!compact && <small>{enabled === undefined ? '接单状态待确认，可先查询'
-            : enabled ? '自动接单已开启，可随时关闭' : '开启接单，后台执行，获得收益'}</small>}
-        </span>
-      </button>
+      <Button variant={compact ? 'ghost' : 'outline'} size="sm" disabled={blocked}
+        aria-label="发布任务" icon={<IconSendOutlineRegular />} onClick={prefillDelegation}>
+        <span>发布任务</span>
+      </Button>
+      <Button variant={compact ? 'ghost' : 'outline'} size="sm" disabled={blocked}
+        aria-label={receivingLabel} icon={<IconSparkleRegular />} onClick={prefillReceiving}>
+        <span>{receivingLabel}</span>
+      </Button>
     </div>
     {replace && <Modal open title="替换当前草稿？" closeLabel="关闭草稿提示" onClose={() => setReplace(undefined)}
       description={canReplace ? '接单指令需要单独发送。继续会移除当前未发送的文字、引用和附件。'
         : '当前草稿或接单状态已变化，请关闭提示后再试。'}
       footer={<div className={css.draftActions}>
-        <button type="button" onClick={() => setReplace(undefined)}>继续编辑原草稿</button>
-        <button type="button" data-primary disabled={!canReplace} onClick={() => {
+        <Button variant="outline" onClick={() => setReplace(undefined)}>继续编辑原草稿</Button>
+        <Button variant="primary" disabled={!canReplace} onClick={() => {
           if (!canReplace || inputActions.captureInsertion().draftRev !== replace.input.draftRev) return
           for (const id of input.attachmentIds) inputActions.removeAttachment(id)
           inputActions.setDraft(receivingPrompt)
           setReplace(undefined)
-        }}>替换草稿</button>
+        }}>替换草稿</Button>
       </div>}/>}
   </>
 }
 
 export function WorkspaceHeroActions(props: PropsRuntime<'conversation.hero.actions'>) {
   return <>
-    {props.projectName && <h1 className={css.projectHeadline} data-sprix-project-headline="">你想在「{props.projectName}」中做什么？</h1>}
+    <div className={css.heroIntro}>
+      <h1 className={css.projectHeadline} data-sprix-project-headline="">你想完成什么？</h1>
+      <p>把目标告诉 Sprix Bot。可以先问问题，也可以带上文件一起做。</p>
+    </div>
     <WorkspaceActions {...props} compact={false} />
   </>
 }

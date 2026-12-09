@@ -356,6 +356,7 @@ function panelProps(data: WorkflowRunChatData, sessions = listState(), openSessi
       insertText: () => false,
       setDraft: () => {},
       persistDraft: () => {},
+      pickFiles: () => false,
       addAttachments: () => false,
       removeAttachment: () => {},
       pruneAttachments: () => {},

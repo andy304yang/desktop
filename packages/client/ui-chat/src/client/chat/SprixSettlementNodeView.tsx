@@ -3,9 +3,17 @@ import type { ChatNodeViewProps } from '../contract/slots.ts'
 import css from './ChatView.module.css'
 
 type AccountBridge = { call<T>(action: string, input: Record<string, string>): Promise<T> }
-type GroupCard = { id: string; title?: string; groupNo?: string; status?: string;
-  tasks?: { id: string; status: string; progress?: number }[]; unavailable?: true; estimatedRewardCny?: number; finalRewardCny?: number
-  publisherCancelled?: true }
+type GroupCard = {
+  id: string
+  title?: string
+  groupNo?: string
+  status?: string
+  tasks?: { id: string; status: string; progress?: number }[]
+  unavailable?: true
+  estimatedRewardCny?: number
+  finalRewardCny?: number
+  publisherCancelled?: true
+}
 const currency = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' })
 const sessionChange = 'sprix:session-changed'
 const inFlight = new WeakMap<AccountBridge, Map<string, Promise<GroupCard | null>>>()
@@ -72,7 +80,7 @@ const executionResults = {
 }
 
 export function SprixSettlementNodeView({ node, sessionId }:
-ChatNodeViewProps<'sprix-settlement'> & { sessionId: string }) {
+Pick<ChatNodeViewProps<'sprix-settlement'>, 'node' | 'sessionId'>) {
   const notice = node.data
   const target = notice.followupSessionId ?? notice.sourceSessionId
   const execution = 'taskId' in notice ? notice : undefined
@@ -91,7 +99,7 @@ ChatNodeViewProps<'sprix-settlement'> & { sessionId: string }) {
       const current = ++revision
       const action = attemptId && botId ? 'acceptedCard' : 'publishedCard'
       const input = { accountId, id, ...(attemptId && botId ? { attemptId, botId } : {}) }
-      void readGroupCard(market, key, action, input).then(card => {
+      void readGroupCard(market, key, action, input).then((card) => {
         if (current === revision) setView(card?.id === id ? { key, card } : undefined)
       }, () => { if (current === revision) setView(undefined) })
     }

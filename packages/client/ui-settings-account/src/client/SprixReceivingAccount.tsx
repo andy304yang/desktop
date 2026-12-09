@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Checkbox, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { sprixMarket } from './SprixWallet.tsx'
 import { SprixJobEligibility, type JobEligibility } from './SprixJobEligibility.tsx'
 import css from './SprixWallet.module.css'
@@ -51,7 +51,7 @@ export function SprixReceivingAccount({ accountId, current, market, onClose, onB
 
   useEffect(() => {
     let active = true
-    void market.call<JobEligibility>('receivingEligibility', { accountId }).then(value => {
+    void market.call<JobEligibility>('receivingEligibility', { accountId }).then((value) => {
       if (active) setEligibility(value)
     }, () => { if (active) setError('暂时无法核对接单资格，请重试。') })
     return () => { active = false }
@@ -88,55 +88,55 @@ export function SprixReceivingAccount({ accountId, current, market, onClose, onB
   }, [resendAt])
 
   if (openingEligibility) return <SprixJobEligibility accountId={accountId} market={market}
-    onClose={onClose} onOpened={next => {
+    onClose={onClose} onOpened={(next) => {
       setEligibility(next)
       setOpeningEligibility(false)
       window.dispatchEvent(new Event('sprix:eligibility-changed'))
     }} />
   return <Modal open title={title} closeLabel={'关闭' + title} onClose={() => { if (!busy) onClose() }}
-    className={css.dialog as string} contentClassName={css.dialogContent as string}>
+    className={css.flowDialog as string} contentClassName={css.dialogContent as string}>
     {eligibility === undefined ? error
-      ? <button disabled={busy} onClick={() => void run(async () => {
+      ? <Button variant="outline" disabled={busy} onClick={() => void run(async () => {
         setEligibility(await market.call<JobEligibility>('receivingEligibility', { accountId }))
-      })}>重试资格校验</button>
+      })}>重试资格校验</Button>
       : <p role="status">正在核对接单资格…</p>
       : !eligibility.open ? <>
         <h3>请先开通接单资格</h3>
         <p>绑定提现账户前，需要先完成 Sprix AI 接单资格开通和身份核验。</p>
-        <div className={css.withdrawAmount}>
-          <button onClick={onClose}>取消</button>
-          {!current.bound && <button onClick={() => setOpeningEligibility(true)}>开通接单资格</button>}
+        <div className={css.walletActions}>
+          <Button variant="outline" onClick={onClose}>取消</Button>
+          {!current.bound && <Button variant="primary" onClick={() => setOpeningEligibility(true)}>开通接单资格</Button>}
         </div>
       </> : waitingForPhone ? <>
         <p>请验证当前绑定的手机号。换绑成功前，原支付宝收款账户仍可使用。</p>
         <label htmlFor="sprix-receiving-code">短信验证码</label>
         <div className={css.withdrawAmount}>
-          <input id="sprix-receiving-code" inputMode="numeric" autoComplete="one-time-code" value={code}
+          <Input className={css.amountInput ?? ''} id="sprix-receiving-code" inputMode="numeric" autoComplete="one-time-code" value={code}
             onChange={event => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))} />
-          <button disabled={busy || seconds > 0} onClick={() => void run(async () => {
+          <Button variant="outline" disabled={busy || seconds > 0} onClick={() => void run(async () => {
             const result = await market.call<{ resendAfter?: number }>('sendReceivingCode', { accountId })
             const delay = result.resendAfter ?? 60
             setSeconds(delay)
             setResendAt(Date.now() + delay * 1000)
             setCode('')
-          })}>{seconds > 0 ? seconds + ' 秒后重发' : '获取验证码'}</button>
+          })}>{seconds > 0 ? seconds + ' 秒后重发' : '获取验证码'}</Button>
         </div>
-        <button disabled={busy || code.length !== 6} onClick={() => void run(async () => {
+        <div className={css.walletActions}><Button variant="primary" disabled={busy || code.length !== 6} onClick={() => void run(async () => {
           const result = await market.call<{ verificationToken?: string }>('verifyReceivingCode', { accountId, code })
           if (!result.verificationToken) throw new Error('暂时无法确认手机号核验结果。')
           setPhoneToken(result.verificationToken)
           setCode('')
-        })}>验证手机号</button>
+        })}>验证手机号</Button></div>
       </> : <>
         <p>已核验的实名 · {eligibility.realNameMasked || '已认证'}</p>
         {verification?.status !== 'PASSED' && <>
           <label htmlFor="sprix-receiving-alipay">支付宝账户</label>
           <div className={css.withdrawAmount}>
-            <input id="sprix-receiving-alipay" value={alipay} maxLength={120} disabled={busy}
-              onChange={event => { setAlipay(event.target.value); setVerification(undefined) }} />
-            <button disabled={busy || !alipay.trim()} onClick={() => void run(async () => {
+            <Input className={css.amountInput ?? ''} id="sprix-receiving-alipay" value={alipay} maxLength={120} disabled={busy}
+              onChange={(event) => { setAlipay(event.target.value); setVerification(undefined) }} />
+            <Button variant="primary" disabled={busy || !alipay.trim()} onClick={() => void run(async () => {
               setVerification(await market.call<Verification>('startReceivingVerification', { accountId, alipay: alipay.trim() }))
-            })}>{verification ? '重新生成二维码' : '生成支付宝二维码'}</button>
+            })}>{verification ? '重新生成二维码' : '生成支付宝二维码'}</Button>
           </div>
           {verification?.status === 'PENDING' && <>
             {verification.qrCodeDataUri && /^data:image\/(?:png|jpeg|svg\+xml);base64,[\w+/=]+$/i.test(verification.qrCodeDataUri) &&
@@ -150,21 +150,21 @@ export function SprixReceivingAccount({ accountId, current, market, onClose, onB
           <p role="status">支付宝核验已通过{verification.accountMasked && ' · ' + verification.accountMasked}</p>
           {agreement && <>
             <p><a href={agreement.url} target="_blank" rel="noreferrer">{agreement.title || '查看云账户正式协议'}</a></p>
-            <label><input type="checkbox" checked={agreed} onChange={event => setAgreed(event.target.checked)} /> 我已阅读并同意</label>
+            <Checkbox label="我已阅读并同意" checked={agreed} onChange={setAgreed} />
           </>}
-          <div className={css.withdrawAmount}>
-            <button disabled={busy} onClick={() => void run(async () => {
+          <div className={css.walletActions}>
+            <Button variant="outline" disabled={busy} onClick={() => void run(async () => {
               setAgreed(false)
               setAgreement(await market.call<Agreement>('prepareReceivingAgreement', { accountId, verificationId: verification.verificationId }))
-            })}>{agreement ? '重新加载收款协议' : '查看收款协议'}</button>
-            <button disabled={busy || !agreement || !agreed} onClick={() => void run(async () => {
+            })}>{agreement ? '重新加载收款协议' : '查看收款协议'}</Button>
+            <Button variant="primary" disabled={busy || !agreement || !agreed} onClick={() => void run(async () => {
               if (!agreement || !agreed) return
               const result = await market.call<ReceivingAccount>('bindReceivingAccount', {
                 accountId, verificationId: verification.verificationId, agreementId: agreement.agreementId,
                 agreed: 'yes', ...(phoneToken && { phoneVerificationToken: phoneToken }),
               })
               onBound(result)
-            })}>确认{current.bound ? '换绑' : '绑定'}</button>
+            })}>确认{current.bound ? '换绑' : '绑定'}</Button>
           </div>
         </>}
       </>}

@@ -18,6 +18,18 @@ function props(openFile: Props['openFile']): Props {
     raw: '@"docs/a b.md"', interactive: true, openFile, t: makeTranslate(en),
     useContextMenu: contextMenuHook(), sessionId: SessionId('original'),
     resolveFilePath: path => `/workspace/${path}`,
+    inputActions: {
+      insertQuote: () => false,
+      captureInsertion: () => { throw new Error('unused') },
+      insertText: () => false,
+      setDraft: () => {},
+      persistDraft: () => {},
+      pickFiles: () => false,
+      addAttachments: () => false,
+      removeAttachment: () => false,
+      pruneAttachments: () => {},
+      submit: () => {},
+    },
   } as Props
 }
 
@@ -94,8 +106,9 @@ describe('FileReference', () => {
     const openFile = vi.fn()
     const checkFile = vi.fn<NonNullable<Props['checkFile']>>().mockResolvedValue('missing')
     const pickFiles = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
-    const view = render(<FileReference {...props(openFile)} checkFile={checkFile}
-      inputActions={{ pickFiles } as Props['inputActions']} />)
+    const input = props(openFile)
+    const view = render(<FileReference {...input} checkFile={checkFile}
+      inputActions={{ ...input.inputActions, pickFiles }} />)
     fireEvent.click(view.getByRole('button', { name: 'a b.md' }))
     const addAgain = await view.findByRole('button', { name: 'Add file again' })
     fireEvent.click(addAgain)

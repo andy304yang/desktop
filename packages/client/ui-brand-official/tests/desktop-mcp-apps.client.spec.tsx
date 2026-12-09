@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import type { DesktopMcpApplicationView } from '@deepseek-ai/dsh-api-remotes/client'
 import { DesktopMcpApps, type DesktopMcpRemote } from '../src/client/DesktopMcpApps.tsx'
 
 afterEach(cleanup)
 
 it.each(['none', 'oauth', 'existing'] as const)('handles %s application results after risk confirmation and verification', async (scenario) => {
   const auth = scenario === 'none' ? 'none' : 'oauth'
-  const app = {
+  const app: DesktopMcpApplicationView = {
     id: 'sprix-app-search', name: '资料搜索', description: '查研发资料',
     auth, status: scenario === 'existing' ? 'waiting-credentials' as const : 'connected' as const,
     canReauthorize: scenario === 'existing', toolCount: 2,
@@ -28,8 +29,9 @@ it.each(['none', 'oauth', 'existing'] as const)('handles %s application results 
         : { kind: scenario === 'existing' ? 'existing' : 'saved', app } }),
   }
   render(<DesktopMcpApps remote={remote} onBack={vi.fn()}/>)
+  expect(await screen.findByRole('heading', { name: '还没有连接应用' })).toBeTruthy()
+  expect(screen.queryByRole('searchbox')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '连接应用' }))
-  fireEvent.click(screen.getByText('添加自定义', { exact: true }))
   fireEvent.click(screen.getByText('添加自定义 MCP 服务器', { exact: true }))
   fireEvent.change(screen.getByLabelText('名称'), { target: { value: app.name } })
   fireEvent.change(screen.getByLabelText('描述'), { target: { value: app.description } })
@@ -99,8 +101,40 @@ it('offers reauthorization on the saved application and uses its original ID', a
     expect(open).toHaveBeenCalledTimes(2)
     fireEvent.click(screen.getByRole('button', { name: '取消' }))
     expect(remote.cancelDesktopMcpAuthorization).toHaveBeenCalledWith('reauth-attempt')
-    expect(vi.mocked(remote.completeDesktopMcpAuthorization).mock.calls[0]?.[1].aborted).toBe(true)
+    expect(vi.mocked(remote.completeDesktopMcpAuthorization).mock.calls[0]?.[1]?.aborted).toBe(true)
     await act(async () => { complete.resolve({ ok: true, value: { kind: 'rejected', reason: 'oauth-required' } }) })
     expect(screen.queryByRole('dialog', { name: '重新授权 · 团队文档' })).toBeNull()
   } finally { open.mockRestore() }
+})
+
+it('keeps manual connection available after a first list failure and retries without resetting the form', async () => {
+  const reload = Promise.withResolvers<Awaited<ReturnType<DesktopMcpRemote['desktopApplications']>>>()
+  const remote: DesktopMcpRemote = {
+    desktopApplications: vi.fn<DesktopMcpRemote['desktopApplications']>()
+      .mockRejectedValueOnce(new Error('list unavailable'))
+      .mockReturnValueOnce(reload.promise),
+    connectDesktopApplication: vi.fn(), completeDesktopMcpAuthorization: vi.fn(),
+    cancelDesktopMcpAuthorization: vi.fn(), reauthorizeDesktopMcpApplication: vi.fn(), restart: vi.fn(),
+  }
+  render(<DesktopMcpApps remote={remote} onBack={vi.fn()}/>)
+  expect(await screen.findByRole('heading', { name: '应用状态暂时无法读取' })).toBeTruthy()
+  expect(screen.queryByRole('heading', { name: '还没有连接应用' })).toBeNull()
+
+  fireEvent.click(screen.getByRole('button', { name: '重试' }))
+  expect(screen.getByRole('heading', { name: '应用状态暂时无法读取' })).toBeTruthy()
+  const retrying = screen.getByRole('button', { name: '正在重试…' })
+  expect(retrying.getAttribute('aria-disabled')).toBe('true')
+  fireEvent.click(retrying)
+  expect(remote.desktopApplications).toHaveBeenCalledTimes(2)
+  fireEvent.click(screen.getByRole('button', { name: '连接应用' }))
+  fireEvent.click(screen.getByRole('button', { name: '添加自定义 MCP 服务器' }))
+  const name = screen.getByLabelText<HTMLInputElement>('名称')
+  fireEvent.change(name, { target: { value: '保留草稿' } })
+  await act(async () => { reload.resolve({ ok: true, value: [] }) })
+  expect(name.value).toBe('保留草稿')
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: '连接并保存' }).disabled).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: '取消' }))
+  fireEvent.click(screen.getByRole('button', { name: '返回应用' }))
+  expect(screen.getByRole('heading', { name: '还没有连接应用' })).toBeTruthy()
+  expect(remote.connectDesktopApplication).not.toHaveBeenCalled()
 })

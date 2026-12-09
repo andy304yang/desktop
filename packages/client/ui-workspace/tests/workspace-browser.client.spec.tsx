@@ -1094,7 +1094,7 @@ describe('WorkspaceBrowser', () => {
       useSessionStatus: hook<SessionStatusSnapshot>(new Map([[id, {
         running: false, pendingInteraction: undefined, completionUnread: false, marketSettlementUnread: true,
       }]])),
-      openSession: open,
+      open,
     })
     const label = '有新的任务动态'
     const project = screen.getByText('alpha').closest('[role=treeitem]') as HTMLElement

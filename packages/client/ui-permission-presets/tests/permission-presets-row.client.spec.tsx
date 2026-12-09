@@ -72,6 +72,7 @@ function mount(controller: PermissionPresetSettingsController) {
   return render(
     <PermissionRow
       {...runtime}
+      installationText={key => key}
       load={() => controller.load()}
       select={preset => controller.select(preset)}
       usePermission={bindSnapshotSelector(controller.store)}

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import { readMarketWorkspace, writeMarketWorkspace } from './MarketWorkspace.tsx'
 import css from './MarketPages.module.css'
 
@@ -30,7 +30,7 @@ export function AgentCreationDraft({ accountId, close, onSave }: { accountId: st
       onSave()
       close()
     }}>
-      <label>Agent 名称<input type="text" required value={draft.name} placeholder="例如：销售分析"
+      <label>Agent 名称<Input type="text" required value={draft.name} placeholder="例如：销售分析"
         onChange={event => setDraft({ ...draft, name: event.target.value })}/></label>
       <label>主要负责工作<textarea required rows={2} value={draft.duties} placeholder="例如：汇总销售数据，找出需要跟进的产品。"
         onChange={event => setDraft({ ...draft, duties: event.target.value })}/></label>
@@ -39,8 +39,8 @@ export function AgentCreationDraft({ accountId, close, onSave }: { accountId: st
         onChange={event => setDraft({ ...draft, instructions: event.target.value })}/></label>
       {error && <p className={css.error} role="alert">{error}</p>}
       <div className={css.actions}>
-        <button className={css.button} type="button" onClick={close}>取消</button>
-        <button className={css.button} data-primary type="submit">保存本机草稿</button>
+        <Button variant="outline" onClick={close}>取消</Button>
+        <Button variant="primary" type="submit">保存本机草稿</Button>
       </div>
     </form>
   </Modal>

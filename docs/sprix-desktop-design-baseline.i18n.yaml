@@ -1,0 +1,31 @@
+# Bilingual-pair consistency record for sprix-desktop-design-baseline.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/sprix-desktop-design-baseline.md
+/sprix-desktop-design-baseline:
+  en: 98df6b444648d2d0
+  zh: 23febea3372d2fec
+/sprix-desktop-design-baseline/pinned-upstream-reference:
+  en: 3f7ef87fd9835bc0
+  zh: 08492d976e42f29c
+/sprix-desktop-design-baseline/inherited-and-extended-patterns:
+  en: 5b933536f424531c
+  zh: e87db0bbd632c158
+/sprix-desktop-design-baseline/product-boundaries-and-review:
+  en: 39277c5ef1c742cd
+  zh: cf4c8cf617abb961
+/sprix-desktop-design-baseline/single-source-for-tokens-and-components:
+  en: d8dff1cfb2dc1a9c
+  zh: b94160e86d8498e1
+/sprix-desktop-design-baseline/local-migration-record-2026-12-07:
+  en: fff3b0ab39d8f548
+  zh: 61244900deb99ec8
+/sprix-desktop-design-baseline/figma-page-20-coverage-review-2026-12-07:
+  en: 9ad93d6188a79153
+  zh: 2378e10ed37978b1
+/sprix-desktop-design-baseline/figma-page-20-coverage-review-2026-12-07/task-records-and-business-page-width:
+  en: 2563b9a8b0ac9cc2
+  zh: f86ea502eef26f51
+/sprix-desktop-design-baseline/figma-page-20-coverage-review-2026-12-07/external-skills-and-native-settings-boundaries:
+  en: 3a27875c0ea3157d
+  zh: ea979fb16d658ef7

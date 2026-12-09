@@ -1,4 +1,4 @@
-import { Modal, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Modal, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useEffect, useRef, useState } from 'react'
 import { callMarket, marketError } from './MarketBridge.ts'
 import { externalBotHosts as hosts } from './external-bot-hosts.ts'
@@ -78,18 +78,20 @@ export function ExternalBotConnectDialog({ close }: { close: () => void }) {
     </fieldset>
     {loadError ? <div>
       <p role="alert" className={css.error}>{loadError}</p>
-      <button type="button" className={css.button} onClick={() => retry(value => value + 1)}>重试</button>
+      <Button type="button" variant="outline" onClick={() => retry(value => value + 1)}>重试</Button>
     </div> : !instruction ? <p role="status">正在读取安装指令…</p> : <>
       <section className={css.connectInstruction} aria-label={host.name + ' 连接指令'}>
         <p>{instruction}</p>
-        <button type="button" className={css.button} disabled={copyStatus === 'pending'} onClick={() => void copy()}>
+        <Button type="button" variant="outline" disabled={copyStatus === 'pending'} onClick={() => void copy()}>
           {copyStatus === 'copied' ? '已复制' : '复制指令'}
-        </button>
+        </Button>
         {copyStatus === 'failed' && <p role="status">复制失败，请手动选择并复制上方指令。</p>}
       </section>
-      <button type="button" className={css.button} data-primary disabled={opening} onClick={() => void open()}>打开 {host.name}</button>
       {openFeedback && <p role="status">{openFeedback}</p>}
     </>}
     <p className={css.connectNote}>通过 MCP 连接。需完成 Sprix 账户授权或其他必要操作时，按对应应用或页面的现有指引完成。</p>
+    {instruction && !loadError && <div className={css.connectActions}>
+      <Button variant="primary" disabled={opening} onClick={() => void open()}>打开 {host.name}</Button>
+    </div>}
   </Modal>
 }

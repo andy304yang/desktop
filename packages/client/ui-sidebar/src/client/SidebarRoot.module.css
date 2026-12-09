@@ -662,6 +662,15 @@
   background-color: var(--dsw-alias-interactive-bg-hover);
 }
 
+.root:has(:global([data-sprix-sidebar-brand])) .panelEntryActive {
+  background-color: var(--dsw-specific-sidebar-nav-item-active);
+}
+@media (hover: hover) {
+  .root:has(:global([data-sprix-sidebar-brand])) .panelEntryActive:hover {
+    background-color: var(--dsw-specific-sidebar-nav-item-active);
+  }
+}
+
 .panelUnpin {
   position: absolute;
   right: 0;
