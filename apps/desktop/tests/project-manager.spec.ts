@@ -192,12 +192,12 @@ describe('desktop external plugin profile', () => {
       const path = join(manager.paths.profile, 'cordis.patch.yml')
       await manager.applyRelease()
       const patch = readFileSync(path, 'utf8')
-      if (platform === 'darwin') {
-        expect(patch).toContain("name: '@deepseek-ai/dsh-base/sprix-codex'")
-        expect(patch).toContain('provider: sprix-codex\n    model: gpt-6.2-sol')
-      } else {
-        expect(patch).toContain('[]')
-      }
+      expect(patch).toContain("name: '@deepseek-ai/dsh-base/sprix-codex'")
+      expect(patch).toContain('provider: sprix-codex\n    model: deepseek-v4-1-flash-261017')
+      writeFileSync(path, patch.replace('Volcengine Ark DeepSeek', 'the local Codex subscription')
+        .replace('deepseek-v4-1-flash-261017', 'gpt-6.2-sol') + '# Custom rows\n- id: web-server\n  disabled: true\n')
+      await manager.applyRelease()
+      expect(readFileSync(path, 'utf8')).toBe(patch + '# Custom rows\n- id: web-server\n  disabled: true\n')
       writeFileSync(path, '# My own configuration\n[]\n')
       await manager.applyRelease()
       expect(readFileSync(path, 'utf8')).toBe('# My own configuration\n[]\n')

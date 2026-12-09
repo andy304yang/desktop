@@ -167,7 +167,8 @@ async function fetchTaskFile(path: string, token: string, signal: AbortSignal) {
     await response.body?.cancel().catch(() => {})
     throw new Error('测试服务无法读取任务文件（' + response.status + '）')
   }
-  const mediaType = (response.headers.get('content-type') || '').split(';')[0]!.trim().toLowerCase()
+  const [contentType = ''] = (response.headers.get('content-type') || '').split(';', 1)
+  const mediaType = contentType.trim().toLowerCase()
   return { body: response.body, mediaType, length: Number(response.headers.get('content-length')) }
 }
 
@@ -209,10 +210,11 @@ async function readPreviewBytes(body: ReadableStream<Uint8Array>, maxBytes: numb
 
 function sessionFrom(data: unknown): Session {
   const value = data as Partial<Session> | undefined
-  if (!value?.accessToken || !value.refreshToken || !Number.isFinite(Date.parse(value.accessExpiresAt || ''))) {
+  if (!value?.accessToken || !value.refreshToken || !value.accessExpiresAt
+    || !Number.isFinite(Date.parse(value.accessExpiresAt))) {
     throw new Error('测试服务未返回有效的登录会话')
   }
-  return { accessToken: value.accessToken, refreshToken: value.refreshToken, accessExpiresAt: value.accessExpiresAt! }
+  return { accessToken: value.accessToken, refreshToken: value.refreshToken, accessExpiresAt: value.accessExpiresAt }
 }
 
 function canSaveSecurely(): boolean {
@@ -303,7 +305,14 @@ export function createMarketClient(onBrowserAccountChange: (accountId: string | 
   let refreshing: Promise<void> | undefined
   let checkingSession: Promise<void> | undefined
   let sessionWrites = Promise.resolve()
-  let pendingAgent: { id: string; loginId: string; userCode: string; confirmationToken: string; userId: string; replacementRequired: boolean } | undefined
+  let pendingAgent: {
+    id: string
+    loginId: string
+    userCode: string
+    confirmationToken: string
+    userId: string
+    replacementRequired: boolean
+  } | undefined
   let pendingActivation: PendingActivation | undefined
   let pendingPhoneChange: PendingPhoneChange | undefined
   let sessionNotice: string | undefined
@@ -386,7 +395,7 @@ export function createMarketClient(onBrowserAccountChange: (accountId: string | 
   }
 
   async function restore() {
-    await (loading ??= load().catch(error => {
+    await (loading ??= load().catch((error) => {
       loading = undefined
       throw error
     }))
@@ -623,10 +632,11 @@ export function createMarketClient(onBrowserAccountChange: (accountId: string | 
       if (!groups.some(hasFinalRefund)) return groups
       try {
         const { refunds } = await readPointsLedger()
-        return groups.map(group => {
+        return groups.map((group) => {
           const total = refunds.get(group.id)
           // Use a posting date only when all posted points corroborate the final refund.
-          if (!hasFinalRefund(group) || !total || total.points !== group.refundedPoints || !Number.isFinite(total.lastPostedAt)) return group
+          if (!hasFinalRefund(group) || !total || total.points !== group.refundedPoints
+            || !Number.isFinite(total.lastPostedAt)) return group
           return { ...group, refundPostedAt: new Date(total.lastPostedAt).toISOString() }
         })
       } catch {
@@ -781,7 +791,7 @@ export function createMarketClient(onBrowserAccountChange: (accountId: string | 
         if (!accountId || saved !== activeSession) return null
         const key = createHash('sha256').update(JSON.stringify([accountId, sessionId])).digest('hex')
         const pendingPath = join(userData, 'sprix-market-drafts', key + '.eligibility.json')
-        const pending = await readFile(pendingPath, 'utf8').then(value => JSON.parse(value), error => {
+        const pending = await readFile(pendingPath, 'utf8').then(value => JSON.parse(value), (error) => {
           if (error.code !== 'ENOENT') throw error
           return null
         })
@@ -872,9 +882,9 @@ export function createMarketClient(onBrowserAccountChange: (accountId: string | 
         const account = await verifyAccount(activeSession)
         if (account.id !== input.accountId) throw new Error('当前登录账号已变更。')
         const query = new URLSearchParams()
-        if (/^[1-9]\d{0,5}$/.test(input.page || '')) {
+        if (input.page && /^[1-9]\d{0,5}$/.test(input.page)) {
           const pageKey = input.tab === 'withdrawals' ? 'withdrawalsPage' : input.tab === 'earnings' ? 'earningsPage' : 'pointsPage'
-          query.set(pageKey, input.page!)
+          query.set(pageKey, input.page)
         }
         const wallet = await authorized('/api/wallet?' + query)
         const points = wallet.points
@@ -962,12 +972,14 @@ export function createMarketClient(onBrowserAccountChange: (accountId: string | 
         if (url.origin !== sprixTestOrigin || !/^\/oauth\/connect\/device\/[A-Z0-9-]+$/.test(url.pathname)) {
           throw new Error('测试 Agent 授权地址无效')
         }
-        const userCode = url.pathname.split('/').at(-1)!
+        const userCode = url.pathname.slice(url.pathname.lastIndexOf('/') + 1)
         const preview = await authorized('/api/auth/oauth/session', { userCode })
         const replacementRequired = Boolean(preview.replacementRequired || preview.accountSwitchRequired)
         const impacts = (preview.taskImpacts || []).map((impact: { message?: string }) => impact.message).filter(Boolean)
         const id = randomUUID()
-        pendingAgent = { id, loginId: login.loginId, userCode, confirmationToken: preview.confirmationToken, userId: account.id, replacementRequired }
+        pendingAgent = {
+          id, loginId: login.loginId, userCode, confirmationToken: preview.confirmationToken, userId: account.id, replacementRequired,
+        }
         return { authorized: false, previewId: id, nickname: account.nickname, replacementRequired, impacts }
       }
       case 'agentApprove': {
@@ -1017,7 +1029,8 @@ export function createMarketClient(onBrowserAccountChange: (accountId: string | 
         })
       })
       case 'taskFileDownload': {
-        if (!taskFilePaths.test(input.path || '')) throw new Error('任务文件地址无效')
+        const path = input.path
+        if (!path || !taskFilePaths.test(path)) throw new Error('任务文件地址无效')
         await requireOriginalAccount()
         const { canceled, filePath } = await dialog.showSaveDialog({
           title: '保存任务文件', defaultPath: join(app.getPath('downloads'), taskFileName(input.fileName)),
@@ -1026,7 +1039,7 @@ export function createMarketClient(onBrowserAccountChange: (accountId: string | 
         requireOriginalSession()
         const temporary = join(dirname(filePath), '.sprix-download-' + randomUUID())
         const signal = AbortSignal.timeout(180000)
-        const { body } = await fetchTaskFile(input.path!, token, signal)
+        const { body } = await fetchTaskFile(path, token, signal)
         try {
           await pipeline(body, createWriteStream(temporary, { flags: 'wx', mode: 0o600 }), { signal })
           await updateSession(async () => {
@@ -1088,7 +1101,8 @@ export function createMarketClient(onBrowserAccountChange: (accountId: string | 
             if (task?.id !== id || !Array.isArray(task.attempts)) return null
             const attempt = currentAcceptedAttempt(task)
             if (!attempt) return null
-            const canReadProgress = attempt.executorAgentId && Number.isSafeInteger(attempt.attemptNumber) && (attempt.attemptNumber ?? 0) >= 1
+            const canReadProgress = attempt.executorAgentId && Number.isSafeInteger(attempt.attemptNumber)
+              && (attempt.attemptNumber ?? 0) >= 1
             const [[record], events] = await Promise.all([
               acceptedRecordFacts([task]),
               canReadProgress ? authorized(path + '/events').catch(() => null) : undefined,
@@ -1135,6 +1149,12 @@ export function createMarketClient(onBrowserAccountChange: (accountId: string | 
       await restore()
       if (!saved) return undefined
       return (await verifyAccount(saved)).id
+    },
+    async modelAccessToken(accountId: string) {
+      await restore()
+      const active = saved
+      if (active !== undefined && (await verifyAccount(active)).id === accountId) return active.accessToken
+      return undefined
     },
     verifyBrowserAccount,
     async dispose() { await officePreview?.dispose() },

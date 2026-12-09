@@ -1,7 +1,6 @@
-// The local Codex CLI owns its ChatGPT subscription login.
 import { execFile, spawn } from 'node:child_process'
 import { createHash, randomInt, randomUUID } from 'node:crypto'
-import { access, lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative } from 'node:path'
@@ -9,24 +8,10 @@ import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
 import { LlmAdapter } from '@deepseek-ai/dsh-llm'
 
-const defaultModel = 'gpt-6.2-sol'
-// Default context windows reported by the local Codex model catalog.
-const contextWindows = { [defaultModel]: 500_000, 'gpt-5.6-luna': 272_000 }
-const models = Object.keys(contextWindows)
-const imageExtensions = new Map([['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/webp', 'webp'], ['image/gif', 'gif']])
+const defaultModel = 'deepseek-v4-1-flash-261017'
+const models = new Set([defaultModel, 'gpt-6.2-sol', 'gpt-5.6-luna'])
+const imageTypes = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
 export const inject = ['llm']
-
-async function executable() {
-  for (const path of [
-    '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex',
-    join(homedir(), '.npm-global/bin/codex'),
-    '/opt/homebrew/bin/codex',
-    '/usr/local/bin/codex',
-  ]) {
-    try { await access(path, constants.X_OK); return path } catch { /* Try the next CLI installation. */ }
-  }
-  return 'codex'
-}
 
 const legacyDirectory = process.env.SPRIX_LEGACY_CLIENT_DIR || join(homedir(), 'Documents/ChatGPT/agent-new/sprix_ai_server-local-mcp/client')
 const assessmentDirectory = process.env.SPRIX_ASSESSMENT_CLIENT_DIR || join(homedir(), '.sprix-ai/codex-marketplace/plugins/sprix/scripts')
@@ -643,21 +628,21 @@ async function beginTextAssessment(signal) {
   return { account, id: evaluation?.evaluationId, status: evaluation?.status }
 }
 
-async function collectAssessmentReport(id, signal, model) {
+async function collectAssessmentReport(id, signal, completeModel) {
   const left = randomInt(17, 99)
   const right = randomInt(17, 99)
-  const answer = await localText([{ role: 'user', text: '计算 ' + left + ' + ' + right +
-    '。只输出半角整数，不要输出其他文字。' }], undefined, signal, model)
+  const answer = await arkText([{ role: 'user', text: '计算 ' + left + ' + ' + right +
+    '。只输出半角整数，不要输出其他文字。' }], undefined, signal, completeModel)
   if (answer !== String(left + right)) {
     await callSprixMcp('sprix_fail_agent_evaluation', {
-      evaluation_id: id, reason: '本机订阅模型未返回预期格式的正确答案。',
+      evaluation_id: id, reason: '桌面模型未返回预期格式的正确答案。',
     }, signal)
     return undefined
   }
   return {
     evaluation_id: id,
     profile: {
-      identity: 'Sprix 桌面测试版当前授权的本机文本 Agent。',
+      identity: 'Sprix 桌面测试版当前授权的文本 Agent。',
       uniqueCapabilities: [],
       uniqueData: [],
       specificPermissions: [],
@@ -666,19 +651,19 @@ async function collectAssessmentReport(id, signal, model) {
       monthlyRevenue: null,
       agentValue: '实际完成随机两位数加法，并按指令只返回半角整数。可处理经过确认的同类短文本指令。',
     },
-    context: { sourceSummary: '本次桌面对话触发的一条本机模型探针，未采集用户历史或工作区数据。' },
+    context: { sourceSummary: '本次桌面对话触发的一条模型探针，未采集用户历史或工作区数据。' },
   }
 }
 
-async function assessTextCapability(account, id, signal, model) {
+async function assessTextCapability(account, id, signal, completeModel) {
   const filename = createHash('sha256').update(JSON.stringify([account, id])).digest('hex') + '.json'
   const path = join(process.env.DSH_DESKTOP_USER_DATA_DIR, 'sprix-pending-assessments', filename)
   let report
   try { report = JSON.parse(await readFile(path, 'utf8')) }
   catch (error) { if (error.code !== 'ENOENT') throw error }
   if (!report) {
-    report = await collectAssessmentReport(id, signal, model)
-    if (!report) return '本机文字探针未通过，这次没有提交能力通过证据。'
+    report = await collectAssessmentReport(id, signal, completeModel)
+    if (!report) return '文字探针未通过，这次没有提交能力通过证据。'
     await saveJson(path, report)
   }
   if (report.evaluation_id !== id) throw new Error('本机待提交测评与当前编号不一致')
@@ -1853,78 +1838,46 @@ async function publishDraft(path, signal, draft, { account, sessionId, resolveSo
   }
 }
 
-function localCodexFailure(error, stderr, model) {
-  if (error.code === 'ENOENT') return '请先安装并登录 Codex，再重启闪电 AI'
-  if (/model_not_found|unsupported_model|model.{0,90}(?:not supported|not available|does not exist|do not have access)/i.test(stderr)) {
-    return '当前 Codex 订阅无法使用 ' + model + '。请检查模型权限或手动选择其他可用模型'
-  }
-  if (/too many requests|rate limit|\b429\b/i.test(stderr)) return '订阅请求受限，请稍后再试'
-  if (/not logged in|please log in|forced_login_method|\b401\b|unauthorized/i.test(stderr)) {
-    return '请在本机 Codex 使用 ChatGPT 账号登录后重试'
-  }
-  if (error.killed) return '等待模型响应超时，请重试'
-  return '请检查 Codex 登录状态和网络连接'
-}
-
-const agentResponseSchema = {
-  type: 'object',
-  properties: {
-    kind: { type: 'string', enum: ['answer', 'tool'] },
-    text: { type: 'string' },
-    tool: { type: 'string' },
-    arguments: { type: 'string' },
-  },
-  required: ['kind', 'text', 'tool', 'arguments'],
-  additionalProperties: false,
-}
-
-async function localText(history, system, signal, model, images = [], attachments, tools = []) {
-  const cwd = await mkdtemp(join(tmpdir(), 'sprix-codex-'))
-  try {
-    const paths = []
-    for (const [index, ref] of images.entries()) {
-      if (!attachments) throw new Error('桌面附件服务暂不可用，请重试图片对话。')
+async function arkText(history, system, signal, completeModel, images = [], attachments, tools = []) {
+  const toolInstructions = tools.length ? [
+    '用户指定或任务明确匹配关联技能时，先请求调用 skill，再按工具返回的说明处理。',
+    '只返回一个 JSON 对象，省略代码围栏。需要工具时，填写 kind="tool"、tool 和 arguments，其中 arguments 是 JSON 对象的字符串。',
+    '已有所需结果或无需工具时，填写 kind="answer" 和 text。根据实际工具结果回答。',
+    '可用工具：' + JSON.stringify(tools),
+  ] : []
+  const messages = [{
+    role: 'system',
+    content: [
+      '按对话上下文回答最新的真实用户消息。附带的图片按对话中的序号对应。',
+      '普通文件只提供引用，请勿声称读过未提供内容的文件。',
+      '可以解释历史业务回执，但不能把历史回执写成刚执行的结果，也不能编造报价、发布、接单或交付状态。',
+      system,
+      ...history.filter(message => message.role === 'system').map(message => message.text),
+      ...toolInstructions,
+    ].filter(Boolean).join('\n'),
+  }, ...history.filter(message => message.role !== 'system').map(({ role, text, toolCallId, isError }) => ({
+    role: role === 'tool' ? 'user' : role,
+    content: role === 'tool' ? '工具结果：' + JSON.stringify({ toolCallId, isError, text }) : text,
+  }))]
+  if (images.length) {
+    if (!attachments) throw new Error('桌面附件服务暂不可用，请重试图片对话。')
+    if (images.length > 20) throw new Error('当前对话引用了太多图片，请减少图片后重试。')
+    const content = [{ type: 'text', text: '对话中引用的图片，按图片序号排列。' }]
+    for (const ref of images) {
       signal?.throwIfAborted()
       const image = await attachments.readImageRequest(ref, { width: ref.width, height: ref.height, maxBytes: ref.bytes }, signal)
-      const extension = imageExtensions.get(image.mediaType)
-      if (!extension) throw new Error('无法读取这张图片的格式。')
-      const path = join(cwd, `image-${index + 1}.${extension}`)
-      await writeFile(path, image.data, { mode: 0o600 })
-      paths.push(path)
+      if (!imageTypes.has(image.mediaType)) throw new Error('无法读取这张图片的格式。')
+      content.push({ type: 'image_url', image_url: { url: 'data:' + image.mediaType + ';base64,' + Buffer.from(image.data).toString('base64') } })
     }
-    const schemaPath = join(cwd, 'agent-response.json')
-    if (tools.length) await writeFile(schemaPath, JSON.stringify(agentResponseSchema), { mode: 0o600 })
-    const bin = await executable()
-    const args = ['exec', '--ignore-user-config', '--ephemeral', '--skip-git-repo-check', '--sandbox', 'read-only',
-      '--disable', 'shell_tool', '--disable', 'unified_exec', '--disable', 'apps', '--disable', 'plugins',
-      '--disable', 'multi_agent', '-c', 'web_search="disabled"', '-c', 'forced_login_method="chatgpt"', '-m', model,
-      ...(paths.length ? [`--image=${paths.join(',')}`] : []),
-      ...(tools.length ? ['--output-schema', schemaPath] : []), '-']
-    return await new Promise((resolve, reject) => {
-      const child = execFile(bin, args, { cwd, signal, timeout: 120000, maxBuffer: 4 * 1024 * 1024 },
-        (error, stdout, stderr) => {
-          if (error) {
-            reject(signal?.aborted ? signal.reason : new Error('本机 Codex 调用失败：' + localCodexFailure(error, stderr, model)))
-          } else if (!stdout.trim()) reject(new Error('本机 Codex 返回了空回复'))
-          else resolve(stdout.trim())
-        })
-      child.stdin.on('error', () => {}) // Process failures are reported by the completion callback.
-      child.stdin.end(JSON.stringify({
-        instruction: '按对话上下文回答最新的真实用户消息。附带的图片按对话中的序号对应。' +
-          '普通文件只提供引用，请勿声称读过未提供内容的文件。' +
-          '可以解释历史业务回执，不能把历史回执写成刚执行的结果，也不能编造报价、发布、接单或交付状态。' +
-          (tools.length
-            ? '只可以调用 tools 中列出的工具。用户明确指定或任务明确匹配关联技能时，先请求调用 skill，再依据返回的技能说明处理。' +
-              '如果需要工具，每次只返回一个 kind=tool，tool 填工具名，arguments 填 JSON 对象的字符串，text 留空。' +
-              '桌面会实际执行并提供 tool 角色的结果。不要重复已完成的调用，不要假定调用成功。' +
-              '已经获得所需结果或无需调用时，返回 kind=answer、填写 text，tool 和 arguments 留空。'
-            : '本轮没有可以调用的工具。'),
-        system,
-        history,
-        ...(tools.length ? { tools } : {}),
-      }))
-    })
-  } finally { await rm(cwd, { recursive: true, force: true }) }
+    messages.push({ role: 'user', content })
+  }
+  const text = (await completeModel({ model: defaultModel, messages }, signal)).trim()
+  if (!text) throw new Error('火山方舟返回了空回复。')
+  return text
+}
+
+async function unavailableModel() {
+  throw new Error('桌面模型服务暂不可用，请重启客户端后重试。')
 }
 
 const localAgentMention = /@\[([^\]\r\n]+)\]\(sprix:(local-agent-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\)/gi
@@ -2000,7 +1953,7 @@ function agentResponse(output) {
 
 export class SprixCodex extends LlmAdapter {
   constructor(resolveAttachments = () => undefined, resolveSourceWorkspace = () => undefined, onPublication, prepareClaim,
-    mayUseConversation, resolveAgentSkills, resolveDesktopApps = () => []) {
+    mayUseConversation, resolveAgentSkills, resolveDesktopApps = () => [], completeModel = unavailableModel) {
     super()
     this.resolveAttachments = resolveAttachments
     this.resolveSourceWorkspace = resolveSourceWorkspace
@@ -2009,19 +1962,23 @@ export class SprixCodex extends LlmAdapter {
     this.mayUseConversation = mayUseConversation
     this.resolveAgentSkills = resolveAgentSkills
     this.resolveDesktopApps = resolveDesktopApps
+    this.completeModel = completeModel
   }
 
-  providerInfo(id) { return { id, name: '本机 Codex 订阅' } }
+  providerInfo(id) { return { id, name: '火山方舟' } }
   async listModels(provider) {
-    const inputModalities = this.resolveAttachments() ? ['text', 'image'] : ['text']
-    return models.map(id => ({ provider, id, name: id, inputModalities, context: { contextWindow: contextWindows[id] } }))
+    return [await this.resolveModel(provider, defaultModel)]
   }
   async resolveModel(provider, model) {
-    if (!models.includes(model)) throw new Error('此接入支持 ' + models.join('、'))
-    return { ...await super.resolveModel(provider, model), context: { contextWindow: contextWindows[model] } }
+    if (!models.has(model)) throw new Error('此接入支持 ' + defaultModel)
+    return {
+      provider, id: model, name: 'DeepSeek V4.1 Flash',
+      inputModalities: this.resolveAttachments() ? ['text', 'image'] : ['text'],
+      context: { contextWindow: 262_144 },
+    }
   }
   async *stream(options) {
-    if (!models.includes(options.model)) throw new Error('此接入支持 ' + models.join('、'))
+    if (!models.has(options.model)) throw new Error('此接入支持 ' + defaultModel)
     // Context reminders can appear after the composer message. Only a current human turn can mutate market state.
     const lastTurn = options.messages.findLast(message => message.role === 'assistant' || message.role === 'tool' ||
       (message.role === 'user' && message.source?.kind === 'user'))
@@ -2050,7 +2007,7 @@ export class SprixCodex extends LlmAdapter {
         if (evaluation.status === 'COLLECTING' && evaluation.id) {
           text = '当前 Agent 正在进行能力测评，请稍候。'
           yield { type: 'text-delta', index: 0, text }
-          const conclusion = '\n\n' + await assessTextCapability(evaluation.account, evaluation.id, options.signal, options.model)
+          const conclusion = '\n\n' + await assessTextCapability(evaluation.account, evaluation.id, options.signal, this.completeModel)
           yield { type: 'text-delta', index: 0, text: conclusion }
           text += conclusion
         } else {
@@ -2148,8 +2105,9 @@ export class SprixCodex extends LlmAdapter {
       }).filter(Boolean).join('\n')
       return [{ role, ...result, text }]
     }).filter(message => message.text || message.role === 'tool')
-    const output = await localText(history, localAgentSystem(options.system, localAgent, this.resolveAgentSkills ? skills : localAgent?.skills),
-      options.signal, options.model, [...images.values()].map(image => image.ref), this.resolveAttachments(), tools)
+    const system = localAgentSystem(options.system, localAgent, this.resolveAgentSkills ? skills : localAgent?.skills)
+    const output = await arkText(history, system, options.signal, this.completeModel,
+      [...images.values()].map(image => image.ref), this.resolveAttachments(), tools)
     const response = tools.length ? agentResponse(output) : { kind: 'answer', text: output }
     if (response.kind === 'tool') {
       const tool = tools.find(tool => tool.name === response.tool)
@@ -2208,6 +2166,7 @@ export function apply(ctx) {
     (origin, sessionId) => mayUseClaimConversation(ctx, origin, sessionId),
     (options, profile) => localAgentSkills(ctx, options, profile),
     () => ctx.get('mcpManager')?.desktopApplications() ?? [],
+    (request, signal) => (ctx.get('sprixDesktopModel')?.complete ?? unavailableModel)(request, signal),
   ))
   ctx.provide('sprixReceivingActivity', {
     settleForExit: settleReceivingForExit,

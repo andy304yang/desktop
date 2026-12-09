@@ -9,6 +9,7 @@ import {
   realpathSync,
   closeSync,
   readFileSync,
+  readdirSync,
   unlinkSync,
   writeFileSync,
   writeSync,
@@ -24,13 +25,14 @@ import type { DesktopRelease } from './release.ts'
 import { readDesktopRuntime } from './runtime-tree.ts'
 import { initProfile, PROFILE_PATCH_FILENAME, removeLinkProjections, sanitizeProfile } from '@deepseek-ai/dsh-app-boot'
 import { PROFILE_TEMPLATES, type ProfileTemplate } from '@deepseek-ai/dsh-official-bundles'
+import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 
 const PROJECT_NAME = '@deepseek-ai/dsh-desktop-runtime'
 const DSH_PACKAGE = '@deepseek-ai/dsh'
 const CORE_BUILD_PACKAGE = '@deepseek-ai/dsh-subprocess-local'
 const WEB_PROFILE = PROFILE_TEMPLATES.web as ProfileTemplate
 const WORKSPACE_SETTINGS = 'nodeLinker: hoisted\nautoInstallPeers: false\n'
-const SPRIX_MAC_PROFILE_PATCH = `# Sprix desktop defaults for the local Codex subscription.
+const LEGACY_MODEL_PATCH = `# Sprix desktop defaults for the local Codex subscription.
 - insert:
     - id: sprix-codex
       name: '@deepseek-ai/dsh-base/sprix-codex'
@@ -39,6 +41,12 @@ const SPRIX_MAC_PROFILE_PATCH = `# Sprix desktop defaults for the local Codex su
     provider: sprix-codex
     model: gpt-6.2-sol
 `
+const SPRIX_MODEL_PATCH = LEGACY_MODEL_PATCH
+  .replace('the local Codex subscription', 'Volcengine Ark DeepSeek')
+  .replace('gpt-6.2-sol', 'deepseek-v4-1-flash-261017')
+const EMPTY_PROFILE_PATCH = '# Your patch layer for this dsh profile, applied after every bundle layer:\n'
+  + '# a top-level YAML array of loader patch entries (id-targeted config\n'
+  + '# overrides, disables, and insert lists; `!!js` expressions allowed).\n[]\n'
 function writeJson(path: string, value: unknown): void {
   writeFileSync(path, `${JSON.stringify(value, undefined, 2)}\n`, { mode: 0o600 })
 }
@@ -89,11 +97,21 @@ export class DesktopProjectManager {
    * Load application metadata and prepare the external plugin profile without installing packages.
    */
   async applyRelease(): Promise<void> {
-    await this.withLock(() => {
+    await this.withLock(async () => {
       // Validation only: an unreadable or mismatched runtime descriptor stops preparation before the Host starts.
       readDesktopRuntime(this.runtime.dsh)
       migrateProfileSettings(this.paths.profile)
       createPluginProfile(this.paths.profile)
+      const path = join(this.paths.profile, PROFILE_PATCH_FILENAME)
+      if (lstatSync(path, { throwIfNoEntry: false })?.isFile()) {
+        const patch = readFileSync(path, 'utf8').replaceAll('\r\n', '\n')
+        if (patch.startsWith(LEGACY_MODEL_PATCH)) {
+          await writeFileAtomic(path, SPRIX_MODEL_PATCH + patch.slice(LEGACY_MODEL_PATCH.length), { mode: 0o600 })
+        } else if (patch === EMPTY_PROFILE_PATCH && process.platform === 'win32'
+          && !readdirSync(this.paths.profile).some(name => name.startsWith(PROFILE_PATCH_FILENAME + '.bak-'))) {
+          await writeFileAtomic(path, SPRIX_MODEL_PATCH, { mode: 0o600 })
+        }
+      }
       removeLinkProjections(this.paths.profile)
     })
   }
@@ -181,12 +199,10 @@ export function createDevelopmentProjectMetadata(projectDir: string, release: De
 /** Create the first external plugin profile without running a package manager. */
 export function createPluginProfile(projectDir: string): void {
   const patch = join(projectDir, PROFILE_PATCH_FILENAME)
-  // Seed only new macOS installations. An existing manifest also covers recovery
-  // runs that deliberately moved the user's patch aside.
-  if (process.platform === 'darwin' && !lstatSync(join(projectDir, 'package.json'), { throwIfNoEntry: false })
+  if (!lstatSync(join(projectDir, 'package.json'), { throwIfNoEntry: false })
     && !lstatSync(patch, { throwIfNoEntry: false })) {
     mkdirSync(projectDir, { recursive: true, mode: 0o700 })
-    writeFileSync(patch, SPRIX_MAC_PROFILE_PATCH, { flag: 'wx', mode: 0o600 })
+    writeFileSync(patch, SPRIX_MODEL_PATCH, { flag: 'wx', mode: 0o600 })
   }
   initProfile(projectDir, WEB_PROFILE.bundles)
 }

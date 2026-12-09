@@ -18,6 +18,7 @@ import { installDesktopUpdateTaskControl } from './update-tasks.ts'
 import { installDesktopQuitInspection, settleDesktopReceivingForExit } from './quit-inspection.ts'
 import { installPlatformSessionPublisher } from './platform-session.ts'
 import { installOperationDiagnostics } from './operation-diagnostics.ts'
+import { desktopModelBridge } from './sprix-model.ts'
 
 async function main(): Promise<void> {
   const runId = randomUUID() as PluginOperationRunId
@@ -58,7 +59,9 @@ async function main(): Promise<void> {
     if (!process.connected || process.send === undefined) { resolve(); return }
     process.send(message, (error) => { if (error === null) resolve(); else reject(error) })
   })
+  const model = desktopModelBridge(send)
   const stop = (): Promise<void> => stopping ??= (async () => {
+    model.close()
     for (const abort of dragReads.values()) abort.abort()
     await Promise.allSettled(dragTasks)
     // Startup failure is reported by main; shutdown only owns a tree that booted.
@@ -72,6 +75,7 @@ async function main(): Promise<void> {
   })()
   process.on('message', (message: unknown) => {
     if (typeof message !== 'object' || message === null || !('type' in message)) return
+    if (message.type === 'sprix-model-result') { model.receive(message); return }
     if (message.type === 'shutdown') { void stop(); return }
     if (message.type === 'getting-started') {
       if (!('requestId' in message) || !Number.isSafeInteger(message.requestId)
@@ -189,6 +193,7 @@ async function main(): Promise<void> {
   })
   process.once('disconnect', () => { void stop() })
   const { ctx } = await application
+  ctx.provide('sprixDesktopModel', model)
   if (process.env.SPRIX_DESKTOP_RESET_PERMISSION_DEFAULT === '1') {
     await ctx.settings.update('permission', { defaultPreset: 'workspace-write' })
   }

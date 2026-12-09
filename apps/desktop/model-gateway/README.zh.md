@@ -1,0 +1,23 @@
+# Sprix 测试站桌面模型网关
+
+[English](README.md) | 中文
+
+桌面端登录 Sprix 测试站后，通过 `POST /api/desktop-model/v1/chat/completions` 发送对话请求。网关通过测试站 `/api/auth/me` 校验登录会话，再使用服务端的 `ARK_API_KEY` 调用火山方舟。默认模型为 `deepseek-v4-1-flash-261017`。使用方舟推理接入点时，设 `ARK_MODEL_ID` 为已绑定该模型的 `ep-…`。
+
+## 部署到测试站
+
+1. 使用 Go 1.25 或更新版本运行 `go test -race ./...`，然后在测试机编译 `go build -o sprix-desktop-model-gateway .`。也可以按测试机的 CPU 架构交叉编译。
+2. 在私有服务环境设置 `ARK_API_KEY`，以普通服务账户启动网关。网关监听 `127.0.0.1:18436`。
+3. 将下列路径加到 `a2a-test.shandian.work` 的 HTTPS 虚拟主机，校验 Nginx 配置后重载。
+
+```nginx
+location = /api/desktop-model/v1/chat/completions {
+    client_max_body_size 8m;
+    proxy_read_timeout 115s;
+    proxy_pass http://127.0.0.1:18436;
+}
+```
+
+4. 不带登录会话的 POST 应返回 HTTP 401。然后登录测试版客户端，用新对话发送一句简短文字并确认回复。
+
+网关限制每个 Sprix 账号每分钟 12 次请求，服务全局每分钟 120 次并最多同时处理 12 个请求。限额在单实例内计数，重启归零。单次请求最多 8 MiB，回复最多 4096 token。网关发送正常回复文本，屏蔽上游错误正文。方舟 Key 放在私有部署环境，客户端安装包只需要测试站地址。

@@ -41,6 +41,7 @@ import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { localAgentProfileRecord } from './sprix-local-agent-profile.ts'
 import { analyzeExternalAgentSource, isExternalAgentSource } from './external-agent-analysis.ts'
 import { createMarketClient } from './sprix-market.ts'
+import { completeDesktopModel } from './sprix-model.ts'
 import { desktopGettingStarted } from './sprix-getting-started.ts'
 import { createExternalBotConnection } from './sprix-external-bot.ts'
 import { DESKTOP_IPC, SCHEME, assertDesktopSender, type DesktopUpdateState } from './ipc.ts'
@@ -591,7 +592,11 @@ async function main(): Promise<void> {
           segmentBytes: 256 * 1024, recordBytes: 4096, queuedBytes: 64 * 1024,
         })
         operationJournal.enqueue(JSON.stringify(record))
-      })
+      }, (body, signal) => completeDesktopModel(body, async () => {
+        if (accountId === undefined || accountId !== workspaceAccountId) return undefined
+        const token = await marketClient.modelAccessToken(accountId)
+        return accountId === workspaceAccountId ? token : undefined
+      }, signal))
     return {
       start: async () => {
         const ready = await host.start()

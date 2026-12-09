@@ -5,7 +5,6 @@ import { once } from 'node:events'
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { PassThrough } from 'node:stream'
 import { mock, test } from 'node:test'
 
 // Run from dsh-desktop-dev with:
@@ -332,9 +331,19 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
 
   let probes = 0
   let beforeRetry
-  let cliInput
-  let cliFailure
-  let cliAgentResponse
+  let modelInput
+  let modelFailure
+  let modelAgentResponse
+  async function completeModel(body, signal) {
+    signal?.throwIfAborted()
+    probes += 1
+    modelInput = body
+    if (modelFailure) throw modelFailure
+    if (modelAgentResponse) return JSON.stringify(modelAgentResponse)
+    const prompt = body.messages.at(-1).content
+    const addition = typeof prompt === 'string' && prompt.match(/计算 (\d+) \+ (\d+)/)
+    return addition ? String(Number(addition[1]) + Number(addition[2])) : '方舟普通聊天'
+  }
   const childProcesses = new Set()
   const processMock = mock.module('node:child_process', { namedExports: {
     spawn(...args) {
@@ -343,25 +352,7 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
       child.on('close', () => childProcesses.delete(child))
       return child
     },
-    execFile(_command, args, _options, callback) {
-      probes += 1
-      const input = new PassThrough()
-      const chunks = []
-      input.on('data', chunk => chunks.push(chunk))
-      input.on('end', async () => {
-        const { history, system, tools } = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-        const imageFlag = args.find(arg => arg.startsWith('--image='))
-        const paths = imageFlag?.slice('--image='.length).split(',') ?? []
-        try { cliInput = { args, history, system, tools, paths, images: await Promise.all(paths.map(path => readFile(path))) } }
-        catch (error) { callback(error, '', ''); return }
-        if (cliFailure) { callback(new Error('fixture CLI failure'), '', cliFailure); return }
-        if (cliAgentResponse) { callback(null, JSON.stringify(cliAgentResponse), ''); return }
-        const prompt = history.at(-1).text
-        const addition = prompt.match(/计算 (\d+) \+ (\d+)/)
-        callback(null, addition ? String(Number(addition[1]) + Number(addition[2])) : '本地普通聊天', '')
-      })
-      return { stdin: input }
-    },
+    execFile() { throw new Error('Ordinary chat and model probes must not start a subprocess') },
   } })
   const timerMock = mock.module('node:timers/promises', { namedExports: {
     async setTimeout(_ms, _value, options) {
@@ -378,7 +369,7 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
     return { data: Buffer.from('fixture raster bytes'), mediaType: 'image/png' }
   } }), () => workspaceId, undefined, async (origin, task) => {
     if (claimWorkspaceRoot) return stageClaimWorkspace(origin, task, claimWorkspaceRoot)
-  })
+  }, undefined, undefined, undefined, completeModel)
   const message = (text, kind = 'user') => ({ role: 'user', source: { kind }, content: [{ type: 'text', text }] })
   const stream = (messages, sessionId = 'fixture-session', signal, model = 'gpt-5.6-luna') => adapter.stream({
     model, messages, sessionId, signal,
@@ -395,16 +386,16 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
   }
 
   try {
-    await suite.test('passes the selected model and subscription login mode to Codex and reports denied models without fallback', async () => {
-      const model = 'gpt-6.2-sol'
+    await suite.test('advertises DeepSeek and routes old model selections to the same endpoint', async () => {
       const before = probes
-      cliFailure = 'fixture response: model_not_found'
+      const models = await adapter.listModels('sprix-codex')
+      assert.deepEqual(models.map(model => model.id), ['deepseek-v4-1-flash-261017'])
+      modelFailure = new Error('shared gateway unavailable')
       try {
-        await assert.rejects(completion([message('模型验收')], 'model-test', undefined, model), /当前 Codex 订阅无法使用 gpt-6\.2-sol/)
+        await assert.rejects(completion([message('模型验收')], 'model-test', undefined, 'gpt-6.2-sol'), /shared gateway unavailable/)
         assert.equal(probes - before, 1)
-        assert.equal(cliInput.args[cliInput.args.indexOf('-m') + 1], model)
-        assert.ok(cliInput.args.includes('forced_login_method="chatgpt"'))
-      } finally { cliFailure = undefined }
+        assert.equal(modelInput.model, models[0].id)
+      } finally { modelFailure = undefined }
     })
 
     await suite.test('routes the current @ Agent to the account workspace and includes its role in the model request', async () => {
@@ -420,11 +411,11 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
           id, name: '质量回归 Agent', duties: '整理接口回归用例', skills: ['regression'],
         }))
         assert.match(await completion([message(prompt)]), /\*\*质量回归 Agent\*\*/)
-        assert.match(cliInput.system, /整理接口回归用例/)
-        assert.match(cliInput.system, /regression/)
-        assert.equal(cliInput.history.at(-1).text, '@质量回归 Agent 帮我检查接口测试。')
-        assert.equal(await completion([message('普通对话')]), '本地普通聊天')
-        assert.ok(!cliInput.system?.includes('质量回归 Agent'))
+        assert.match(modelInput.messages[0].content, /整理接口回归用例/)
+        assert.match(modelInput.messages[0].content, /regression/)
+        assert.equal(modelInput.messages.at(-1).content, '@质量回归 Agent 帮我检查接口测试。')
+        assert.equal(await completion([message('普通对话')]), '方舟普通聊天')
+        assert.ok(!modelInput.messages[0].content?.includes('质量回归 Agent'))
       } finally {
         if (home === undefined) delete process.env.DSH_HOME
         else process.env.DSH_HOME = home
@@ -438,13 +429,13 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
       let status = 'connected'
       const local = new SprixCodex(undefined, undefined, undefined, undefined, undefined,
         async () => [{ name: 'regression', description: 'Regression test steps' }],
-        () => [{ id: 'sprix-app-test', status }, { id: 'sprix-app-locked', status: 'waiting-credentials' }])
+        () => [{ id: 'sprix-app-test', status }, { id: 'sprix-app-locked', status: 'waiting-credentials' }], completeModel)
       const app = 'mcp__sprix-app-test__search'
       const locked = 'mcp__sprix-app-locked__search'
       const schemas = ['skill', app, locked, 'bash'].map(name => ({ name, description: name, parameters: {} }))
       const user = message('@[质量回归 Agent](sprix:' + id + ') 请执行回归检查。')
       const run = (...messages) => Array.fromAsync(local.stream({ model: 'gpt-6.2-sol', messages, tools: schemas }))
-      const request = (tool, args) => { cliAgentResponse = { kind: 'tool', tool, arguments: JSON.stringify(args), text: '' } }
+      const request = (tool, args) => { modelAgentResponse = { kind: 'tool', tool, arguments: JSON.stringify(args), text: '' } }
       try {
         const directory = join(root, 'sprix-local-agents')
         await mkdir(directory, { recursive: true })
@@ -456,21 +447,23 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
         const skillCall = streamChunks.find(chunk => chunk.type === 'block-end').block
         assert.equal(skillCall.name, 'skill')
         assert.equal(streamChunks.at(-1).reason.kind, 'tool-calls')
-        assert.deepEqual(cliInput.tools.map(tool => tool.name), ['skill', app])
-        assert.deepEqual(cliInput.tools[0].parameters.properties.name.enum, ['regression'])
-        assert.ok(!cliInput.history.some(item => item.text.includes('other-skill')))
+        const toolLine = modelInput.messages[0].content.split('\n').find(line => line.startsWith('可用工具：'))
+        const modelTools = JSON.parse(toolLine.slice('可用工具：'.length))
+        assert.deepEqual(modelTools.map(tool => tool.name), ['skill', app])
+        assert.deepEqual(modelTools[0].parameters.properties.name.enum, ['regression'])
+        assert.ok(!modelInput.messages.some(item => item.content.includes('other-skill')))
         const assistant = { role: 'assistant', content: [skillCall] }
         const skillResult = { role: 'tool', toolCallId: skillCall.id, content: [{ type: 'text', text: 'fixture skill instructions' }] }
         request(app, { query: 'report' })
         const appCall = (await run(user, assistant, skillResult)).find(chunk => chunk.type === 'block-end').block
         assert.equal(appCall.name, app)
-        assert.equal(cliInput.history.at(-1).text, 'fixture skill instructions')
-        assert.match(cliInput.system, /质量回归 Agent/)
-        cliAgentResponse = { kind: 'answer', text: '应用返回：通过', tool: '', arguments: '' }
+        assert.equal(JSON.parse(modelInput.messages.at(-1).content.slice('工具结果：'.length)).text, 'fixture skill instructions')
+        assert.match(modelInput.messages[0].content, /质量回归 Agent/)
+        modelAgentResponse = { kind: 'answer', text: '应用返回：通过', tool: '', arguments: '' }
         const answer = await run(user, assistant, skillResult, { role: 'assistant', content: [appCall] },
           { role: 'tool', toolCallId: appCall.id, content: [{ type: 'text', text: '通过' }] })
         assert.match(answer.find(chunk => chunk.type === 'block-end').block.text, /质量回归 Agent.*应用返回：通过/s)
-        assert.equal(cliInput.history.at(-1).text, '通过')
+        assert.equal(JSON.parse(modelInput.messages.at(-1).content.slice('工具结果：'.length)).text, '通过')
         request('skill', { name: 'other-skill' })
         await assert.rejects(run(user), /技能未关联/)
         request(locked, {})
@@ -479,7 +472,7 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
         request(app, {})
         await assert.rejects(run(user), /没有权限/)
       } finally {
-        cliAgentResponse = undefined
+        modelAgentResponse = undefined
         if (previousHome === undefined) delete process.env.DSH_HOME
         else process.env.DSH_HOME = previousHome
       }
@@ -939,16 +932,17 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
       assert.equal(names(await tools()).filter(name => name === 'sprix_stop_task_group').length, 1)
     })
 
-    await suite.test('retained images reach the CLI once and offloaded images do not block text', async () => {
+    await suite.test('retained images reach the gateway once and offloaded images do not block text', async () => {
       const image = { type: 'image', attachment: { attachmentId: 'sha256:fixture-image', width: 4, height: 4, bytes: 20 } }
       const earlier = { ...message('看这张图片'), content: [...message('看这张图片').content, image, image] }
-      assert.equal(await completion([earlier, message('再说一遍')]), '本地普通聊天')
-      assert.deepEqual(cliInput.images, [Buffer.from('fixture raster bytes')])
-      assert.match(cliInput.history[0].text, /\[图片 1\]\n\[图片 1\]/)
-      await assert.rejects(readFile(cliInput.paths[0]), { code: 'ENOENT' })
+      assert.equal(await completion([earlier, message('再说一遍')]), '方舟普通聊天')
+      assert.match(modelInput.messages[1].content, /\[图片 1\]\n\[图片 1\]/)
+      assert.deepEqual(modelInput.messages.at(-1).content.filter(part => part.type === 'image_url'), [{
+        type: 'image_url', image_url: { url: 'data:image/png;base64,' + Buffer.from('fixture raster bytes').toString('base64') },
+      }])
       await completion([{ ...earlier, content: [{ ...image, offloaded: true }, { type: 'attachment' }] }, message('继续聊天')])
-      assert.deepEqual(cliInput.paths, [])
-      assert.match(cliInput.history[0].text, /图片已从当前上下文移出/)
+      assert.equal(modelInput.messages.at(-1).content, '继续聊天')
+      assert.match(modelInput.messages[1].content, /图片已从当前上下文移出/)
     })
 
     await suite.test('a yielded listener resumes on the same MCP connection until a terminal reply', async () => {
@@ -1435,7 +1429,7 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
       const text = await completion([message('开始能力测评')])
       assert.match(text, /测评已完成/)
       assert.equal(probes - before, 1)
-      assert.equal(cliInput.args[cliInput.args.indexOf('-m') + 1], 'gpt-5.6-luna')
+      assert.equal(modelInput.model, 'deepseek-v4-1-flash-261017')
       const submissions = (await tools()).filter(call => call.params.name === 'sprix_submit_agent_profile')
       assert.equal(submissions.length, 2)
       assert.deepEqual(submissions[0].params.arguments, submissions[1].params.arguments)
@@ -1477,9 +1471,9 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
     await suite.test('runtime-context text and historical user commands do not trigger MCP writes', async () => {
       await reset('yield')
       const command = message('帮我开启自动接单')
-      assert.equal(await completion([message('只作普通聊天'), message('帮我开启自动接单', 'runtime-context')]), '本地普通聊天')
+      assert.equal(await completion([message('只作普通聊天'), message('帮我开启自动接单', 'runtime-context')]), '方舟普通聊天')
       assert.equal(await completion([command, { role: 'assistant', content: [{ type: 'text', text: '已处理' }] },
-        message('运行环境信息', 'runtime-context')]), '本地普通聊天')
+        message('运行环境信息', 'runtime-context')]), '方舟普通聊天')
       assert.deepEqual(await tools(), [])
     })
   } finally {
