@@ -69,6 +69,7 @@ export function normalizeSessionTitle(input: string, maxBytes: number): string {
  */
 export function fallbackSessionTitle(input: string, maxWords: number, maxBytes: number): string {
   assertPositiveInteger('maxWords', maxWords)
-  const words = cleanTitleText(input).split(' ').filter(Boolean).slice(0, maxWords)
+  const displayText = input.replace(/@\[([^\]\r\n]+)\]\(sprix:local-agent-[a-f0-9-]{36}\)/gi, '@$1')
+  const words = cleanTitleText(displayText).split(' ').filter(Boolean).slice(0, maxWords)
   return truncateTitleUtf8(words.join(' '), maxBytes).trimEnd()
 }

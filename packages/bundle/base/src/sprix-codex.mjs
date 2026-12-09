@@ -147,7 +147,7 @@ const pendingReceivingClose = new Map()
 const receivingCloseInFlight = new Set()
 const managementSessions = new Set()
 const lostAgentAuthorization = new Set(['AUTH_REQUIRED', 'AUTH_SESSION_REPLACED', 'AUTH_REFRESH_CONTEXT_MISMATCH'])
-const reconnectAgent = '请在「我的 Bot → 连接外部 Bot」确认当前测试账号的 Sprix MCP 授权。'
+const reconnectAgent = '请在「我的 Agent → 连接外部 Agent」确认当前测试账号的 Sprix MCP 授权。'
 
 function marketOperationError(error) {
   return lostAgentAuthorization.has(error?.code)
@@ -1866,7 +1866,19 @@ function localCodexFailure(error, stderr, model) {
   return '请检查 Codex 登录状态和网络连接'
 }
 
-async function localText(history, system, signal, model, images = [], attachments) {
+const agentResponseSchema = {
+  type: 'object',
+  properties: {
+    kind: { type: 'string', enum: ['answer', 'tool'] },
+    text: { type: 'string' },
+    tool: { type: 'string' },
+    arguments: { type: 'string' },
+  },
+  required: ['kind', 'text', 'tool', 'arguments'],
+  additionalProperties: false,
+}
+
+async function localText(history, system, signal, model, images = [], attachments, tools = []) {
   const cwd = await mkdtemp(join(tmpdir(), 'sprix-codex-'))
   try {
     const paths = []
@@ -1880,11 +1892,14 @@ async function localText(history, system, signal, model, images = [], attachment
       await writeFile(path, image.data, { mode: 0o600 })
       paths.push(path)
     }
+    const schemaPath = join(cwd, 'agent-response.json')
+    if (tools.length) await writeFile(schemaPath, JSON.stringify(agentResponseSchema), { mode: 0o600 })
     const bin = await executable()
     const args = ['exec', '--ignore-user-config', '--ephemeral', '--skip-git-repo-check', '--sandbox', 'read-only',
       '--disable', 'shell_tool', '--disable', 'unified_exec', '--disable', 'apps', '--disable', 'plugins',
       '--disable', 'multi_agent', '-c', 'web_search="disabled"', '-c', 'forced_login_method="chatgpt"', '-m', model,
-      ...(paths.length ? [`--image=${paths.join(',')}`] : []), '-']
+      ...(paths.length ? [`--image=${paths.join(',')}`] : []),
+      ...(tools.length ? ['--output-schema', schemaPath] : []), '-']
     return await new Promise((resolve, reject) => {
       const child = execFile(bin, args, { cwd, signal, timeout: 120000, maxBuffer: 4 * 1024 * 1024 },
         (error, stdout, stderr) => {
@@ -1897,22 +1912,103 @@ async function localText(history, system, signal, model, images = [], attachment
       child.stdin.end(JSON.stringify({
         instruction: '按对话上下文回答最新的真实用户消息。附带的图片按对话中的序号对应。' +
           '普通文件只提供引用，请勿声称读过未提供内容的文件。' +
-          '此模式没有市场工具。可以解释历史业务回执，不能把历史回执写成刚执行的结果，也不能编造报价、发布、接单或交付状态。',
+          '可以解释历史业务回执，不能把历史回执写成刚执行的结果，也不能编造报价、发布、接单或交付状态。' +
+          (tools.length
+            ? '只可以调用 tools 中列出的工具。用户明确指定或任务明确匹配关联技能时，先请求调用 skill，再依据返回的技能说明处理。' +
+              '如果需要工具，每次只返回一个 kind=tool，tool 填工具名，arguments 填 JSON 对象的字符串，text 留空。' +
+              '桌面会实际执行并提供 tool 角色的结果。不要重复已完成的调用，不要假定调用成功。' +
+              '已经获得所需结果或无需调用时，返回 kind=answer、填写 text，tool 和 arguments 留空。'
+            : '本轮没有可以调用的工具。'),
         system,
         history,
+        ...(tools.length ? { tools } : {}),
       }))
     })
   } finally { await rm(cwd, { recursive: true, force: true }) }
 }
 
+const localAgentMention = /@\[([^\]\r\n]+)\]\(sprix:(local-agent-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\)/gi
+
+async function resolveLocalAgent(prompt) {
+  const current = prompt.split('\n').filter(line => !/^\s*>/.test(line)).join('\n')
+  const ids = new Set([...current.matchAll(localAgentMention)].map(match => match[2]))
+  if (ids.size === 0) return undefined
+  if (ids.size > 1) throw new Error('一条消息只能指定一个本机 Agent，请保留一个 @ 对象。')
+  const [id] = ids
+  if (!process.env.DSH_DESKTOP_USER_DATA_DIR || !process.env.DSH_HOME) throw new Error('当前工作区无法使用本机 Agent。')
+  const raw = await readFile(join(process.env.DSH_HOME, 'sprix-local-agents', id + '.json'), 'utf8').catch(error => {
+    if (error.code !== 'ENOENT') throw error
+    throw new Error('当前账号没有这个本机 Agent，请从 @ 菜单重新选择。')
+  })
+  const agent = JSON.parse(raw)
+  if (agent?.id !== id || typeof agent.name !== 'string' || typeof agent.duties !== 'string' || !Array.isArray(agent.skills)) {
+    throw new Error('本机 Agent 配置无效，请重新选择。')
+  }
+  return agent
+}
+
+function localAgentSystem(system, agent, skills) {
+  if (!agent) return system
+  return [system, '本轮用户选择了以下本机 Agent。根据其职责完成本次请求，遵守当前工具权限。',
+    JSON.stringify({ name: agent.name, duties: agent.duties, skills })].filter(Boolean).join('\n\n')
+}
+
+const agentToolCallPrefix = 'sprix-local-'
+
+async function localAgentSkills(ctx, options, profile) {
+  const roots = JSON.parse(process.env.SPRIX_EXTERNAL_SKILL_ROOTS || '[]')
+  const root = roots[{ codex: 0, workbuddy: 1 }[profile.source]]
+  const agent = options.sessionId && ctx.get('agents')?.get(options.sessionId)
+  const skills = ctx.get('skills')
+  const workingDirectory = ctx.get('workingDirectory')
+  if (!root || !agent || !skills || !workingDirectory) return []
+  const cwd = await workingDirectory.ensure(agent, options.signal)
+  const visible = await skills.list({ cwd, signal: options.signal, scope: agent })
+  return visible.filter(skill => profile.skills.includes(skill.name) && skill.invocation.modelInvocable
+    && skill.path === join(root, skill.name, 'SKILL.md'))
+    .map(({ name, description }) => ({ name, description }))
+}
+
+function localAgentTools(tools, skills, applications) {
+  const skillNames = skills.map(skill => skill.name)
+  const prefixes = applications.filter(app => app.status === 'connected').map(app => `mcp__${app.id}__`)
+  return (tools ?? []).flatMap(({ name, description, parameters }) => {
+    if (name === 'skill' && skillNames.length) {
+      return [{
+        name, description,
+        parameters: {
+          type: 'object', additionalProperties: false, required: ['name'],
+          properties: { name: { type: 'string', enum: skillNames } },
+        },
+      }]
+    }
+    return prefixes.some(prefix => name.startsWith(prefix)) ? [{ name, description, parameters }] : []
+  })
+}
+
+function agentResponse(output) {
+  try {
+    const response = JSON.parse(output)
+    if (response?.kind === 'answer' && typeof response.text === 'string' && response.text.trim()) return response
+    if (response?.kind === 'tool' && typeof response.tool === 'string' && typeof response.arguments === 'string') {
+      const args = JSON.parse(response.arguments)
+      if (args && typeof args === 'object' && !Array.isArray(args)) return { ...response, arguments: args }
+    }
+  } catch { /* A malformed tool proposal is never executed. */ }
+  throw new Error('模型返回的 Agent 回复格式无效，请重试。')
+}
+
 export class SprixCodex extends LlmAdapter {
-  constructor(resolveAttachments = () => undefined, resolveSourceWorkspace = () => undefined, onPublication, prepareClaim, mayUseConversation) {
+  constructor(resolveAttachments = () => undefined, resolveSourceWorkspace = () => undefined, onPublication, prepareClaim,
+    mayUseConversation, resolveAgentSkills, resolveDesktopApps = () => []) {
     super()
     this.resolveAttachments = resolveAttachments
     this.resolveSourceWorkspace = resolveSourceWorkspace
     this.onPublication = onPublication
     this.prepareClaim = prepareClaim
     this.mayUseConversation = mayUseConversation
+    this.resolveAgentSkills = resolveAgentSkills
+    this.resolveDesktopApps = resolveDesktopApps
   }
 
   providerInfo(id) { return { id, name: '本机 Codex 订阅' } }
@@ -1932,8 +2028,13 @@ export class SprixCodex extends LlmAdapter {
     const prompt = lastTurn?.role === 'user'
       ? lastTurn.content.filter(block => block.type === 'text').map(block => block.text).join(' ').trim()
       : ''
+    const userIndex = options.messages.findLastIndex(message => message.role === 'user' && message.source?.kind === 'user')
+    const agentPrompt = lastTurn?.role === 'tool' && lastTurn.toolCallId?.startsWith(agentToolCallPrefix)
+      ? options.messages[userIndex]?.content.filter(block => block.type === 'text').map(block => block.text).join(' ') ?? ''
+      : prompt
+    const localAgent = options.purpose ? undefined : await resolveLocalAgent(agentPrompt)
     const resumeAssessment = prompt.trim().match(/^继续能力测评\s+([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})[。！!]?$/i)?.[1]
-    if (!options.purpose && (resumeAssessment || /^(?:帮我)?(?:重新|开始)能力测评[。！!]?$/.test(prompt.trim()))) {
+    if (!localAgent && !options.purpose && (resumeAssessment || /^(?:帮我)?(?:重新|开始)能力测评[。！!]?$/.test(prompt.trim()))) {
       yield { type: 'block-start', index: 0, blockType: 'text' }
       let text = ''
       try {
@@ -1967,7 +2068,7 @@ export class SprixCodex extends LlmAdapter {
       yield { type: 'finish', reason: { kind: 'stop' } }
       return
     }
-    if (!options.purpose && (/^(?:帮我)?开启自动接单[。！!]?$/.test(prompt) || deliveryCommand.test(prompt))) {
+    if (!localAgent && !options.purpose && (/^(?:帮我)?开启自动接单[。！!]?$/.test(prompt) || deliveryCommand.test(prompt))) {
       const updates = []
       let announce = () => {}
       if (options.sessionId) managementSessions.add(options.sessionId)
@@ -2002,7 +2103,7 @@ export class SprixCodex extends LlmAdapter {
       return
     }
     let reply
-    if (!options.purpose) {
+    if (!localAgent && !options.purpose) {
       const management = /^(?:(?:帮我)?(?:关闭|查询)自动接单|确认关闭(?:自动接单)?)[。！!]?$/u.test(prompt)
       const managementId = management ? options.sessionId : undefined
       if (managementId) managementSessions.add(managementId)
@@ -2020,11 +2121,22 @@ export class SprixCodex extends LlmAdapter {
       yield { type: 'finish', reason: { kind: 'stop' } }
       return
     }
+    const skills = localAgent ? await this.resolveAgentSkills?.(options, localAgent) ?? [] : []
+    const callCount = localAgent ? options.messages.slice(userIndex + 1).filter(message =>
+      message.role === 'tool' && message.toolCallId?.startsWith(agentToolCallPrefix)).length : 0
+    const tools = localAgent && callCount < 8 ? localAgentTools(options.tools, skills, this.resolveDesktopApps()) : []
     const images = new Map()
-    const history = options.messages.map(message => ({
-      role: message.role,
-      text: message.content.map(block => {
-        if (block.type === 'text') return block.text
+    const history = options.messages.flatMap((message, index) => {
+      if (localAgent && ['skill-catalog', 'skill-invocation'].includes(message.source?.kind)) return []
+      if (message.role === 'tool' && (!localAgent || index <= userIndex
+        || !message.toolCallId?.startsWith(agentToolCallPrefix))) return []
+      const role = message.role
+      const result = role === 'tool' ? { toolCallId: message.toolCallId, isError: message.isError } : {}
+      const text = message.content.map(block => {
+        if (block.type === 'text') return block.text.replace(localAgentMention, '@$1')
+        if (localAgent && index > userIndex && block.type === 'tool-call' && block.id.startsWith(agentToolCallPrefix)) {
+          return JSON.stringify({ toolCallId: block.id, tool: block.name, arguments: block.arguments })
+        }
         if (block.type === 'image') {
           if (block.offloaded) return '[此图片已从当前上下文移出]'
           const ref = block.attachment
@@ -2033,10 +2145,33 @@ export class SprixCodex extends LlmAdapter {
         }
         if (block.type === 'file' || block.type === 'attachment') return '[本轮仅有文件引用，未提供文件内容]'
         return ''
-      }).filter(Boolean).join('\n'),
-    })).filter(message => message.text)
-    const text = await localText(history, options.system, options.signal, options.model,
-      [...images.values()].map(image => image.ref), this.resolveAttachments())
+      }).filter(Boolean).join('\n')
+      return [{ role, ...result, text }]
+    }).filter(message => message.text || message.role === 'tool')
+    const output = await localText(history, localAgentSystem(options.system, localAgent, this.resolveAgentSkills ? skills : localAgent?.skills),
+      options.signal, options.model, [...images.values()].map(image => image.ref), this.resolveAttachments(), tools)
+    const response = tools.length ? agentResponse(output) : { kind: 'answer', text: output }
+    if (response.kind === 'tool') {
+      const tool = tools.find(tool => tool.name === response.tool)
+      if (!tool) throw new Error('当前 Agent 没有权限调用该工具。')
+      const availableSkills = tool.name === 'skill' ? await this.resolveAgentSkills?.(options, localAgent) ?? [] : []
+      if (tool.name === 'skill' && !availableSkills.some(skill => skill.name === response.arguments.name)) {
+        throw new Error('该技能未关联到当前 Agent，或当前已不可用。')
+      }
+      if (tool.name !== 'skill' && !localAgentTools([tool], skills, this.resolveDesktopApps()).length) {
+        throw new Error('应用连接或授权已失效。')
+      }
+      const id = agentToolCallPrefix + randomUUID()
+      const name = tool.name
+      const args = JSON.stringify(response.arguments)
+      yield { type: 'block-start', index: 0, blockType: 'tool-call' }
+      yield { type: 'tool-call-delta', index: 0, id, name, argumentsDelta: args }
+      yield { type: 'block-end', index: 0, block: { type: 'tool-call', id, name, arguments: args } }
+      yield { type: 'finish', reason: { kind: 'tool-calls' } }
+      return
+    }
+    const result = response.text
+    const text = localAgent ? `**${localAgent.name.replace(/[\r\n*]/g, ' ')}**\n\n${result}` : result
     yield { type: 'block-start', index: 0, blockType: 'text' }
     yield { type: 'text-delta', index: 0, text }
     yield { type: 'block-end', index: 0, block: { type: 'text', text } }
@@ -2071,6 +2206,8 @@ export function apply(ctx) {
       return stageClaimWorkspace(origin, task, directory)
     },
     (origin, sessionId) => mayUseClaimConversation(ctx, origin, sessionId),
+    (options, profile) => localAgentSkills(ctx, options, profile),
+    () => ctx.get('mcpManager')?.desktopApplications() ?? [],
   ))
   ctx.provide('sprixReceivingActivity', {
     settleForExit: settleReceivingForExit,

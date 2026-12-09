@@ -51,9 +51,9 @@ describe('official browser-brand plugin', () => {
     await ctx.plugin({ inject, apply }).await()
     const Main = slots.entries('main').find(entry => entry.options.key === 'sprix-bots')?.component as () => React.JSX.Element
     const view = render(<Main />)
-    fireEvent.click(await view.findByRole('button', { name: /Sprix Bot/ }))
+    fireEvent.click(await view.findByRole('button', { name: /闪电 AI/ }))
     expect(view.getByRole('heading', { name: '主要负责工作' })).toBeTruthy()
-    expect(view.queryByRole('button', { name: '管理应用' })).toBeNull()
+    expect(view.queryByRole('button', { name: '应用管理' })).toBeNull()
   })
 
   function shortcuts(draft: string, attachments: string[] = []) {

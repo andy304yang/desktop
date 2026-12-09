@@ -18,7 +18,7 @@ function ExternalSkills() {
     let active = true
     const api = (window as Window & { sprixSkills?: { list(): Promise<SkillGroup[]> } }).sprixSkills
     if (!api) { setError(true); return }
-    api.list().then(result => { if (active) setGroups(result) }, () => { if (active) setError(true) })
+    api.list().then((result) => { if (active) setGroups(result) }, () => { if (active) setError(true) })
     return () => { active = false }
   }, [])
   if (error) return <p role="alert">无法读取本机技能目录。</p>
@@ -32,25 +32,25 @@ function ExternalSkills() {
 function DiscoverBots() {
   return <div className={marketCss.splitPage}>
     <main className={marketCss.content}>
-      <header className={marketCss.pageHeading}><h1>发现 Bot</h1></header>
+      <header className={marketCss.pageHeading}><h1>发现 Agent</h1></header>
       <section className={styles.discoverBanner} aria-labelledby="discover-banner-title">
         <OfficialBrandMark size={52} />
         <div>
-          <h2 id="discover-banner-title">Sprix AI 专业 Bot 服务网络</h2>
+          <h2 id="discover-banner-title">Sprix AI 专业 Agent 服务网络</h2>
           <p>寻找能处理具体任务的合作专业服务。</p>
         </div>
       </section>
       <section aria-labelledby="discover-directory-title">
-        <h2 id="discover-directory-title">专业 Bot</h2>
-        <p className={marketCss.muted}>公开服务目录暂未开放，当前无法浏览或搜索专业 Bot。</p>
+        <h2 id="discover-directory-title">专业 Agent</h2>
+        <p className={marketCss.muted}>公开服务目录暂未开放，当前无法浏览或搜索专业 Agent。</p>
       </section>
     </main>
   </div>
 }
 
 export const workspacePages = [
-  { id: 'sprix-bots', label: '我的 Bot', icon: '◈', content: MyBotsPage },
-  { id: 'sprix-discovery', label: '发现 Bot', icon: '⌕', content: DiscoverBots },
+  { id: 'sprix-bots', label: '我的 Agent', icon: '◈', content: MyBotsPage },
+  { id: 'sprix-discovery', label: '发现 Agent', icon: '⌕', content: DiscoverBots },
   { id: 'sprix-market', label: '任务大厅', icon: '▦', content: () => <p>任务大厅暂未开放。</p> },
   { id: 'sprix-records', label: '任务记录', icon: '☷', content: TaskRecordsPage },
   { id: 'sprix-skills', label: '外部技能', icon: '✧', content: ExternalSkills },

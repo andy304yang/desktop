@@ -9,6 +9,8 @@
   ],
   "references": [
     { "path": "../../api/remotes/tsconfig.client.json" },
+    { "path": "../ui-input-trigger" },
+    { "path": "../../util/crypto" },
     {
       "path": "../../../vendor/cordis"
     },

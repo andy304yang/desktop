@@ -410,7 +410,7 @@ export default class McpServerManager extends TypertRemoteService {
         if (current && !await this.unmount(id, current)) return { kind: 'rejected', reason: 'connection-failed' }
         let replaced = false
         try {
-          await credentials.modifyRecord(key, saved => {
+          await credentials.modifyRecord(key, (saved) => {
             signal.throwIfAborted()
             if (!deepEqualJson(saved, previous) || !deepEqualJson(this.config.servers.get()[id], entry)) {
               return Promise.resolve(undefined)
@@ -498,7 +498,7 @@ export default class McpServerManager extends TypertRemoteService {
   }
 
   private desktopApplication(id: string, app: DesktopMcpApplication, enabled: boolean, desktopOAuth?: boolean): DesktopMcpApplicationView {
-    const status = this.statuses.get(id)
+    const status = enabled ? this.statuses.get(id) : undefined
     return {
       id, ...app,
       status: status?.state ?? (enabled ? 'connecting' : 'disabled'),

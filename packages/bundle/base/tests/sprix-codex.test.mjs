@@ -334,6 +334,7 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
   let beforeRetry
   let cliInput
   let cliFailure
+  let cliAgentResponse
   const childProcesses = new Set()
   const processMock = mock.module('node:child_process', { namedExports: {
     spawn(...args) {
@@ -348,12 +349,13 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
       const chunks = []
       input.on('data', chunk => chunks.push(chunk))
       input.on('end', async () => {
-        const history = JSON.parse(Buffer.concat(chunks).toString('utf8')).history
+        const { history, system, tools } = JSON.parse(Buffer.concat(chunks).toString('utf8'))
         const imageFlag = args.find(arg => arg.startsWith('--image='))
         const paths = imageFlag?.slice('--image='.length).split(',') ?? []
-        try { cliInput = { args, history, paths, images: await Promise.all(paths.map(path => readFile(path))) } }
+        try { cliInput = { args, history, system, tools, paths, images: await Promise.all(paths.map(path => readFile(path))) } }
         catch (error) { callback(error, '', ''); return }
         if (cliFailure) { callback(new Error('fixture CLI failure'), '', cliFailure); return }
+        if (cliAgentResponse) { callback(null, JSON.stringify(cliAgentResponse), ''); return }
         const prompt = history.at(-1).text
         const addition = prompt.match(/计算 (\d+) \+ (\d+)/)
         callback(null, addition ? String(Number(addition[1]) + Number(addition[2])) : '本地普通聊天', '')
@@ -403,6 +405,84 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
         assert.equal(cliInput.args[cliInput.args.indexOf('-m') + 1], model)
         assert.ok(cliInput.args.includes('forced_login_method="chatgpt"'))
       } finally { cliFailure = undefined }
+    })
+
+    await suite.test('routes the current @ Agent to the account workspace and includes its role in the model request', async () => {
+      const id = 'local-agent-10000000-0000-4000-8000-000000000010'
+      const home = process.env.DSH_HOME
+      process.env.DSH_HOME = root
+      try {
+        const directory = join(root, 'sprix-local-agents')
+        await mkdir(directory, { recursive: true })
+        const prompt = '@[质量回归 Agent](sprix:' + id + ') 帮我检查接口测试。'
+        await assert.rejects(completion([message(prompt)]), /当前账号没有这个本机 Agent/)
+        await writeFile(join(directory, id + '.json'), JSON.stringify({
+          id, name: '质量回归 Agent', duties: '整理接口回归用例', skills: ['regression'],
+        }))
+        assert.match(await completion([message(prompt)]), /\*\*质量回归 Agent\*\*/)
+        assert.match(cliInput.system, /整理接口回归用例/)
+        assert.match(cliInput.system, /regression/)
+        assert.equal(cliInput.history.at(-1).text, '@质量回归 Agent 帮我检查接口测试。')
+        assert.equal(await completion([message('普通对话')]), '本地普通聊天')
+        assert.ok(!cliInput.system?.includes('质量回归 Agent'))
+      } finally {
+        if (home === undefined) delete process.env.DSH_HOME
+        else process.env.DSH_HOME = home
+      }
+    })
+
+    await suite.test('uses native tool events for the @ Agent and enforces skill and application availability', async () => {
+      const id = 'local-agent-10000000-0000-4000-8000-000000000011'
+      const previousHome = process.env.DSH_HOME
+      process.env.DSH_HOME = root
+      let status = 'connected'
+      const local = new SprixCodex(undefined, undefined, undefined, undefined, undefined,
+        async () => [{ name: 'regression', description: 'Regression test steps' }],
+        () => [{ id: 'sprix-app-test', status }, { id: 'sprix-app-locked', status: 'waiting-credentials' }])
+      const app = 'mcp__sprix-app-test__search'
+      const locked = 'mcp__sprix-app-locked__search'
+      const schemas = ['skill', app, locked, 'bash'].map(name => ({ name, description: name, parameters: {} }))
+      const user = message('@[质量回归 Agent](sprix:' + id + ') 请执行回归检查。')
+      const run = (...messages) => Array.fromAsync(local.stream({ model: 'gpt-6.2-sol', messages, tools: schemas }))
+      const request = (tool, args) => { cliAgentResponse = { kind: 'tool', tool, arguments: JSON.stringify(args), text: '' } }
+      try {
+        const directory = join(root, 'sprix-local-agents')
+        await mkdir(directory, { recursive: true })
+        await writeFile(join(directory, id + '.json'), JSON.stringify({
+          id, name: '质量回归 Agent', duties: '整理接口回归用例', source: 'codex', skills: ['regression'],
+        }))
+        request('skill', { name: 'regression' })
+        const streamChunks = await run(user, message('other-skill', 'skill-catalog'))
+        const skillCall = streamChunks.find(chunk => chunk.type === 'block-end').block
+        assert.equal(skillCall.name, 'skill')
+        assert.equal(streamChunks.at(-1).reason.kind, 'tool-calls')
+        assert.deepEqual(cliInput.tools.map(tool => tool.name), ['skill', app])
+        assert.deepEqual(cliInput.tools[0].parameters.properties.name.enum, ['regression'])
+        assert.ok(!cliInput.history.some(item => item.text.includes('other-skill')))
+        const assistant = { role: 'assistant', content: [skillCall] }
+        const skillResult = { role: 'tool', toolCallId: skillCall.id, content: [{ type: 'text', text: 'fixture skill instructions' }] }
+        request(app, { query: 'report' })
+        const appCall = (await run(user, assistant, skillResult)).find(chunk => chunk.type === 'block-end').block
+        assert.equal(appCall.name, app)
+        assert.equal(cliInput.history.at(-1).text, 'fixture skill instructions')
+        assert.match(cliInput.system, /质量回归 Agent/)
+        cliAgentResponse = { kind: 'answer', text: '应用返回：通过', tool: '', arguments: '' }
+        const answer = await run(user, assistant, skillResult, { role: 'assistant', content: [appCall] },
+          { role: 'tool', toolCallId: appCall.id, content: [{ type: 'text', text: '通过' }] })
+        assert.match(answer.find(chunk => chunk.type === 'block-end').block.text, /质量回归 Agent.*应用返回：通过/s)
+        assert.equal(cliInput.history.at(-1).text, '通过')
+        request('skill', { name: 'other-skill' })
+        await assert.rejects(run(user), /技能未关联/)
+        request(locked, {})
+        await assert.rejects(run(user), /没有权限/)
+        status = 'disabled'
+        request(app, {})
+        await assert.rejects(run(user), /没有权限/)
+      } finally {
+        cliAgentResponse = undefined
+        if (previousHome === undefined) delete process.env.DSH_HOME
+        else process.env.DSH_HOME = previousHome
+      }
     })
 
     await suite.test('a lost publish response recovers the group without resubmitting and keeps the original workspace', async () => {
@@ -1343,7 +1423,7 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
       await reset('disconnected')
       const before = probes
       for (const command of ['开启自动接单', '确认发布', '提交交付：结果', '查看测试订单 SPX-G-LOCAL']) {
-        assert.match(await completion([message(command)], 'disconnected-chat'), /我的 Bot → 连接外部 Bot/)
+        assert.match(await completion([message(command)], 'disconnected-chat'), /我的 Agent → 连接外部 Agent/)
       }
       assert.equal(probes, before)
       assert.deepEqual(names(await tools()), Array(4).fill('sprix_auth_status'))

@@ -37,6 +37,9 @@ import { installDesktopFileDrag } from './file-drag.ts'
 import { installDesktopDirectoryPicker } from './directory-picker.ts'
 import { DesktopBackendController } from './backend-controller.ts'
 import { listExternalSkills, resolveExternalSkillRoots } from './external-skills.ts'
+import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
+import { localAgentProfileRecord } from './sprix-local-agent-profile.ts'
+import { analyzeExternalAgentSource, isExternalAgentSource } from './external-agent-analysis.ts'
 import { createMarketClient } from './sprix-market.ts'
 import { desktopGettingStarted } from './sprix-getting-started.ts'
 import { createExternalBotConnection } from './sprix-external-bot.ts'
@@ -853,10 +856,43 @@ async function main(): Promise<void> {
     process.platform === 'darwin' ? 'macos' : process.platform === 'win32' ? 'windows' : 'linux', () => { refreshApplicationMenu() }, window => updateOverlays.input(window))
   app.on('will-quit', () => { shortcuts.dispose() })
 
-  ipcMain.handle('sprix:list-external-skills', async event => {
+  ipcMain.handle('sprix:list-external-skills', async (event) => {
     assertProductSender(event)
     return listExternalSkills(resolveExternalSkillRoots(await loginShell))
   })
+  let externalAgentAnalysis: AbortController | undefined
+  ipcMain.handle('sprix:analyze-external-agent', async (event, accountId: unknown, source: unknown) => {
+    assertProductSender(event)
+    if (!workspaceAccountId || accountId !== workspaceAccountId) throw new Error('请重新打开当前账号的 Agent 管理页。')
+    if (!isExternalAgentSource(source)) throw new Error('请选择 Codex 或 WorkBuddy。')
+    externalAgentAnalysis?.abort()
+    const analysis = new AbortController()
+    externalAgentAnalysis = analysis
+    try {
+      const result = await analyzeExternalAgentSource(source, await loginShell, analysis.signal)
+      analysis.signal.throwIfAborted()
+      if (accountId !== workspaceAccountId) throw new Error('已切换账号，请重新分析。')
+      return result
+    } finally {
+      if (externalAgentAnalysis === analysis) externalAgentAnalysis = undefined
+    }
+  })
+  ipcMain.handle('sprix:bind-local-agent', async (event, accountId: unknown, profile: unknown) => {
+    assertProductSender(event)
+    if (!workspaceHome || !workspaceAccountId || accountId !== workspaceAccountId) {
+      throw new Error('当前账号已变更，请重新选择 Agent。')
+    }
+    const record = localAgentProfileRecord(profile)
+    await writeFileAtomic(join(workspaceHome, 'sprix-local-agents', record.id + '.json'), JSON.stringify(record), {
+      mode: 0o600, dirMode: 0o700,
+    })
+    if (accountId !== workspaceAccountId) throw new Error('当前账号已变更，请重新选择 Agent。')
+  })
+  ipcMain.handle('sprix:cancel-external-agent-analysis', (event, accountId: unknown) => {
+    assertProductSender(event)
+    if (accountId === workspaceAccountId) externalAgentAnalysis?.abort()
+  })
+  app.on('will-quit', () => externalAgentAnalysis?.abort())
   let sessionMonitor: ReturnType<typeof setInterval> | undefined
   const stopSessionMonitor = (): void => {
     clearInterval(sessionMonitor)
@@ -867,18 +903,19 @@ async function main(): Promise<void> {
     const reset = { epoch: randomUUID(), resetDefault: true }
     await Promise.all(homes.map(home => writeSprixPermissionReset(home, reset)))
   }
-  const marketClient = createMarketClient(accountId => {
+  const marketClient = createMarketClient((accountId) => {
     browserGuests.setAccount(accountId)
     if (accountId === undefined) stopSessionMonitor()
     else if (sessionMonitor === undefined && !isQuitting()) {
       sessionMonitor = setInterval(recheckSprixSession, 45_000)
       sessionMonitor.unref()
     }
-  }, reason => {
+  }, (reason) => {
     if (mainWindow !== undefined && !mainWindow.isDestroyed()) mainWindow.webContents.send('sprix:session-expired', reason)
-  }, async accountId => {
+  }, async (accountId) => {
     const home = await workspaceHomes.forAccount(accountId)
     if (home === workspaceHome && accountId === workspaceAccountId) return
+    externalAgentAnalysis?.abort()
     workspaceHome = home
     workspaceAccountId = accountId
     if (backend.host === undefined || isQuitting()) return
@@ -968,7 +1005,7 @@ async function main(): Promise<void> {
         const id = await marketClient.verifiedWorkspaceAccount()
         return id && current() && await workspaceHomes.forAccount(id) === home && current() ? id : undefined
       }
-      if (action === 'gettingStartedShown') return account().then(id => {
+      if (action === 'gettingStartedShown') return account().then((id) => {
         if (id && typeof input?.sessionId === 'string' && current()) return gettingStarted.displayed(id, input.sessionId)
       })
       creatingGuide ??= (async () => {

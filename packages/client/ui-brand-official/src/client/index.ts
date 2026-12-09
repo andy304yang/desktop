@@ -4,6 +4,8 @@ import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type {} from '@deepseek-ai/dsh-client-ui-input-trigger/client'
+import { registerLocalAgentMention } from './LocalAgentMention.ts'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import { createElement } from 'react'
 import { DesktopLogin } from './DesktopMarket.tsx'
@@ -47,7 +49,8 @@ export function apply(ctx: ClientContext): void {
     }, ({ size }) => createElement(WorkspaceNavIcon, { id: page.id, size })))
   }
   if (productDesktop()) {
-    ctx.inject(['sidebarRight', 'sidebarRightTabs'], scope => {
+    ctx.inject(['inputTriggers', 'uiConversation'], registerLocalAgentMention)
+    ctx.inject(['sidebarRight', 'sidebarRightTabs'], (scope) => {
       scope.effect(() => scope.sidebarRightTabs.register({ id: chatTaskDetail, kind: chatTaskDetail, title: () => '任务详情' }))
       scope.effect(() => scope.sidebarRightTabs.register(chatTaskFileDefinition))
       scope.slots.inject('sidebar.right.pane.tab', () => scope.slots.register({

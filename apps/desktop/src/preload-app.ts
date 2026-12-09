@@ -114,7 +114,12 @@ if (location.protocol === `${SCHEME}:` && location.hostname === 'app') {
   contextBridge.exposeInMainWorld('__DSH_HOST_PATHS__', {
     pathFor: (file: File) => webUtils.getPathForFile(file),
   })
-  contextBridge.exposeInMainWorld('sprixSkills', { list: () => ipcRenderer.invoke('sprix:list-external-skills') })
+  contextBridge.exposeInMainWorld('sprixSkills', {
+    list: () => ipcRenderer.invoke('sprix:list-external-skills'),
+    analyze: (accountId: string, source: 'codex' | 'workbuddy') => ipcRenderer.invoke('sprix:analyze-external-agent', accountId, source),
+    bindLocalAgent: (accountId: string, profile: unknown) => ipcRenderer.invoke('sprix:bind-local-agent', accountId, profile),
+    cancelAnalysis: (accountId: string) => ipcRenderer.invoke('sprix:cancel-external-agent-analysis', accountId),
+  })
   contextBridge.exposeInMainWorld('sprixTestMarket', {
     call: (action: string, input?: Record<string, string>) => ipcRenderer.invoke('sprix:market', action, input),
     onSessionExpired(listener: (reason: 'signed-out' | 'expired' | 'phone-changed') => void) {

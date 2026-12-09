@@ -20,6 +20,8 @@
 
 .splitPage[data-detail='true'] { grid-template-columns: minmax(0, 1fr) minmax(230px, min(37%, 460px)); }
 
+.agentMain { display: grid; min-width: 0; min-height: 0; }
+
 .content {
   min-width: 0;
   overflow: auto;
@@ -202,7 +204,43 @@
 .botSection { margin-block: 24px; }
 .botSection h2, .dialog h2 { margin: 0; font-size: 16px; }
 .botSection > h2, .botSection > .sectionHeading { margin-bottom: 12px; }
-.botGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 12px; }
+.botSection { container-type: inline-size; }
+.botGrid, .localAgentGrid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+@container (min-width: 510px) {
+  .botGrid, .localAgentGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (min-width: 780px) {
+  .localAgentGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+.agentIdentity { display: grid; justify-items: center; gap: 8px; text-align: center; }
+.agentIdentity p { margin: 0; }
+.agentCreateMenu { position: relative; }
+.agentCreateOptions {
+  position: absolute;
+  inset: calc(100% + 6px) auto auto 0;
+  display: grid;
+  z-index: 2;
+  padding: 4px;
+  border: 1px solid var(--market-line);
+  border-radius: 10px;
+  background: Canvas;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 14%);
+}
+.agentCreateOptions > button { justify-content: flex-start; border-color: transparent; }
+.agentDraftForm, .agentDraftForm label { display: grid; gap: 8px; }
+.agentDraftForm { gap: 14px; }
+.agentDraftForm input, .agentDraftForm textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid var(--market-line);
+  border-radius: 8px;
+  background: Canvas;
+  color: inherit;
+  font: inherit;
+}
+.agentDraftForm textarea { resize: vertical; }
+.agentDraftForm .actions { justify-content: flex-end; }
 .botCard {
   display: grid;
   text-align: start;
@@ -403,3 +441,8 @@ pre.deliveryText { white-space: pre-wrap; }
 .mcpAppRow > span { display: grid; min-width: 0; gap: 4px; }
 .mcpAppRow small, .mcpAppRow span > span { color: var(--market-muted); }
 .mcpAppRow > svg { flex: none; }
+
+.fileList .agentImportCandidate { display: grid; overflow-wrap: anywhere; }
+
+.agentAnalysisModal { max-height: 100%; }
+.agentAnalysisContent { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }

@@ -5,7 +5,7 @@ import { DesktopMcpApps, type DesktopMcpRemote } from '../src/client/DesktopMcpA
 
 afterEach(cleanup)
 
-it.each(['none', 'oauth', 'existing'] as const)('handles %s application results after risk confirmation and verification', async scenario => {
+it.each(['none', 'oauth', 'existing'] as const)('handles %s application results after risk confirmation and verification', async (scenario) => {
   const auth = scenario === 'none' ? 'none' : 'oauth'
   const app = {
     id: 'sprix-app-search', name: '资料搜索', description: '查研发资料',
@@ -27,7 +27,7 @@ it.each(['none', 'oauth', 'existing'] as const)('handles %s application results 
         ? { kind: 'authorize', id: 'attempt', url: 'https://example.test/authorize' }
         : { kind: scenario === 'existing' ? 'existing' : 'saved', app } }),
   }
-  render(<DesktopMcpApps remote={remote} botName="Sprix Bot" onBack={vi.fn()}/>)
+  render(<DesktopMcpApps remote={remote} onBack={vi.fn()}/>)
   fireEvent.click(screen.getByRole('button', { name: '连接应用' }))
   fireEvent.click(screen.getByText('添加自定义', { exact: true }))
   fireEvent.click(screen.getByText('添加自定义 MCP 服务器', { exact: true }))
@@ -81,7 +81,7 @@ it('offers reauthorization on the saved application and uses its original ID', a
       .mockResolvedValue({ ok: true, value: undefined }),
     restart: vi.fn(),
   }
-  render(<DesktopMcpApps remote={remote} botName="Sprix Bot" onBack={vi.fn()}/>)
+  render(<DesktopMcpApps remote={remote} onBack={vi.fn()}/>)
   fireEvent.click(await screen.findByRole('button', { name: '查看应用 团队文档' }))
   fireEvent.click(await screen.findByRole('button', { name: '重新授权' }))
   expect(screen.getByRole('heading', { name: '重新授权 · 团队文档' })).toBeDefined()

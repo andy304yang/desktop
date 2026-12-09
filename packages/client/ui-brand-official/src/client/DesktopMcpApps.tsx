@@ -29,10 +29,10 @@ const authenticationLabels: Record<DesktopMcpApplicationView['auth'], string> = 
   mixed: 'OAuth 或无需身份验证',
 }
 
-export function DesktopMcpApps({ remote, botName, onBack }: {
+export function DesktopMcpApps({ remote, onBack, agentName }: {
   remote: DesktopMcpRemote
-  botName: string
   onBack: () => void
+  agentName?: string | undefined
 }) {
   const [apps, setApps] = useState<DesktopMcpApplicationView[]>()
   const [loadFailed, setLoadFailed] = useState(false)
@@ -102,16 +102,17 @@ export function DesktopMcpApps({ remote, botName, onBack }: {
 
   return <section className={css.mcpConfig} aria-label={showConnection ? '连接应用' : '应用配置'}>
     <header className={css.mcpHeading}>
-      <button type="button" className={css.iconButton} aria-label={showConnection ? '返回应用' : '返回 Bot 总览'}
+      <button type="button" className={css.iconButton} aria-label={showConnection ? '返回应用' : '返回我的 Agent'}
         onClick={showConnection ? () => setShowConnection(false) : onBack}>
         <IconChevronLeftOutlineRegular aria-hidden="true"/>
       </button>
-      <h2 ref={heading} tabIndex={-1}>{botName} / {showConnection ? '连接应用' : '应用'}</h2>
+      <h2 ref={heading} tabIndex={-1}>{showConnection ? '连接应用' : agentName ? agentName + ' / 应用' : '应用管理'}</h2>
     </header>
+    {agentName && !showConnection && <p className={css.muted}>以下应用与当前账号在这台电脑上的其他 Agent 共用。</p>}
     <div className={css.mcpListPane} hidden={showConnection}>
       <div className={css.mcpToolbar}>
         <input type="search" aria-label="搜索应用" placeholder="搜索应用" value={search} maxLength={100}
-          onChange={event => {
+          onChange={(event) => {
             setSearch(event.target.value)
             if (list.current) list.current.scrollTop = 0
           }}/>
@@ -125,7 +126,7 @@ export function DesktopMcpApps({ remote, botName, onBack }: {
       {apps && !apps.length && <p>当前设备尚无已保存的应用。</p>}
       {!!apps?.length && !visible?.length && <p>暂无匹配的应用。</p>}
       {!!visible?.length && <ul ref={list} className={css.mcpApps}>{visible.map(app => <li key={app.id}>
-        <button type="button" className={css.mcpAppRow} aria-label={`查看应用 ${app.name}`} onClick={event => {
+        <button type="button" className={css.mcpAppRow} aria-label={`查看应用 ${app.name}`} onClick={(event) => {
           opener.current = event.currentTarget
           setRetryFailed(false)
           setExistingId(undefined)
@@ -163,20 +164,20 @@ export function DesktopMcpApps({ remote, botName, onBack }: {
       </div>
     </Modal>}
     {dialog && <DesktopMcpDialog remote={remote} application={dialog === 'add' ? undefined : dialog}
-      close={() => setDialog(undefined)} saved={existing => {
-      setDialog(undefined)
-      if (dialog === 'add') setShowConnection(false)
-      if (existing) {
-        setApps(current => [
-          ...(current?.filter(app => app.id !== existing.id) ?? []),
-          existing,
-        ])
-        setRetryFailed(false)
-        setExistingId(existing.id)
-        setSelectedId(existing.id)
-      }
-      setRefresh(value => value + 1)
-    }}/>}
+      close={() => setDialog(undefined)} saved={(existing) => {
+        setDialog(undefined)
+        if (dialog === 'add') setShowConnection(false)
+        if (existing) {
+          setApps(current => [
+            ...(current?.filter(app => app.id !== existing.id) ?? []),
+            existing,
+          ])
+          setRetryFailed(false)
+          setExistingId(existing.id)
+          setSelectedId(existing.id)
+        }
+        setRefresh(value => value + 1)
+      }}/>}
   </section>
 }
 
@@ -235,15 +236,16 @@ function DesktopMcpDialog({ remote, close, saved, application }: {
   async function connect() {
     if (request.current) return
     const input = draft.auth && draft.riskConfirmed ? { ...draft, auth: draft.auth } : undefined
-    if (!application && !input) return
+    const submit = application
+      ? (signal: AbortSignal) => remote.reauthorizeDesktopMcpApplication(application.id, signal)
+      : input && ((signal: AbortSignal) => remote.connectDesktopApplication(input, signal))
+    if (!submit) return
     const controller = new AbortController()
     request.current = controller
     setFeedback('')
     setPending(true)
     try {
-      const result = application
-        ? await remote.reauthorizeDesktopMcpApplication(application.id, controller.signal)
-        : await remote.connectDesktopApplication(input!, controller.signal)
+      const result = await submit(controller.signal)
       if (controller.signal.aborted) {
         if (result.ok && result.value.kind === 'authorize') {
           void remote.cancelDesktopMcpAuthorization(result.value.id).catch(() => undefined)
@@ -267,7 +269,7 @@ function DesktopMcpDialog({ remote, close, saved, application }: {
       {pending && <p role="status">正在等待浏览器完成授权…</p>}
       <a className={css.button} data-primary
         href={authorization.url} target="_blank" rel="noopener noreferrer"
-        onClick={event => {
+        onClick={(event) => {
           event.preventDefault()
           window.open(authorization.url, '_blank', 'noopener,noreferrer')
           void verifyAuthorization(authorization.id)
@@ -282,7 +284,7 @@ function DesktopMcpDialog({ remote, close, saved, application }: {
           {pending ? '正在准备授权…' : '开始重新授权'}
         </button>
       </div>
-    </div> : <form className={css.mcpForm} onSubmit={event => { event.preventDefault(); void connect() }}>
+    </div> : <form className={css.mcpForm} onSubmit={(event) => { event.preventDefault(); void connect() }}>
       <label>名称<input required maxLength={40} data-modal-autofocus="" disabled={pending} value={draft.name}
         onChange={event => setDraft(value => ({ ...value, name: event.target.value }))}/></label>
       <label>描述<textarea required rows={2} maxLength={200} disabled={pending} value={draft.description}

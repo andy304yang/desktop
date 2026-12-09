@@ -6,7 +6,7 @@ import css from './MarketPages.module.css'
 
 export type RightWorkspace = NonNullable<PropsRuntime<'main'>['rightWorkspace']>
 
-type MarketWorkspaceScope = 'my-bots' | 'task-records'
+type MarketWorkspaceScope = 'my-bots' | 'agent-creation-draft' | 'local-agent-profiles' | 'task-records'
 
 function workspaceKey(scope: MarketWorkspaceScope, accountId: string) {
   return `sprix.market-workspace.v1.${scope}.${encodeURIComponent(accountId)}`
@@ -22,8 +22,10 @@ export function readMarketWorkspace(scope: MarketWorkspaceScope, accountId: stri
 }
 
 export function writeMarketWorkspace(scope: MarketWorkspaceScope, accountId: string, view: object) {
-  try { localStorage.setItem(workspaceKey(scope, accountId), JSON.stringify(view)) }
-  catch { /* State remains available to the mounted page when storage is unavailable. */ }
+  try {
+    localStorage.setItem(workspaceKey(scope, accountId), JSON.stringify(view))
+    return true
+  } catch { return false }
 }
 
 export function MarketAccountPage({ title, children }: {
@@ -40,11 +42,11 @@ export function MarketAccountPage({ title, children }: {
       const current = ++request
       setAccountId(undefined)
       setError('')
-      void callMarket<{ id: string } | null>('accountProfile').then(profile => {
+      void callMarket<{ id: string } | null>('accountProfile').then((profile) => {
         if (!active || current !== request) return
         const id = typeof profile?.id === 'string' && profile.id ? profile.id : undefined
         setAccountId(id ?? null)
-      }).catch(cause => {
+      }).catch((cause) => {
         if (!active || current !== request) return
         setError(marketError(cause))
       })

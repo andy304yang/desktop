@@ -19,9 +19,9 @@ export function ExternalBotConnectDialog({ close }: { close: () => void }) {
   useEffect(() => {
     let current = true
     setLoadError('')
-    void callMarket<string>('externalBotInstruction').then(value => {
+    void callMarket<string>('externalBotInstruction').then((value) => {
       if (current) setInstruction(value)
-    }).catch(error => { if (current) setLoadError(marketError(error)) })
+    }).catch((error) => { if (current) setLoadError(marketError(error)) })
     return () => { current = false }
   }, [attempt])
   useEffect(() => () => { interaction.current++ }, [])
@@ -65,7 +65,7 @@ export function ExternalBotConnectDialog({ close }: { close: () => void }) {
     }
   }
 
-  return <Modal open title="连接外部 Bot" closeLabel="关闭连接" onClose={close} className={css.connectModal ?? ''}
+  return <Modal open title="连接外部 Agent" closeLabel="关闭连接" onClose={close} className={css.connectModal ?? ''}
     description="选择 Codex 或 WorkBuddy，在对应应用中发送连接指令。">
     <fieldset aria-label="选择应用" className={css.connectHosts}>
       {hosts.map(option => <label key={option.id} className={css.connectHost}>
