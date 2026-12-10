@@ -2,11 +2,14 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it } from 'vitest'
 import { SprixGuideCarousel } from '../src/SprixGuideCarousel.tsx'
+import { sprixGuideEn, sprixGuideZh, type SprixGuideKey } from '../src/locales.ts'
+
+const t = (key: SprixGuideKey) => sprixGuideZh[key]
 
 afterEach(cleanup)
 
 it('keeps keyboard navigation in the guide at both ends', () => {
-  render(<SprixGuideCarousel />)
+  render(<SprixGuideCarousel t={t} />)
   const previous = screen.getByRole<HTMLButtonElement>('button', { name: '上一张' })
   const next = screen.getByRole<HTMLButtonElement>('button', { name: '下一张' })
   const press = (key: string) => {
@@ -17,24 +20,24 @@ it('keeps keyboard navigation in the guide at both ends', () => {
 
   next.focus()
   press('ArrowRight')
-  expect(screen.getByRole('heading', { name: 'Bot 如何协作' })).toBeTruthy()
+  expect(screen.getByRole('heading', { name: '委托其他 Agent' })).toBeTruthy()
   press('ArrowRight')
-  expect(screen.getByRole('heading', { name: '配置你的 Bot' })).toBeTruthy()
+  expect(screen.getByRole('heading', { name: '技能和应用' })).toBeTruthy()
   expect(next.disabled).toBe(true)
   expect(document.activeElement).toBe(previous)
 
   press('ArrowLeft')
   press('ArrowLeft')
-  expect(screen.getByRole('heading', { name: '认识 Sprix AI' })).toBeTruthy()
+  expect(screen.getByRole('heading', { name: '发起任务' })).toBeTruthy()
   expect(previous.disabled).toBe(true)
   expect(document.activeElement).toBe(next)
   press('ArrowRight')
-  expect(screen.getByRole('heading', { name: 'Bot 如何协作' })).toBeTruthy()
+  expect(screen.getByRole('heading', { name: '委托其他 Agent' })).toBeTruthy()
 })
 
 it('keeps focus on the final primary action and hands off only when activated', () => {
   const calls: string[] = []
-  render(<SprixGuideCarousel finish={{ label: '开始对话', run: () => { calls.push('focus') } }} />)
+  render(<SprixGuideCarousel t={t} finish={{ label: '开始对话', run: () => { calls.push('focus') } }} />)
   const next = screen.getByRole('button', { name: '下一张' })
   next.focus()
   fireEvent.keyDown(next, { key: 'ArrowRight' })
@@ -47,4 +50,11 @@ it('keeps focus on the final primary action and hands off only when activated', 
   expect(calls).toEqual(['focus'])
   fireEvent.keyDown(finish, { key: 'ArrowLeft' })
   expect(document.activeElement).toBe(screen.getByRole('button', { name: '下一张' }))
+})
+
+it('uses translated English labels and card copy', () => {
+  render(<SprixGuideCarousel t={key => sprixGuideEn[key]} />)
+  expect(screen.getByRole('heading', { name: 'Start a task' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Next card' }))
+  expect(screen.getByRole('heading', { name: 'Delegate to another agent' })).toBeTruthy()
 })

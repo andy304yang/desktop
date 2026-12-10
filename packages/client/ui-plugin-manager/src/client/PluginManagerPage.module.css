@@ -70,7 +70,7 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 32px;
+  gap: var(--dsw-space-32);
   box-sizing: border-box;
   padding: 0 var(--plugin-page-inset) 48px;
   overflow-x: hidden;
@@ -81,7 +81,7 @@
 
 /* The initial list inset scrolls away; the scroll viewport meets the fixed bar directly. */
 .page > :not(.pageBody) + .pageBody {
-  padding-top: 32px;
+  padding-top: var(--dsw-space-32);
 }
 
 .pageBody > * {
@@ -164,7 +164,7 @@
   flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--dsw-space-16);
   box-sizing: border-box;
   /* The page's former top inset: the row starts at the window's top edge, so the whole
      strip above the page content drags the window. */
@@ -195,8 +195,8 @@
 .pageIntro {
   display: flex;
   align-items: center;
-  gap: 4px;
-  margin: 4px 0 0;
+  gap: var(--dsw-space-4);
+  margin: var(--dsw-space-4) 0 0;
   font-size: 13px;
   line-height: 20px;
   color: var(--dsw-alias-label-secondary);
@@ -216,7 +216,7 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px 16px;
+  gap: var(--dsw-space-8) var(--dsw-space-16);
   min-width: 0;
   white-space: nowrap;
   order: 2;
@@ -231,13 +231,13 @@
   height: 72px;
   box-sizing: border-box;
   gap: 10px;
-  padding: 6px 12px;
+  padding: var(--dsw-space-6) var(--dsw-space-12);
 }
 
 .addMenuItem {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--dsw-space-2);
   white-space: normal;
 }
 
@@ -272,19 +272,19 @@
 .statusWithDot {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--dsw-space-6);
 }
 
 .group {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--dsw-space-8);
 }
 
 .groupHead {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--dsw-space-8);
 }
 
 .groupTitle {
@@ -297,10 +297,10 @@
 
 .groupMore {
   flex: none;
-  gap: 4px;
+  gap: var(--dsw-space-4);
   /* Like .card, the hover surface reaches 8px past the trailing content edge. */
-  margin-inline-end: -8px;
-  padding: 0 8px;
+  margin-inline-end: calc(-1 * var(--dsw-space-8));
+  padding: 0 var(--dsw-space-8);
   font-size: 14px;
   line-height: 22px;
   font-weight: 400;
@@ -319,7 +319,7 @@
 
 .moreHead {
   align-items: center;
-  gap: 8px;
+  gap: var(--dsw-space-8);
 }
 
 .moreBack {
@@ -373,14 +373,14 @@
 .cards {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--dsw-space-2);
 }
 
 .card {
   min-width: 0;
   /* The hover surface reaches 8px past the content on both sides while the
      row's content stays aligned with the page header. */
-  margin: 0 -8px;
+  margin: 0 calc(-1 * var(--dsw-space-8));
   border-radius: var(--dsw-radius-xl);
   /* The page itself scrolls on the base surface. Anything that scrolls inside
      a card draws the l2 thumb (ui-theme styles/scrollbar.css rebinding contract). */
@@ -422,14 +422,14 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--dsw-space-4);
 }
 
 .titleRow {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--dsw-space-8);
   min-width: 0;
 }
 
@@ -550,7 +550,7 @@
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 8px;
+  gap: var(--dsw-space-8);
 }
 
 .bundleToggle {
@@ -613,7 +613,7 @@
   height: 32px;
   font-size: 13px;
   line-height: 20px;
-  padding: 0 12px;
+  padding: 0 var(--dsw-space-12);
   border-radius: var(--dsw-radius-md);
 }
 
@@ -653,13 +653,13 @@
   display: flex;
   flex: none;
   align-items: center;
-  gap: 16px;
+  gap: var(--dsw-space-16);
 }
 
 .actions {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: var(--dsw-space-16);
 }
 
 /* The delete of a row the person added: red on its own, not only on hover. */
@@ -736,7 +736,7 @@
 .installBody {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--dsw-space-12);
   min-width: 0;
 }
 
@@ -744,12 +744,12 @@
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 20px;
+  gap: var(--dsw-space-20);
   min-width: 0;
 }
 
 .templateHint {
-  margin: -4px 0 0;
+  margin: calc(-1 * var(--dsw-space-4)) 0 0;
   font-size: 12px;
   line-height: 18px;
   color: var(--dsw-alias-label-secondary);
@@ -767,7 +767,7 @@
 .installField {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--dsw-space-6);
   font-size: 13px;
 }
 
@@ -805,8 +805,8 @@
   display: inline-flex;
   align-items: center;
   align-self: flex-start;
-  gap: 4px;
-  margin-top: 4px;
+  gap: var(--dsw-space-4);
+  margin-top: var(--dsw-space-4);
   padding: 0;
   border: 0;
   background: none;
@@ -834,14 +834,14 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 8px 14px;
+  padding: var(--dsw-space-8) 14px;
   border: 0.5px solid var(--dsw-alias-border-l4);
   border-radius: var(--dsw-radius-lg);
   background: var(--dsw-alias-bg-layer-1);
 }
 
 .guideHint {
-  margin: 6px 0 0;
+  margin: var(--dsw-space-6) 0 0;
   font-size: 12px;
   line-height: 18px;
   color: var(--dsw-alias-label-tertiary);
@@ -851,9 +851,9 @@
 .installSafety {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: var(--dsw-space-8);
   margin: 0;
-  padding: 10px 12px;
+  padding: 10px var(--dsw-space-12);
   border-radius: var(--dsw-radius-md);
   background: var(--dsw-alias-state-warn-tertiary);
   font-size: 12px;
@@ -864,20 +864,20 @@
 .installSafetyText {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--dsw-space-4);
   min-width: 0;
 }
 
 .installSafety > svg {
   flex: none;
-  margin-top: 2px;
+  margin-top: var(--dsw-space-2);
   color: var(--dsw-alias-state-warn-primary);
 }
 
 .guideList {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--dsw-space-2);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -887,7 +887,7 @@
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  padding: 8px 0;
+  padding: var(--dsw-space-8) 0;
 }
 
 .guideItem > button {
@@ -930,16 +930,16 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 12px;
+  gap: var(--dsw-space-8) var(--dsw-space-12);
 }
 
 /* The registry toggle names the registry the install asks first, so the choice reads without unfolding. */
 .registryToggle {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--dsw-space-6);
   height: 28px;
-  padding: 0 8px 0 10px;
+  padding: 0 var(--dsw-space-8) 0 10px;
   border: 0.5px solid var(--dsw-alias-border-l4);
   border-radius: var(--dsw-radius-md);
   background: var(--dsw-alias-bg-layer-2);
@@ -981,11 +981,11 @@
   z-index: 1100;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--dsw-space-4);
   box-sizing: border-box;
   width: min(440px, calc(100vw - 24px));
 
-  padding: 8px;
+  padding: var(--dsw-space-8);
   border: 0;
   /* An opaque layer keeps the registry form controls readable over the dialog. */
   background: var(--dsw-alias-bg-layer-2);
@@ -1015,8 +1015,8 @@
 .registryOption {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 8px 10px;
+  gap: var(--dsw-space-4);
+  padding: var(--dsw-space-8) 10px;
   border: 0;
   border-radius: var(--dsw-radius-md);
   cursor: pointer;
@@ -1039,7 +1039,7 @@ label.registryOption {
   flex: none;
   width: 16px;
   height: 16px;
-  margin: 2px 0 0;
+  margin: var(--dsw-space-2) 0 0;
   accent-color: var(--dsw-alias-brand-primary);
 }
 
@@ -1047,7 +1047,7 @@ label.registryOption {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--dsw-space-8);
   font-size: 13px;
   line-height: 20px;
   color: var(--dsw-alias-label-primary);
@@ -1088,7 +1088,7 @@ label.registryOption {
 
 /* What the check refused, under the field. */
 .inputError {
-  margin: -4px 0 0;
+  margin: calc(-1 * var(--dsw-space-4)) 0 0;
   font-size: 12px;
   line-height: 18px;
   color: var(--dsw-alias-state-error-primary);
@@ -1108,10 +1108,10 @@ label.registryOption {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--dsw-space-16);
   min-width: 0;
   min-height: 0;
-  padding: 16px 20px 0;
+  padding: var(--dsw-space-16) var(--dsw-space-20) 0;
 }
 
 /* Everything under the head: it scrolls when the runs' output makes the screen taller than the card. */
@@ -1119,7 +1119,7 @@ label.registryOption {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--dsw-space-16);
   min-height: 0;
   overflow-y: auto;
 }
@@ -1134,7 +1134,7 @@ label.registryOption {
 .wizardBack {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--dsw-space-4);
   padding: 0;
   border: 0;
   background: none;
@@ -1171,7 +1171,7 @@ label.registryOption {
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  padding: 8px 0 4px;
+  padding: var(--dsw-space-8) 0 var(--dsw-space-4);
   text-align: center;
 }
 
@@ -1211,8 +1211,8 @@ label.registryOption {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
-  padding: 16px;
+  gap: var(--dsw-space-6);
+  padding: var(--dsw-space-16);
   border: 0.5px solid var(--dsw-alias-border-l3);
   border-radius: var(--dsw-radius-lg);
   text-align: center;
@@ -1248,7 +1248,7 @@ label.registryOption {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--dsw-space-12);
 }
 
 .footAction {
@@ -1259,7 +1259,7 @@ label.registryOption {
 .detailsToggle {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--dsw-space-4);
   padding: 0;
   border: 0;
   background: none;
@@ -1280,7 +1280,7 @@ label.registryOption {
 .detailsBody {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--dsw-space-8);
   min-width: 0;
 }
 
@@ -1288,21 +1288,21 @@ label.registryOption {
 .wizardActions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--dsw-space-8);
 }
 
 /* One pnpm run of the install; once several registries were asked, a badge names each run's. */
 .run {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--dsw-space-4);
   min-width: 0;
 }
 
 .attemptBadge {
   align-self: flex-start;
   margin: 0;
-  padding: 0 6px;
+  padding: 0 var(--dsw-space-6);
   border-radius: var(--dsw-radius-sm);
   background: var(--dsw-alias-bg-layer-3);
   font-size: 11px;
@@ -1319,7 +1319,7 @@ label.registryOption {
 .result,
 .resultWarn {
   margin: 0;
-  padding: 8px 12px;
+  padding: var(--dsw-space-8) var(--dsw-space-12);
   border-radius: var(--dsw-radius-md);
   font-size: 13px;
   line-height: 20px;
@@ -1335,8 +1335,8 @@ label.registryOption {
 .approval {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 12px 14px;
+  gap: var(--dsw-space-8);
+  padding: var(--dsw-space-12) 14px;
   border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 40%, transparent);
   border-radius: var(--dsw-radius-lg);
   background: var(--dsw-alias-state-warn-tertiary);
@@ -1367,7 +1367,7 @@ label.registryOption {
 .approvalList {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--dsw-space-6);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -1375,7 +1375,7 @@ label.registryOption {
 
 .approvalList code {
   display: inline-block;
-  padding: 2px 8px;
+  padding: var(--dsw-space-2) var(--dsw-space-8);
   border-radius: var(--dsw-radius-sm);
   background: var(--dsw-alias-bg-layer-3);
   font-family: var(--ds-font-family-code);
@@ -1389,12 +1389,12 @@ label.registryOption {
   --dsl-terminal-font: var(--dsw-font-markdown-code-block-small);
   --dsl-terminal-line-height: 18px;
   --dsl-terminal-output-max-height: 240px;
-  margin: 4px 0 0;
+  margin: var(--dsw-space-4) 0 0;
   border: 0.5px solid var(--dsw-alias-border-l1);
 }
 
 .dependents {
-  margin: 8px 0 0;
+  margin: var(--dsw-space-8) 0 0;
   padding-left: 18px;
   font-size: 13px;
   line-height: 20px;
@@ -1437,7 +1437,7 @@ label.registryOption {
 .crumb {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--dsw-space-6);
   border: 0;
   padding: 0;
   background: none;
@@ -1468,16 +1468,16 @@ label.registryOption {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin: 32px 0 0;
+  gap: var(--dsw-space-12);
+  margin: var(--dsw-space-32) 0 0;
 }
 
 .detailMain {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--dsw-space-8);
   min-width: 0;
-  margin-top: 20px;
+  margin-top: var(--dsw-space-20);
 }
 
 .detailTitle {
@@ -1515,20 +1515,20 @@ label.registryOption {
 
 /* The unknown-package note under the name block. */
 .detail > .detailDesc {
-  margin-top: 12px;
+  margin-top: var(--dsw-space-12);
 }
 
 .detailSections {
   display: flex;
   flex-direction: column;
-  gap: 32px;
-  margin-top: 32px;
+  gap: var(--dsw-space-32);
+  margin-top: var(--dsw-space-32);
 }
 
 .detailSection {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--dsw-space-12);
 }
 
 .sectionHead {
@@ -1559,9 +1559,9 @@ label.registryOption {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--dsw-space-16);
   min-height: 44px;
-  padding: 8px 2px;
+  padding: var(--dsw-space-8) var(--dsw-space-2);
   border-bottom: 0.5px solid var(--dsw-alias-border-l2);
 }
 
@@ -1582,7 +1582,7 @@ label.registryOption {
 }
 
 .facts code {
-  padding: 2px 6px;
+  padding: var(--dsw-space-2) var(--dsw-space-6);
   border-radius: 4px;
   background: var(--dsw-alias-bg-module-platform);
   box-decoration-break: clone;
@@ -1606,7 +1606,7 @@ label.registryOption {
 }
 
 .row {
-  padding: 12px 2px;
+  padding: var(--dsw-space-12) var(--dsw-space-2);
   border-bottom: 0.5px solid var(--dsw-alias-border-l2);
 }
 
@@ -1622,7 +1622,7 @@ label.registryOption {
 .rowLine {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: var(--dsw-space-16);
   min-width: 0;
 }
 
@@ -1642,7 +1642,7 @@ label.registryOption {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--dsw-space-2);
   min-width: 0;
 }
 
@@ -1670,7 +1670,7 @@ label.registryOption {
 .rowOpen {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--dsw-space-2);
   padding: 0;
   border: 0;
   background: transparent;
@@ -1702,7 +1702,7 @@ label.registryOption {
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 6px;
+  gap: var(--dsw-space-6);
   font-size: 12.5px;
   line-height: 18px;
   color: var(--dsw-alias-label-secondary);
@@ -1714,7 +1714,7 @@ label.registryOption {
 }
 
 .rowFailure {
-  margin: 4px 0 0 56px;
+  margin: var(--dsw-space-4) 0 0 56px;
   font-size: 12px;
   line-height: 18px;
   color: var(--dsw-alias-state-error-primary);
@@ -1737,7 +1737,7 @@ label.registryOption {
 .pageBar[data-compact]:not([data-natural]) {
   --plugin-page-top-inset: 16px;
 
-  padding-bottom: 16px;
+  padding-bottom: var(--dsw-space-16);
 }
 
 /* With the sidebar open, native window controls sit in the sidebar rather than above the page. */
@@ -1844,13 +1844,13 @@ label.registryOption {
 .installedPanel {
   display: flex;
   flex-direction: column;
-  gap: 32px;
+  gap: var(--dsw-space-32);
 }
 
 .tabPanel {
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: var(--dsw-space-24);
 }
 
 /* The list toolbar's sentence about the last update check. */
@@ -1880,11 +1880,11 @@ label.registryOption {
 .versionSummary {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--dsw-space-12);
   box-sizing: border-box;
   width: 100%;
   min-height: 64px;
-  padding: 12px 16px;
+  padding: var(--dsw-space-12) var(--dsw-space-16);
   border: 0;
   background: transparent;
   color: inherit;
@@ -1953,7 +1953,7 @@ button.versionSummary:focus-visible {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--dsw-space-2);
   min-width: 0;
 }
 
@@ -1974,14 +1974,14 @@ button.versionSummary:focus-visible {
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 8px;
+  gap: var(--dsw-space-8);
   font-size: 12.5px;
   color: var(--dsw-alias-label-secondary);
   white-space: nowrap;
 }
 
 .versionBody {
-  padding: 0 16px;
+  padding: 0 var(--dsw-space-16);
   border-top: 0.5px solid var(--dsw-alias-border-l2);
 }
 
@@ -1997,9 +1997,9 @@ button.versionSummary:focus-visible {
   display: grid;
   grid-template-columns: minmax(0, 1fr) max-content 56px;
   align-items: center;
-  gap: 16px;
+  gap: var(--dsw-space-16);
   min-height: 28px;
-  padding: 12px 0;
+  padding: var(--dsw-space-12) 0;
   border-bottom: 0.5px solid var(--dsw-alias-border-l2);
 }
 
@@ -2011,7 +2011,7 @@ button.versionSummary:focus-visible {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--dsw-space-2);
   min-width: 0;
 }
 
@@ -2019,7 +2019,7 @@ button.versionSummary:focus-visible {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--dsw-space-8);
 }
 
 .versionNumber {
@@ -2064,7 +2064,7 @@ button.versionSummary:focus-visible {
 
 .versionLog {
   display: block;
-  margin-top: 4px;
+  margin-top: var(--dsw-space-4);
   font-family: var(--ds-font-family-code);
   font-size: 11.5px;
   line-height: 16px;
@@ -2077,15 +2077,15 @@ button.versionSummary:focus-visible {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 24px;
-  padding: 12px 0;
+  gap: var(--dsw-space-8) var(--dsw-space-24);
+  padding: var(--dsw-space-12) 0;
   border-top: 0.5px solid var(--dsw-alias-border-l2);
 }
 
 .versionFact {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--dsw-space-8);
   margin: 0;
   font-size: 12px;
   line-height: 18px;
@@ -2098,7 +2098,7 @@ button.versionSummary:focus-visible {
 .versionFact dd {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--dsw-space-6);
   margin: 0;
   color: var(--dsw-alias-label-secondary);
   font-variant-numeric: tabular-nums;
@@ -2127,7 +2127,7 @@ button.versionSummary:focus-visible {
 .updateBody {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--dsw-space-16);
   min-width: 0;
 }
 
@@ -2135,8 +2135,8 @@ button.versionSummary:focus-visible {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 16px;
-  padding: 20px 16px;
+  gap: var(--dsw-space-16);
+  padding: var(--dsw-space-20) var(--dsw-space-16);
   border-radius: var(--dsw-radius-md);
   background: var(--dsw-alias-bg-module-platform);
   color: var(--dsw-alias-label-tertiary);
@@ -2162,14 +2162,14 @@ button.versionSummary:focus-visible {
 .updateOutcome {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--dsw-space-12);
 }
 
 .updateOutput {
   margin: 0;
   max-height: 200px;
   overflow: auto;
-  padding: 10px 12px;
+  padding: 10px var(--dsw-space-12);
   border-radius: var(--dsw-radius-md);
   background: var(--dsw-alias-bg-module-platform);
   font-family: var(--ds-font-family-code);
@@ -2183,9 +2183,9 @@ button.versionSummary:focus-visible {
 .updateSteps {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--dsw-space-12);
   margin: 0;
-  padding: 12px 16px;
+  padding: var(--dsw-space-12) var(--dsw-space-16);
   border-radius: var(--dsw-radius-md);
   background: var(--dsw-alias-bg-module-platform);
   list-style: none;
@@ -2233,7 +2233,7 @@ button.versionSummary:focus-visible {
 @container (max-width: 460px) {
   .versionRow {
     grid-template-columns: minmax(0, 1fr) 56px;
-    gap: 4px 12px;
+    gap: var(--dsw-space-4) var(--dsw-space-12);
   }
 
   .versionMain {
@@ -2252,7 +2252,7 @@ button.versionSummary:focus-visible {
   }
 
   .versionMeta {
-    gap: 8px 16px;
+    gap: var(--dsw-space-8) var(--dsw-space-16);
   }
 
   .versionMeta > label {

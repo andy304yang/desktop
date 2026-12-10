@@ -28,8 +28,7 @@
   border: none;
   outline: none;
   background: transparent;
-  font-size: 14px;
-  line-height: 22px;
+  font: var(--dsw-font-s-14);
   color: var(--dsw-alias-label-primary);
 }
 

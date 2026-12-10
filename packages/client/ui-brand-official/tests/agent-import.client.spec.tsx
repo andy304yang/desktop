@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { AgentImportDialog } from '../src/client/AgentImportDialog.tsx'
 import { MyBotsPage } from '../src/client/MyBotsPage.tsx'
 import { marketSessionChanged } from '../src/client/MarketBridge.ts'
+import { taskFlowZh } from './task-flow-locale.client.ts'
 
 afterEach(() => {
   cleanup()
@@ -71,23 +72,23 @@ it('creates profiles in one click, keeps them across remounts, and avoids duplic
     fireEvent.click(dialog.getByRole('radio', { name: 'Codex' }))
     fireEvent.click(await dialog.findByRole('button', { name: '创建本机 Agent（2）' }))
   }
-  const first = render(<MyBotsPage />)
+  const first = render(<MyBotsPage t={taskFlowZh} />)
   await createBatch()
   expect(screen.getByText('已创建 2 个本机 Agent。')).toBeTruthy()
-  expect(screen.getByText('共 3 个')).toBeTruthy()
+  expect(screen.getByText('3 个')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: '查看技能' }))
   expect(screen.getByRole('heading', { name: '质量回归 / 技能' })).toBeTruthy()
   expect(screen.getByRole('button', { name: '查看技能 regression' })).toBeTruthy()
   expect(screen.queryByRole('button', { name: '查看技能 release-notes' })).toBeNull()
   first.unmount()
 
-  render(<MyBotsPage />)
+  render(<MyBotsPage t={taskFlowZh} />)
   expect(await screen.findByRole('button', { name: /质量回归/ })).toBeTruthy()
   await createBatch()
   expect(screen.getByText('这些本机 Agent 已存在。')).toBeTruthy()
-  expect(screen.getByText('共 3 个')).toBeTruthy()
+  expect(screen.getByText('3 个')).toBeTruthy()
   accountId = 'other-account'
   await act(async () => window.dispatchEvent(new Event(marketSessionChanged)))
-  expect(await screen.findByText('共 1 个')).toBeTruthy()
+  expect(await screen.findByText('1 个')).toBeTruthy()
   expect(screen.queryByRole('button', { name: /质量回归/ })).toBeNull()
 })

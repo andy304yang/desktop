@@ -1,8 +1,10 @@
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import { Button, Checkbox, Input } from '@deepseek-ai/dsh-client-ui-primitives'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { marketSessionChanged } from './MarketBridge.ts'
+import { useMarketFocusHandoff } from './MarketWorkspace.tsx'
 import { OfficialBrandMark } from './Brand.tsx'
+import { zh, type TaskFlowTranslate } from './locales.ts'
 import css from './WorkspacePages.module.css'
 
 type Row = {
@@ -27,7 +29,11 @@ type Bridge = {
   call<T>(action: string, input?: Record<string,string>): Promise<T>
   onSessionExpired?(listener: (reason?: 'expired' | 'signed-out' | 'phone-changed') => void): () => void
 }
+type LoginAction = 'sms' | 'login' | 'activate' | 'cancelActivation'
 type LoginResult = { status: 'signed-in' | 'activation-required' | 'verification-required' }
+type LoginFeedback = { text: string } | {
+  key: 'login.sessionExpired' | 'login.phoneChanged' | 'login.activationExpired' | 'login.codeSent'
+}
 function bridge() { return (window as Window & { sprixTestMarket?: Bridge }).sprixTestMarket }
 function call<T>(action: string, input?: Record<string,string>) {
   const api = bridge()
@@ -39,13 +45,19 @@ function message(error: unknown) {
   return text.replace(/^(?:Error: )?(?:Error invoking remote method 'sprix:market': )?(?:Error: )?/, '')
 }
 
-export function DesktopLogin() {
+export function DesktopLogin({ t }: { t: TaskFlowTranslate }) {
   const api = bridge()
   const [ready, setReady] = useState<boolean>()
   const [verifyFailed, setVerifyFailed] = useState(false)
+  const [verifying, setVerifying] = useState(true)
   const [revision, retry] = useState(0)
   const verification = useRef(0)
   const dialog = useRef<HTMLDialogElement>(null)
+  const retryButton = useRef<HTMLButtonElement>(null)
+  const formHeading = useRef<HTMLHeadingElement>(null)
+  const handoffFocus = useMarketFocusHandoff()
+  const codeId = useId()
+  const termsId = useId()
   const [phone, setPhone] = useState('')
   const [code, setCode] = useState('')
   const [agreed, setAgreed] = useState(false)
@@ -54,8 +66,10 @@ export function DesktopLogin() {
   const [sentCode, setSentCode] = useState(false)
   const [resendAt, setResendAt] = useState(0)
   const [now, setNow] = useState(Date.now)
-  const [pending, setPending] = useState(false)
-  const [feedback, setFeedback] = useState('')
+  const [pendingAction, setPendingAction] = useState<LoginAction>()
+  const pending = pendingAction !== undefined
+  const [loginFeedback, setFeedback] = useState<LoginFeedback>()
+  const feedback = loginFeedback && ('key' in loginFeedback ? t(loginFeedback.key) : loginFeedback.text)
   useEffect(() => {
     if (!api) return
     const current = ++verification.current
@@ -64,21 +78,27 @@ export function DesktopLogin() {
         api.call<boolean>('activationStatus'), api.call<string | undefined>('sessionNotice'),
       ])
       if (current !== verification.current) return
+      handoffFocus(retryButton.current, () => formHeading.current)
       setNeedsActivation(activation)
+      setVerifyFailed(false)
       setReady(value)
-      if (notice) setFeedback(notice)
+      // The desktop bridge returns this built-in notice as text for existing callers.
+      if (notice) setFeedback(notice === zh['login.phoneChanged'] ? { key: 'login.phoneChanged' } : { text: notice })
     }).catch((error) => {
       if (current !== verification.current) return
       setVerifyFailed(true)
-      setFeedback(message(error))
+      setFeedback({ text: message(error) })
+    }).finally(() => {
+      if (current === verification.current) setVerifying(false)
     })
     return () => { verification.current++ }
-  }, [api, revision])
+  }, [api, revision, handoffFocus])
 
   useEffect(() => api?.onSessionExpired?.((reason) => {
     verification.current++
     setReady(false)
     setVerifyFailed(false)
+    setVerifying(false)
     setPhone('')
     setCode('')
     setAgreed(false)
@@ -86,8 +106,8 @@ export function DesktopLogin() {
     setInvitationCode('')
     setSentCode(false)
     setResendAt(0)
-    setFeedback(reason === 'phone-changed' ? '手机号已换绑，请使用新手机号重新登录。'
-      : reason === 'signed-out' ? '' : '登录已失效，请重新登录。')
+    setFeedback(reason === 'signed-out' ? undefined
+      : { key: reason === 'phone-changed' ? 'login.phoneChanged' : 'login.sessionExpired' })
     window.dispatchEvent(new Event(marketSessionChanged))
   }), [api])
 
@@ -115,9 +135,10 @@ export function DesktopLogin() {
     return () => clearInterval(timer)
   }, [resendAt])
   if (!api || ready) return null
-  async function submit(action: 'sms' | 'login' | 'activate' | 'cancelActivation') {
-    setPending(true)
-    setFeedback('')
+  async function submit(action: LoginAction) {
+    if (pending) return
+    setPendingAction(action)
+    setFeedback(undefined)
     try {
       if (action === 'sms') {
         const result = await call<{ resendAfter: number }>('sms', { phone })
@@ -126,7 +147,7 @@ export function DesktopLogin() {
         setResendAt(time + result.resendAfter * 1000)
         setSentCode(true)
         setCode('')
-        setFeedback('验证码已发送，请输入最新收到的短信验证码。')
+        setFeedback({ key: 'login.codeSent' })
         return
       }
       if (action === 'cancelActivation') {
@@ -143,49 +164,69 @@ export function DesktopLogin() {
       } else if (result.status === 'verification-required') {
         setNeedsActivation(false)
         setInvitationCode('')
-        setFeedback('激活会话已失效，请重新验证手机号。')
+        setFeedback({ key: 'login.activationExpired' })
       } else if (result.status === 'signed-in') {
         setInvitationCode('')
         setReady(true)
         window.dispatchEvent(new Event(marketSessionChanged))
       }
-    } catch (e) { setFeedback(message(e)) } finally { setPending(false) }
+    } catch (e) { setFeedback({ text: message(e) }) } finally { setPendingAction(undefined) }
   }
   const valid = /^1\d{10}$/.test(phone)
-  return <dialog ref={dialog} className={css.login} aria-label={needsActivation ? '激活 Sprix 账户' : '登录你的工作区'}
+  const title = t(needsActivation ? 'login.activateAccount' : 'login.workspace')
+  return <dialog ref={dialog} className={css.login} aria-label={title}
     onCancel={event => event.preventDefault()}>
     <header className={css.loginHeader} data-window-drag>
-      <OfficialBrandMark size={23}/><strong>Sprix AI</strong><small>桌面客户端</small>
+      <OfficialBrandMark size={23}/><strong>Sprix AI</strong><small>{t('login.testEnvironment')}</small>
     </header>
     {ready === undefined ? <form onSubmit={(event) => {
       event.preventDefault()
-      setVerifyFailed(false)
-      setFeedback('')
+      if (verifying) return
+      setVerifying(true)
+      setFeedback(undefined)
       retry(value => value + 1)
     }}>
-      <h1>{verifyFailed ? '暂时无法核对登录状态' : '正在核对登录状态…'}</h1>
-      {verifyFailed && <><p role="status">{feedback}</p><Button type="submit" variant="primary" className={css.submit}>重试</Button></>}
+      <h1>{t(verifyFailed && !verifying ? 'login.sessionCheckFailed' : 'login.checkingSession')}</h1>
+      {verifyFailed && <>{!verifying && <p role="status">{feedback}</p>}
+        <Button ref={retryButton} type="submit" variant="primary" className={css.submit} loading={verifying}>{t('login.retry')}</Button></>}
     </form> : needsActivation ? <form onSubmit={(event) => { event.preventDefault(); void submit('activate') }}>
       <div className={css.mark}><OfficialBrandMark size={39}/></div>
-      <h1>激活 Sprix 账户</h1><p>手机号已验证。输入邀请码后进入工作区。</p>
-      <label className={css.formField}>邀请码<span className={css.fieldRow}><Input className={css.loginInput ?? ''} autoComplete="off" placeholder="请输入邀请码" value={invitationCode} maxLength={64}
+      <h1 ref={formHeading} tabIndex={-1}>{title}</h1><p>{t('login.phoneVerified')}</p>
+      <label className={css.formField}>{t('login.invitationCode')}<span className={css.fieldRow}><Input className={css.loginInput ?? ''} autoComplete="off" value={invitationCode} maxLength={64}
         disabled={pending} onChange={event => setInvitationCode(event.target.value)}/></span></label>
       {feedback && <p role="status">{feedback}</p>}
       <div className={css.loginActions}>
-        <Button variant="outline" disabled={pending} onClick={() => void submit('cancelActivation')}>返回登录</Button>
-        <Button type="submit" variant="primary" disabled={pending || !invitationCode.trim()}>激活并进入</Button>
+        <Button variant="outline" loading={pendingAction === 'cancelActivation'}
+          disabled={pendingAction === 'activate'} onClick={() => void submit('cancelActivation')}>{t('login.backToSignIn')}</Button>
+        <Button type="submit" variant="primary" loading={pendingAction === 'activate'}
+          disabled={pendingAction === 'cancelActivation' || !invitationCode.trim()}>{t('login.activate')}</Button>
       </div>
     </form> : <form onSubmit={(e) => { e.preventDefault(); void submit('login') }}>
       <div className={css.mark}><OfficialBrandMark size={39}/></div>
-      <h1>登录你的工作区</h1><p>使用手机号登录测试工作区。</p>
-      <label className={css.formField}>手机号<span className={css.fieldRow}><span className={css.countryCode}>+86</span><Input className={css.loginInput ?? ''} autoComplete="tel-national" inputMode="tel" placeholder="请输入手机号" value={phone} maxLength={11} disabled={pending}
-        aria-invalid={phone.length > 0 && !valid} onChange={(e) => { setPhone(e.target.value.replace(/\D/g,'')); setCode(''); setFeedback('') }}/></span></label>
-      {phone.length > 0 && !valid && <p role="status">请输入正确手机号</p>}
-      <label className={css.formField}>短信验证码<span className={css.fieldRow}><Input className={css.loginInput ?? ''} autoComplete="one-time-code" inputMode="numeric" placeholder="请输入 6 位验证码" value={code} maxLength={6} disabled={pending} onChange={e => setCode(e.target.value.replace(/\D/g,''))}/><Button variant="outline" disabled={!valid || pending || remaining > 0} onClick={() => void submit('sms')}>{remaining ? remaining + ' 秒后重新获取' : sentCode ? '重新获取验证码' : '获取验证码'}</Button></span></label>
-      <div className={css.agree}><Checkbox label="我已阅读并同意" checked={agreed} disabled={pending} onChange={setAgreed} /><span><a href="https://a2a-test.shandian.work/terms" target="_blank" rel="noreferrer">用户协议</a> 和 <a href="https://a2a-test.shandian.work/privacy" target="_blank" rel="noreferrer">隐私政策</a></span></div>
+      <h1 ref={formHeading} tabIndex={-1}>{title}</h1>
+      <label className={css.formField}>{t('login.phoneNumber')}<span className={css.fieldRow}><span className={css.countryCode}>+86</span><Input className={css.loginInput ?? ''} autoComplete="tel-national" inputMode="tel" value={phone} maxLength={11} disabled={pending}
+        aria-invalid={phone.length > 0 && !valid} onChange={(e) => { setPhone(e.target.value.replace(/\D/g,'')); setCode(''); setFeedback(undefined) }}/></span></label>
+      {phone.length > 0 && !valid && <p role="status">{t('login.invalidPhoneNumber')}</p>}
+      <div className={css.formField}>
+        <label htmlFor={codeId}>{t('login.smsCode')}</label>
+        <span className={css.fieldRow}>
+          <Input id={codeId} className={css.loginInput ?? ''} autoComplete="one-time-code" inputMode="numeric"
+            placeholder={t('login.codeFormat')} value={code} maxLength={6} disabled={pending} onChange={e => setCode(e.target.value.replace(/\D/g,''))} />
+          <Button variant="outline" loading={pendingAction === 'sms'}
+            disabled={!valid || pendingAction === 'login' || remaining > 0} onClick={() => void submit('sms')}>
+            {remaining ? t('login.resendCountdown', { seconds: remaining }) : t(sentCode ? 'login.resendCode' : 'login.sendCode')}
+          </Button>
+        </span>
+      </div>
+      <div className={css.agree}>
+        <Checkbox label={t('login.acceptTerms')} aria-describedby={termsId} checked={agreed} disabled={pending} onChange={setAgreed} />
+        <span id={termsId}><a href="https://a2a-test.shandian.work/terms" target="_blank" rel="noreferrer">{t('login.termsOfService')}</a>
+          {t('login.termsJoiner')}<a href="https://a2a-test.shandian.work/privacy" target="_blank" rel="noreferrer">{t('login.privacyPolicy')}</a></span>
+      </div>
       {feedback && <p role="status">{feedback}</p>}
-      <Button type="submit" variant="primary" className={css.submit} disabled={pending || !valid || code.length !== 6 || !agreed}>登录 →</Button>
-    </form>}<footer>Sprix AI · 你的本地工作伙伴</footer>
+      <Button type="submit" variant="primary" className={css.submit} loading={pendingAction === 'login'}
+        disabled={pendingAction === 'sms' || !valid || code.length !== 6 || !agreed}>{t('login.signIn')}</Button>
+    </form>}
   </dialog>
 }
 

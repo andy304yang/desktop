@@ -1,5 +1,5 @@
 import { useRef } from 'react'
-import type { KeyboardEventHandler, ReactNode } from 'react'
+import type { KeyboardEventHandler, ReactNode, Ref } from 'react'
 import { createPortal } from 'react-dom'
 import clsx from 'clsx'
 import { IconCloseOutlineRegular, IconWarningOutlineRegular } from './icons/index.tsx'
@@ -22,8 +22,8 @@ interface ModalBaseProps {
 }
 
 type ModalProps = ModalBaseProps & (
-  | { headless: true; closeLabel?: never }
-  | { headless?: false; closeLabel: string }
+  | { headless: true; closeLabel?: never; closeButtonRef?: never }
+  | { headless?: false; closeLabel: string; closeButtonRef?: Ref<HTMLButtonElement> }
 )
 
 /**
@@ -34,6 +34,7 @@ type ModalProps = ModalBaseProps & (
  * @param props.title - dialog heading (aria-label in every mode).
  * @param props.tone - warning adds an amber title icon and compact title-to-body spacing; ignored for headless dialogs.
  * @param props.closeLabel - localized accessible close-button label.
+ * @param props.closeButtonRef - stable focus target when a body action disappears.
  * @param props.description - optional supporting sentence under the title.
  * @param props.children - dialog body; mark its initial-focus control with
  * data-modal-autofocus instead of React autoFocus to preserve return focus.
@@ -48,7 +49,7 @@ type ModalProps = ModalBaseProps & (
  * @returns null when closed; otherwise the overlay tree.
  */
 export function Modal({
-  open, onClose, title, closeLabel, description, children, footer, className, contentClassName,
+  open, onClose, title, closeLabel, closeButtonRef, description, children, footer, className, contentClassName,
   onKeyDownCapture, headless = false, backdropBlur = true, shortcutModal, tone,
 }: ModalProps) {
   const dialog = useRef<HTMLDivElement>(null)
@@ -78,7 +79,7 @@ export function Modal({
                     {tone === 'warning' && <IconWarningOutlineRegular size={18} className={css.warningIcon} aria-hidden="true" />}
                     {title}
                   </h2>
-                  <button type="button" className={css.close} aria-label={closeLabel} onClick={onClose}>
+                  <button ref={closeButtonRef} type="button" className={css.close} aria-label={closeLabel} onClick={onClose}>
                     <IconCloseOutlineRegular size={14} />
                   </button>
                 </div>

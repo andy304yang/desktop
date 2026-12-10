@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { AgentSuggestion, LocalAgentSource } from './LocalAgentProfiles.ts'
 import { externalBotHosts } from './external-bot-hosts.ts'
 import css from './MarketPages.module.css'
@@ -68,10 +68,10 @@ export function AgentImportDialog({ accountId, close, onCreate }: {
     contentClassName={css.agentAnalysisContent ?? ''}
     footer={candidates.length > 0 ? <>
       {saveError && <span className={css.error} role="alert">{saveError}</span>}
-      <button type="button" className={css.button} onClick={close}>取消</button>
-      <button type="button" className={css.button} data-primary onClick={create}>
+      <Button onClick={close}>取消</Button>
+      <Button variant="primary" onClick={create}>
         创建本机 Agent（{candidates.length}）
-      </button>
+      </Button>
     </> : undefined}>
     <p>选择 Codex 或 WorkBuddy 后，闪电 AI 会扫描对应的本机技能目录，并通过已登录的 Codex 模型按职责整理建议。模型只收到技能名称。</p>
     <fieldset aria-label="本机来源" className={css.connectHosts}>
@@ -83,7 +83,7 @@ export function AgentImportDialog({ accountId, close, onCreate }: {
     {pending && <p role="status">正在扫描 {host?.name} 的技能并分析工作方向…</p>}
     {error && <div>
       <p className={css.error} role="alert">{error}</p>
-      {host && <button type="button" className={css.button} onClick={() => void analyze(host)}>重试分析</button>}
+      {host && <Button size="sm" variant="outline" onClick={() => void analyze(host)}>重试分析</Button>}
     </div>}
     {analysis && <>
       <p role="status">识别到 {analysis.skillCount} 项技能，得到 {analysis.candidates.length} 个 Agent 建议。</p>

@@ -236,6 +236,8 @@ body {
   --dsw-alias-illustration-shadow: var(--dsw-alias-illustration-surface);
   --dsw-alias-illustration-surface: var(--dsw-static-neutral-bluish-90);
   --dsw-alias-interactive-bg-active: rgba(38, 49, 72, 0.1);
+  --dsw-alias-selection-bg: var(--dsw-static-neutral-bluish-100);
+  --dsw-alias-selection-indicator: var(--dsw-alias-state-business-primary);
   --dsw-alias-interactive-bg-hover-accent: rgba(38, 49, 72, 0.14);
   --dsw-alias-interactive-bg-hover-danger: rgba(236, 19, 19, 0.05);
   --dsw-alias-interactive-bg-hover-solid: var(--dsw-static-neutral-bluish-75);
@@ -319,7 +321,6 @@ body {
   --dsw-specific-selector: var(--dsw-static-neutral-bluish-60);
   --dsw-specific-sidebar-fill: var(--dsw-static-neutral-bluish-50);
   --dsw-specific-sidebar-nav-item-active-accent: var(--dsw-static-deepseek-100);
-  --dsw-specific-sidebar-nav-item-active: var(--dsw-static-neutral-bluish-100);
   --dsw-specific-tip: var(--dsw-static-neutral-bluish-60);
 
   background-color: var(--dsw-alias-bg-base);
@@ -388,6 +389,8 @@ body[data-ds-dark-theme] {
   --dsw-alias-illustration-shadow: var(--dsw-alias-illustration-backing);
   --dsw-alias-illustration-surface: var(--dsw-static-neutral-bluish-700);
   --dsw-alias-interactive-bg-active: rgba(255, 255, 255, 0.14);
+  --dsw-alias-selection-bg: var(--dsw-static-neutral-bluish-750);
+  --dsw-alias-selection-indicator: var(--dsw-alias-state-business-primary);
   --dsw-alias-interactive-bg-hover-accent: rgba(255, 255, 255, 0.24);
   --dsw-alias-interactive-bg-hover-danger: rgba(242, 90, 90, 0.15);
   --dsw-alias-interactive-bg-hover-solid: var(--dsw-static-neutral-bluish-800);
@@ -470,7 +473,6 @@ body[data-ds-dark-theme] {
   --dsw-specific-selector: var(--dsw-static-neutral-bluish-800);
   --dsw-specific-sidebar-fill: var(--dsw-static-neutral-bluish-900);
   --dsw-specific-sidebar-nav-item-active-accent: var(--dsw-static-neutral-bluish-800);
-  --dsw-specific-sidebar-nav-item-active: var(--dsw-static-neutral-bluish-750);
   --dsw-specific-tip: var(--dsw-static-neutral-bluish-800);
 }
 

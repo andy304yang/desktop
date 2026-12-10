@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import { callMarket, marketError } from './MarketBridge.ts'
 import css from './MarketPages.module.css'
 
@@ -14,7 +15,9 @@ const sections = [
 ] as const
 
 export function LinkedBotProfile({ accountId, agentId, evaluationId }: {
-  accountId: string; agentId: string; evaluationId: string
+  accountId: string
+  agentId: string
+  evaluationId: string
 }) {
   const [open, setOpen] = useState(false)
   const [report, setReport] = useState<Report>()
@@ -26,13 +29,13 @@ export function LinkedBotProfile({ accountId, agentId, evaluationId }: {
     const revision = ++request.current
     setReport(undefined)
     setError('')
-    void callMarket<Report>('linkedAgentProfile', { accountId, agentId, evaluationId }).then(value => {
+    void callMarket<Report>('linkedAgentProfile', { accountId, agentId, evaluationId }).then((value) => {
       if (request.current !== revision) return
       if (!value || typeof value !== 'object' || Array.isArray(value)) {
         throw new Error('画像返回异常，请重新读取。')
       }
       setReport(value)
-    }).catch(cause => {
+    }).catch((cause) => {
       if (request.current === revision) setError(marketError(cause))
     })
   }
@@ -43,14 +46,14 @@ export function LinkedBotProfile({ accountId, agentId, evaluationId }: {
     return values.length ? [{ title, values }] : []
   })
   return <div className={css.botProfile}>
-    <button className={css.button} type="button" aria-expanded={open} onClick={() => {
+    <Button size="sm" variant="outline" aria-expanded={open} onClick={() => {
       setOpen(!open)
       if (open) request.current++
       else loadReport()
-    }}>{open ? '收起画像' : '查看完整画像'}</button>
+    }}>{open ? '收起画像' : '查看完整画像'}</Button>
     {open && (error ? <div>
       <p role="alert" className={css.error}>{error}</p>
-      <button className={css.button} type="button" onClick={loadReport}>重新读取画像</button>
+      <Button size="sm" variant="outline" onClick={loadReport}>重新读取画像</Button>
     </div>
       : !report ? <p role="status" className={css.muted}>正在读取画像…</p>
         : !groups.length ? <p className={css.muted}>暂无可展示的画像内容。</p>

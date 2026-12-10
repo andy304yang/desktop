@@ -3,10 +3,11 @@ import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import {
   Button, IconAgentPresetOutlineRegular, IconBrowseOutlineRegular, IconChecklistOutlineRegular,
-  IconListPenOutlineRegular, IconSendOutlineRegular, IconSparkleRegular, Modal,
+  IconListPenOutlineRegular, IconSendOutlineRegular, IconSparkleRegular, Modal, Tag,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import css from './HomeWorkspace.module.css'
 import { marketSessionChanged } from './MarketBridge.ts'
+import type { TaskFlowTranslate } from './locales.ts'
 
 type TestMarketApi = { call<T>(action: string): Promise<T> }
 interface Participation {
@@ -125,8 +126,8 @@ function useParticipation(): ReceivingState {
 
 const delegationPrefix = '请委托其他 Bot 执行：'
 
-function WorkspaceActions({ inputActions, useInput, compact }:
-Pick<PropsRuntime<'conversation.hero.actions'>, 'inputActions' | 'useInput'> & { compact: boolean }) {
+function WorkspaceActions({ inputActions, useInput, compact, t }:
+Pick<PropsRuntime<'conversation.hero.actions'>, 'inputActions' | 'useInput'> & { compact: boolean; t: TaskFlowTranslate }) {
   const participation = useParticipation()
   const enabled = participation === undefined ? undefined : participation !== 'disabled'
   const input = useInput(state => state)
@@ -159,8 +160,8 @@ Pick<PropsRuntime<'conversation.hero.actions'>, 'inputActions' | 'useInput'> & {
     <div className={compact ? css.quickActions : css.heroActions} data-sprix-hero-actions={!compact || undefined}
       role="group" aria-label="对话快捷操作">
       <Button variant={compact ? 'ghost' : 'outline'} size="sm" disabled={blocked}
-        aria-label="发布任务" icon={<IconSendOutlineRegular />} onClick={prefillDelegation}>
-        <span>发布任务</span>
+        aria-label={t('delegation.action')} title={t('delegation.hint')} icon={<IconSendOutlineRegular />} onClick={prefillDelegation}>
+        <span>{t('delegation.action')}</span>
       </Button>
       <Button variant={compact ? 'ghost' : 'outline'} size="sm" disabled={blocked}
         aria-label={receivingLabel} icon={<IconSparkleRegular />} onClick={prefillReceiving}>
@@ -182,17 +183,14 @@ Pick<PropsRuntime<'conversation.hero.actions'>, 'inputActions' | 'useInput'> & {
   </>
 }
 
-export function WorkspaceHeroActions(props: PropsRuntime<'conversation.hero.actions'>) {
+export function WorkspaceHeroActions(props: PropsRuntime<'conversation.hero.actions'> & { t: TaskFlowTranslate }) {
   return <>
-    <div className={css.heroIntro}>
-      <h1 className={css.projectHeadline} data-sprix-project-headline="">你想完成什么？</h1>
-      <p>把目标告诉 Sprix Bot。可以先问问题，也可以带上文件一起做。</p>
-    </div>
+    <h1 className={css.projectHeadline} data-sprix-project-headline="">{props.t('home.heading')}</h1>
     <WorkspaceActions {...props} compact={false} />
   </>
 }
 
-export function WorkspaceQuickActions(props: PropsRuntime<'conversation.input.right'>) {
+export function WorkspaceQuickActions(props: PropsRuntime<'conversation.input.right'> & { t: TaskFlowTranslate }) {
   const hasPrompt = props.useSession(snapshot => !snapshot.blank || snapshot.promptAttempted || snapshot.running)
   const hasTurn = props.useConversation(snapshot => snapshot.activeTargets.size > 0)
   const running = props.useSession(snapshot => snapshot.running)
@@ -201,6 +199,16 @@ export function WorkspaceQuickActions(props: PropsRuntime<'conversation.input.ri
   }, [running, hasPrompt])
   if (!hasPrompt && !hasTurn) return null
   return <WorkspaceActions {...props} compact />
+}
+
+export function WorkspaceRunStatus({ sessionId, useSessionStatus, t }:
+PropsRuntime<'conversation.session.header.actions'> & { t: TaskFlowTranslate }) {
+  const key = useSessionStatus((snapshot) => {
+    const status = snapshot.get(sessionId)
+    if (status?.pendingInteraction) return 'run.needsInput'
+    return status?.running ? 'run.processing' : undefined
+  })
+  return key ? <span role="status"><Tag tone="neutral">{t(key)}</Tag></span> : null
 }
 
 export function WorkspaceReceivingStatus({ wide }: { wide: boolean }) {

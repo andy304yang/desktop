@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from 'react'
 import { Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { sprixMarket } from './SprixWallet.tsx'
+import type { AccountTranslate } from './locales.ts'
 import css from './SprixWallet.module.css'
 
 export type JobEligibility = { open: boolean; realNameMasked?: string }
@@ -38,7 +39,8 @@ function EligibilityAgreement({ verification, busy, onAgree }: {
   </>
 }
 
-export function SprixJobEligibility({ accountId, market, onClose, onOpened, embedded = false }: {
+export function SprixJobEligibility({ accountId, market, onClose, onOpened, embedded = false, t }: {
+  t: AccountTranslate
   accountId: string
   market: NonNullable<ReturnType<typeof sprixMarket>>
   onClose: () => void
@@ -95,7 +97,7 @@ export function SprixJobEligibility({ accountId, market, onClose, onOpened, embe
   }
   const content = <>
     {!verification ? <form className={css.withdrawForm} onSubmit={start}>
-      <p>请填写本人身份信息，再使用支付宝扫码完成核验。</p>
+      <p>{t('sprixOwnIdentity')}</p>
       <label htmlFor={fieldId + '-name'}>真实姓名</label>
       <div className={css.withdrawAmount}>
         <Input className={css.amountInput ?? ''} id={fieldId + '-name'} value={realName} maxLength={60} autoComplete="off"
@@ -106,8 +108,8 @@ export function SprixJobEligibility({ accountId, market, onClose, onOpened, embe
         <Input className={css.amountInput ?? ''} id={fieldId + '-card'} value={idCard} maxLength={18} autoComplete="off"
           disabled={busy} onChange={event => setIdCard(event.target.value)} />
       </div>
-      <div className={css.walletActions}><Button variant="primary" type="submit" disabled={busy || !realName.trim() || !/^\d{17}[\dXx]$/.test(idCard.trim())}>
-        {busy ? '正在生成…' : '生成支付宝核验二维码'}
+      <div className={css.walletActions}><Button variant="primary" type="submit" loading={busy} disabled={!realName.trim() || !/^\d{17}[\dXx]$/.test(idCard.trim())}>
+        {t('sprixGeneratingVerification')}
       </Button></div>
     </form> : verification.status === 'PASSED'
       ? <EligibilityAgreement key={verification.verificationId} verification={verification} busy={busy} onAgree={() => {
@@ -122,7 +124,7 @@ export function SprixJobEligibility({ accountId, market, onClose, onOpened, embe
         {verification.status === 'PENDING' ? <>
           {verification.qrCodeDataUri && /^data:image\/(?:png|jpeg|svg\+xml);base64,[\w+/=]+$/i.test(verification.qrCodeDataUri) &&
             <img width={180} height={180} alt="支付宝身份核验二维码" src={verification.qrCodeDataUri} />}
-          <p role="status">请使用支付宝扫码，页面会自动核对结果。</p>
+          <p role="status">{t('sprixVerifyWithAlipay')}</p>
         </> : <p role="alert">{verification.message || (verification.status === 'EXPIRED' ? '二维码已过期。' : '身份核验未通过。')}</p>}
         <div className={css.walletActions}><Button variant="outline" onClick={() => setVerification(undefined)}>重新填写身份信息</Button></div>
       </>}

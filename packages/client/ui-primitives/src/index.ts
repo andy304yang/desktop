@@ -49,6 +49,7 @@ export { closeTopModal, isBehindModal, modalSelector, useModalLayer } from './us
 export { Modal } from './Modal.tsx'
 export { SprixBrandMark } from './SprixBrandMark.tsx'
 export { SprixGuideCarousel } from './SprixGuideCarousel.tsx'
+export { sprixGuideEn, sprixGuideZh, type SprixGuideKey } from './locales.ts'
 export { RiskConfirmation } from './RiskConfirmation.tsx'
 export type { RiskConfirmationProps } from './RiskConfirmation.tsx'
 export { ConnectionIndicator } from './ConnectionIndicator.tsx'

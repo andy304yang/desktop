@@ -6,7 +6,7 @@
 
 .modalError,
 .menuStatus {
-  margin-top: 8px;
+  margin-top: var(--dsw-space-8);
   font-size: 12px;
   line-height: 18px;
 }
@@ -24,7 +24,7 @@
  * keeps at least the leading segments that tell the rows apart. */
 .disambiguated {
   display: flex;
-  gap: 4px;
+  gap: var(--dsw-space-4);
   min-width: 0;
 }
 

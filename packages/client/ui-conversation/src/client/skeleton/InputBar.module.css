@@ -14,9 +14,9 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 12px;
+  gap: var(--dsw-space-12);
   max-width: 100%;
-  padding-top: 4px;
+  padding-top: var(--dsw-space-4);
 }
 
 /* The docked composer reserves one statistics row before its readings
@@ -42,8 +42,8 @@
 .notice {
   width: 100%;
   max-width: var(--dsh-composer-card-max-width);
-  margin-bottom: 6px;
-  padding: 4px 8px;
+  margin-bottom: var(--dsw-space-6);
+  padding: var(--dsw-space-4) var(--dsw-space-8);
   border-radius: var(--dsw-radius-md);
   background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-secondary);
@@ -58,10 +58,10 @@
   flex-direction: column;
   /* figma Input 75:8208: 12px between the text area and the button row; the
      card's top pad before .InputText tightened from the drawn 10 to 8. */
-  gap: 12px;
+  gap: var(--dsw-space-12);
   width: 100%;
   max-width: var(--dsh-composer-card-max-width);
-  padding-top: 8px;
+  padding-top: var(--dsw-space-8);
   /* Input stroke: the light neutral (l2, one step above the menus' l1),
      drawn as the elevation hairline so it costs no layout; the shadow is the
      soft elevation tier. Fill: the input surface token (elevated in dark). */
@@ -127,8 +127,8 @@
 .accessory {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 10px 12px 0;
+  gap: var(--dsw-space-8);
+  padding: 10px var(--dsw-space-12) 0;
 }
 
 /* Floating overlay anchor (menu / popupSelect shell): entries position
@@ -147,7 +147,7 @@
   overflow-y: auto;
   /* Keeps the bar off the card's right border; .input's right pad gives the
      4px back so the text column is unchanged. */
-  margin-right: 4px;
+  margin-right: var(--dsw-space-4);
 }
 
 /* The card's corner arc still overlaps the scrollport's top (8px top
@@ -155,7 +155,7 @@
    pokes outside the capsule. WebKit-path only; Firefox's thin bar has no
    track margin, an accepted remainder. */
 .scroll::-webkit-scrollbar-track {
-  margin-top: 8px;
+  margin-top: var(--dsw-space-8);
 }
 
 /* Auto-grow anchor: the contenteditable is in normal flow and sets the
@@ -188,7 +188,7 @@
   /* Docked floor: one 24px line + 4px top pad = 28 content height; 36 leaves
      an 8px breath below the line (the hero keeps its own 52px floor below). */
   min-height: 36px;
-  padding: 4px 8px 0 14px;
+  padding: var(--dsw-space-4) var(--dsw-space-8) 0 14px;
   font-family: var(--dsw-font-family);
   font-size: inherit;
   line-height: inherit;
@@ -275,11 +275,11 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--dsw-space-12);
   /* 2px moved from the bottom pad to the top: the whole control row sits 2px
      lower in the card (it read too high against the textarea) while the
      controls' own centering stays untouched. */
-  padding: 2px 8px 6px;
+  padding: var(--dsw-space-2) var(--dsw-space-8) var(--dsw-space-6);
   min-width: 0;
   /* Size container so the chips inside can collapse to icon-only when the
      card runs out of row width (PermissionSelect @container rule). Anonymous
@@ -305,11 +305,11 @@
    Read-only; both gaps settled on 12 so the pill chips read as separate
    controls without drifting from the + control. */
 .tools {
-  gap: 12px;
+  gap: var(--dsw-space-12);
 }
 
 .modes {
-  gap: 12px;
+  gap: var(--dsw-space-12);
 }
 
 .trailing {
@@ -320,7 +320,7 @@
      model trigger (external:107). The auto margin re-anchors it right on the
      wrapped line; on a single line space-between already pins it right. */
   margin-left: auto;
-  gap: 12px;
+  gap: var(--dsw-space-12);
 }
 
 /* Compact spacing preserves room for the fixed-width controls in narrow cards. */
@@ -328,7 +328,7 @@
   .tools,
   .modes,
   .trailing {
-    gap: 8px;
+    gap: var(--dsw-space-8);
   }
 }
 
@@ -363,7 +363,7 @@
 .select {
   max-width: 220px;
   height: 28px;
-  padding: 0 20px 0 8px;
+  padding: 0 var(--dsw-space-20) 0 var(--dsw-space-8);
   border: none;
   border-radius: var(--dsw-radius-sm);
   outline: none;
@@ -454,8 +454,8 @@
 }
 
 .retry {
-  margin-left: 8px;
-  padding: 1px 8px;
+  margin-left: var(--dsw-space-8);
+  padding: 1px var(--dsw-space-8);
   border: 1px solid currentColor;
   border-radius: var(--dsw-radius-sm);
   background: transparent;
@@ -464,7 +464,7 @@
   cursor: pointer;
 }
 
-.standardControls { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.standardControls { display: flex; align-items: center; gap: var(--dsw-space-12); min-width: 0; }
 .tools[hidden], .standardControls[hidden] { display: none; }
 .trailingActive { flex: 1; margin-left: 0; }
 .activity { display: flex; align-items: center; flex: none; }

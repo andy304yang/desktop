@@ -1,6 +1,6 @@
 /** Account authorization dialog; errors allow retry after cancelling any active attempt. */
 import { useEffect, useState } from 'react'
-import { Button, IconCloseOutlineRegular, IconLoadingOutlineRegular, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconCloseOutlineRegular, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { AccountSnapshot } from './AccountSection.tsx'
 import type { SignInAttemptId } from '@deepseek-ai/dsh-deepseek-account/types'
 import type { AccountKey } from './locales.ts'
@@ -79,9 +79,10 @@ export function SignInDialog({ account, colorScheme, start, cancel, close, t }: 
     <div className={css.actions}>
       {active && <Button variant="outline" className={css.secondaryButton} disabled={committing || busy}
         onClick={dismiss}>{t('cancel')}</Button>}
-      <Button variant="primary" className={css.primaryButton} disabled={busy || committing || waiting || account.view === undefined}
+      <Button variant="primary" className={css.primaryButton} loading={busy || committing || waiting}
+        disabled={busy || committing || waiting || account.view === undefined}
         aria-label={waiting ? t('waiting') : undefined} onClick={() => { void run(retry) }}>
-        {waiting ? <IconLoadingOutlineRegular className={css.spinner} /> : t(expired || error ? 'retry' : 'signIn')}
+        {t(expired || error ? 'retry' : 'signIn')}
       </Button>
     </div>
   </Modal>

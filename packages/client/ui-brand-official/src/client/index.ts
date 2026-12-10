@@ -1,6 +1,7 @@
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 /** Sprix brand occupants for the workbench sidebar and blank home. */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -10,15 +11,14 @@ import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import { createElement } from 'react'
 import { DesktopLogin } from './DesktopMarket.tsx'
 import { WorkspacePage, workspacePages } from './WorkspacePages.tsx'
-import { ChatTaskDetail, ChatTaskFile, ChatTaskFileTitle, chatTaskFile, chatTaskFileDefinition, requestWalletRecord } from './TaskRecordsPage.tsx'
+import { ChatTaskDetail, ChatTaskFile, ChatTaskFileTitle, chatTaskDetail, chatTaskFile, chatTaskFileDefinition, requestWalletRecord } from './TaskRecordsPage.tsx'
 import { OfficialBrandMark } from './Brand.tsx'
+import { en, taskFlowNamespace, zh } from './locales.ts'
 import {
-  productDesktop, WorkspaceHeroActions, WorkspaceNavIcon, WorkspaceQuickActions, WorkspaceReceivingStatus,
+  productDesktop, WorkspaceHeroActions, WorkspaceNavIcon, WorkspaceQuickActions, WorkspaceReceivingStatus, WorkspaceRunStatus,
 } from './HomeWorkspace.tsx'
 
-export const inject = ['slots']
-
-const chatTaskDetail = 'sprix-chat-task-detail'
+export const inject = ['slots', 'locale']
 
 declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
   interface SidebarRightTabParamsMap {
@@ -32,18 +32,19 @@ declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
  * @param ctx - Client root context.
  */
 export function apply(ctx: ClientContext): void {
+  ctx.effect(() => ctx.locale.register(taskFlowNamespace, { en, zh }), 'sprix: task flow dictionaries')
   ctx.slots.inject('shell.overlay', () => ctx.slots.register({
-    name: 'shell.overlay', id: 'sprix-login',
+    name: 'shell.overlay', id: 'sprix-login', locale: taskFlowNamespace,
   }, DesktopLogin))
   for (const [order, page] of workspacePages.entries()) {
     ctx.slots.inject('main', () => ctx.slots.register({
-      name: 'main', key: page.id,
-    }, ({ rightWorkspace }) => {
+      name: 'main', key: page.id, locale: taskFlowNamespace,
+    }, ({ rightWorkspace, t }) => {
       // Read the optional namespace directly so profiles without MCP still render.
       const mcp = page.id === 'sprix-bots' ? ctx.get('remote.mcpManager') : undefined
       const skills = page.id === 'sprix-bots' && productDesktop() ? ctx.get('remote.skills') : undefined
       const layout = ctx.get('layout')
-      return createElement(WorkspacePage, { page, rightWorkspace, mcp, skills,
+      return createElement(WorkspacePage, { page, rightWorkspace, mcp, skills, t,
         onNavigate: layout ? destination => layout.selectPanel(destination as Parameters<typeof layout.selectPanel>[0]) : undefined,
       })
     }))
@@ -60,10 +61,10 @@ export function apply(ctx: ClientContext): void {
         name: 'sidebar.right.pane.tab', key: chatTaskDetail,
       }, ChatTaskDetail))
       scope.slots.inject('sidebar.right.pane.tab', () => scope.slots.register({
-        name: 'sidebar.right.pane.tab', key: chatTaskFile,
+        name: 'sidebar.right.pane.tab', key: chatTaskFile, locale: taskFlowNamespace,
       }, ChatTaskFile))
       scope.slots.inject('sidebar.right.pane.tab.title', () => scope.slots.register({
-        name: 'sidebar.right.pane.tab.title', key: chatTaskFile,
+        name: 'sidebar.right.pane.tab.title', key: chatTaskFile, locale: taskFlowNamespace,
       }, ChatTaskFileTitle))
       scope.effect(() => {
         function openChatTask(event: Event) {
@@ -99,9 +100,11 @@ export function apply(ctx: ClientContext): void {
     ctx.slots.inject('sidebar.footer.action', () =>
       ctx.slots.register({ name: 'sidebar.footer.action', id: 'sprix-receiving-status' }, WorkspaceReceivingStatus))
     ctx.slots.inject('conversation.input.right', () =>
-      ctx.slots.register({ name: 'conversation.input.right', id: 'sprix-quick-actions' }, WorkspaceQuickActions))
+      ctx.slots.register({ name: 'conversation.input.right', id: 'sprix-quick-actions', locale: taskFlowNamespace }, WorkspaceQuickActions))
     ctx.slots.inject('conversation.hero.actions', () =>
-      ctx.slots.register({ name: 'conversation.hero.actions' }, WorkspaceHeroActions))
+      ctx.slots.register({ name: 'conversation.hero.actions', locale: taskFlowNamespace }, WorkspaceHeroActions))
+    ctx.slots.inject('conversation.session.header.actions', () =>
+      ctx.slots.register({ name: 'conversation.session.header.actions', id: 'sprix-run-status', locale: taskFlowNamespace }, WorkspaceRunStatus))
   }
   ctx.slots.inject('sidebar.brand.mark', () =>
     ctx.slots.register({ name: 'sidebar.brand.mark' }, OfficialBrandMark))

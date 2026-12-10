@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { Button, IconUserOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconCopyOutlineRegular, IconEditOutlineRegular, IconUserOutlineMedium, Input, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import { sprixMarket, type SprixProfile } from './SprixWallet.tsx'
 import { SprixReceivingAccount, type ReceivingAccount } from './SprixReceivingAccount.tsx'
 import { SprixPhoneChange } from './SprixPhoneChange.tsx'
 import { SprixJobEligibility, type JobEligibility } from './SprixJobEligibility.tsx'
+import type { AccountTranslate } from './locales.ts'
 import css from './AccountSection.module.css'
 
 export function SprixAvatar({ url }: { url: string | undefined }) {
@@ -29,7 +30,7 @@ function encodeFile(file: File): Promise<string> {
 
 type AccountLookup<T> = { accountId: string; result: T | null }
 
-export function SprixAccountSection() {
+export function SprixAccountSection({ t }: { t: AccountTranslate }) {
   const [profile, setProfile] = useState<SprixProfile | null>()
   const [revision, reload] = useState(0)
   const [draft, setDraft] = useState<string>()
@@ -53,9 +54,9 @@ export function SprixAccountSection() {
   useEffect(() => {
     if (!market) return
     let active = true
-    void market.call<SprixProfile | null>('accountProfile').then(value => {
+    void market.call<SprixProfile | null>('accountProfile').then((value) => {
       if (active) setProfile(value)
-    }).catch(error => {
+    }).catch((error) => {
       if (active) setError(errorText(error))
     })
     return () => { active = false }
@@ -64,7 +65,7 @@ export function SprixAccountSection() {
   useEffect(() => {
     if (!market || !accountId) return
     let active = true
-    void market.call<ReceivingAccount>('receivingAccount').then(value => {
+    void market.call<ReceivingAccount>('receivingAccount').then((value) => {
       if (active) setReceiving({ accountId, result: value })
     }, () => { if (active) setReceiving({ accountId, result: null }) })
     return () => { active = false }
@@ -75,7 +76,7 @@ export function SprixAccountSection() {
     let request = 0
     const refresh = () => {
       const current = ++request
-      void market.call<JobEligibility>('receivingEligibility', { accountId }).then(value => {
+      void market.call<JobEligibility>('receivingEligibility', { accountId }).then((value) => {
         if (request === current) setJobEligibility({ accountId, result: value })
       }, () => { if (request === current) setJobEligibility({ accountId, result: null }) })
     }
@@ -151,89 +152,100 @@ export function SprixAccountSection() {
     {error ? <><p role="alert">{error}</p><Button onClick={() => { setError(''); reload(value => value + 1) }}>重试</Button></>
       : <p role="status">{profile === null ? '请先登录 Sprix 账户。' : '正在读取账户资料…'}</p>}
   </section>
-  return <section className={css.section} aria-label="Sprix 账户资料">
+  return <section className={`${css.section} ${css.sprixSection}`} aria-label="Sprix 账户资料">
     <div className={css.card}>
       <div className={css.identity}>
         <span className={css.avatar}><SprixAvatar url={profile.avatarUrl} /></span>
         <span className={css.name}>头像</span>
       </div>
-      <input ref={picker} type="file" accept="image/png,image/jpeg" hidden onChange={event => {
+      <input ref={picker} type="file" accept="image/png,image/jpeg" hidden onChange={(event) => {
         const file = event.currentTarget.files?.[0]
         event.currentTarget.value = ''
         if (file) void upload(file)
       }} />
-      <Button variant="outline" disabled={busy} onClick={() => picker.current?.click()}>更换头像</Button>
+      <Button variant="outline" size="sm" disabled={busy} onClick={() => picker.current?.click()}>更换头像</Button>
     </div>
     <div className={css.balanceCard}>
       <div className={css.row}>
         <span>昵称</span>
         {draft === undefined
-          ? <span className={css.actions}><strong>{profile.nickname}</strong>
-            <Button variant="outline" disabled={busy} onClick={() => { setFeedback(''); setError(''); setDraft(profile.nickname) }}>编辑昵称</Button></span>
-          : <input className={css.sprixNickname} aria-label="昵称" autoFocus value={draft} disabled={busy}
-              onChange={event => { setDraft([...event.currentTarget.value].slice(0, 20).join('')); setError('') }}
-              onBlur={() => void saveNickname()}
-              onKeyDown={event => {
-                if (event.nativeEvent.isComposing) return
-                if (event.key === 'Enter') { event.preventDefault(); void saveNickname() }
-                if (event.key === 'Escape') { event.stopPropagation(); setDraft(undefined); setError('') }
-              }} />}
+          ? <span className={css.actions}>
+            <strong>{profile.nickname}</strong>
+            <Tooltip label={t('sprixEditNickname')} side="top" portal>
+              <Button size="sm" className={css.sprixRowIcon} disabled={busy} aria-label={t('sprixEditNickname')}
+                icon={<IconEditOutlineRegular aria-hidden="true" />}
+                onClick={() => { setFeedback(''); setError(''); setDraft(profile.nickname) }} />
+            </Tooltip>
+          </span>
+          : <Input className={css.sprixNickname ?? ''} aria-label="昵称" autoFocus value={draft} disabled={busy}
+            onChange={(event) => { setDraft([...event.currentTarget.value].slice(0, 20).join('')); setError('') }}
+            onBlur={() => void saveNickname()}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return
+              if (event.key === 'Enter') { event.preventDefault(); void saveNickname() }
+              if (event.key === 'Escape') { event.stopPropagation(); setDraft(undefined); setError('') }
+            }} />}
       </div>
       <div className={css.divider} />
       <div className={css.row}>
         <span>User ID</span>
-        <span className={css.actions}><strong className={css.sprixUserId}>{profile.id}</strong>
-          <Button variant="outline" onClick={() => void copyId(profile.id)}>复制 User ID</Button></span>
+        <span className={css.actions}>
+          <strong className={css.sprixUserId}>{profile.id}</strong>
+          <Tooltip label={t('sprixCopyUserId')} side="top" portal>
+            <Button size="sm" className={css.sprixRowIcon} icon={<IconCopyOutlineRegular aria-hidden="true" />}
+              aria-label={t('sprixCopyUserId')} onClick={() => void copyId(profile.id)} />
+          </Tooltip>
+        </span>
       </div>
       <div className={css.divider} />
       <div className={css.row}><span>绑定手机号</span><span className={css.actions}>
         <strong>{profile.maskedPhone || '暂不可用'}</strong>
-        <Button variant="outline" disabled={busy || !profile.maskedPhone} onClick={() => setChangingPhone(true)}>换绑手机号</Button>
+        <Button variant="outline" size="sm" disabled={busy || !profile.maskedPhone} onClick={() => setChangingPhone(true)}>换绑手机号</Button>
       </span></div>
       <div className={css.divider} />
       <div className={css.row}><span>接单资格</span>
         {eligibility?.open ? <strong>已开通</strong>
           : eligibility ? <span className={css.actions}><strong>未开通</strong>
-            <Button variant="outline" onClick={() => setOpeningEligibility(true)}>开通接单资格</Button></span>
+            <Button variant="outline" size="sm" onClick={() => setOpeningEligibility(true)}>开通接单资格</Button></span>
             : eligibility === null ? <span className={css.actions}><span role="alert">接单资格读取失败</span>
-              <Button variant="outline" onClick={() => { setJobEligibility(undefined); retryEligibility(value => value + 1) }}>
+              <Button variant="outline" size="sm" onClick={() => { setJobEligibility(undefined); retryEligibility(value => value + 1) }}>
                 重试读取接单资格
               </Button></span> : <span role="status">正在读取接单资格…</span>}
       </div>
       <div className={css.divider} />
       <div className={css.row}><span>支付宝收款账户</span>
         {receivingAccount ? <span className={css.actions}>
-            <strong>{receivingAccount.bound ? receivingAccount.accountMasked || '已绑定' : '未绑定'}</strong>
-            <Button variant="outline" onClick={() => setManageReceiving(true)}>
-              {receivingAccount.bound ? '换绑提现账户' : '绑定提现账户'}
-            </Button>
-          </span> : receivingAccount === null ? <span className={css.actions}><span role="alert">提现账户读取失败</span>
-            <Button variant="outline" onClick={() => { setReceiving(undefined); retryReceiving(value => value + 1) }}>
-              重试读取提现账户
-            </Button></span> : <span role="status">正在读取提现账户…</span>}
+          <strong>{receivingAccount.bound ? receivingAccount.accountMasked || '已绑定' : '未绑定'}</strong>
+          <Button variant="outline" size="sm" onClick={() => setManageReceiving(true)}>
+            {receivingAccount.bound ? '换绑提现账户' : '绑定提现账户'}
+          </Button>
+        </span> : receivingAccount === null ? <span className={css.actions}><span role="alert">提现账户读取失败</span>
+          <Button variant="outline" size="sm" onClick={() => { setReceiving(undefined); retryReceiving(value => value + 1) }}>
+            重试读取提现账户
+          </Button></span> : <span role="status">正在读取提现账户…</span>}
       </div>
     </div>
     {market && changingPhone &&
       <SprixPhoneChange key={profile.id} profile={profile} market={market} onClose={() => setChangingPhone(false)} />}
     {market && openingEligibility &&
-      <SprixJobEligibility key={profile.id} accountId={profile.id} market={market}
+      <SprixJobEligibility t={t} key={profile.id} accountId={profile.id} market={market}
         onClose={() => setOpeningEligibility(false)}
-        onOpened={value => {
+        onOpened={(value) => {
           setJobEligibility({ accountId: profile.id, result: value })
           setFeedback('接单资格已开通')
           setOpeningEligibility(false)
           window.dispatchEvent(new Event('sprix:eligibility-changed'))
         }} />}
     {market && manageReceiving && receivingAccount &&
-      <SprixReceivingAccount key={profile.id} accountId={profile.id} current={receivingAccount} market={market}
+      <SprixReceivingAccount t={t} key={profile.id} accountId={profile.id} current={receivingAccount} market={market}
         onClose={() => { setManageReceiving(false); retryReceiving(value => value + 1) }}
-        onBound={value => {
+        onBound={(value) => {
           setFeedback(receivingAccount.bound ? '支付宝收款账户已换绑' : '支付宝收款账户已绑定')
           setReceiving({ accountId: profile.id, result: value })
           setManageReceiving(false)
         }} />}
     {feedback && <p role="status">{feedback}</p>}
     {error && <p role="alert">{error}</p>}
-    <div><Button variant="outline" disabled={busy} onClick={() => void logout(profile.id)}>退出登录</Button></div>
+    <div><Button size="sm" disabled={busy} onClick={() => void logout(profile.id)}>退出登录</Button></div>
   </section>
 }

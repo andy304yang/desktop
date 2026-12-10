@@ -33,6 +33,18 @@ export function isBehindModal(anchor: HTMLElement | null): boolean {
 
 const focusable = 'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href], [tabindex="0"]'
 
+function namedRadio(item: HTMLElement): item is HTMLInputElement {
+  return item instanceof HTMLInputElement && item.type === 'radio' && item.name !== ''
+}
+
+function tabStops(dialog: HTMLElement): HTMLElement[] {
+  const items = [...dialog.querySelectorAll<HTMLElement>(focusable)]
+    .filter(item => item.tabIndex >= 0 && !item.closest('[inert], [hidden]'))
+  const checkedRadios = items.filter(namedRadio).filter(radio => radio.checked)
+  return items.filter(item => !namedRadio(item) || item.checked || !checkedRadios.some(radio =>
+    radio.name === item.name && radio.form === item.form))
+}
+
 /**
  * Give only the top modal Escape and Tab ownership, then restore its previous focus.
  * Automatic entry and return focus omit outlines; keyboard traversal retains its indicators.
@@ -77,13 +89,15 @@ export function useModalLayer(dialog: RefObject<HTMLElement | null>, open: boole
       }
       if (event.key !== 'Tab') return
       // Portaled menus own their traversal while they contain focus.
-      if (document.activeElement?.closest('[role="menu"]')) return
-      const items = [...element.querySelectorAll<HTMLElement>(focusable)]
-        .filter(item => !item.closest('[inert], [hidden]'))
+      const focused = document.activeElement
+      if (focused?.closest('[role="menu"]')) return
+      const items = tabStops(element)
       const first = items[0] ?? element
       const last = items.at(-1) ?? element
-      const atEdge = event.shiftKey ? document.activeElement === first : document.activeElement === last
-      if (document.activeElement === element || !element.contains(document.activeElement) || atEdge) {
+      const atEdge = focused === (event.shiftKey ? first : last)
+      // Dynamic content can leave focus on a heading or status with tabindex="-1".
+      const programmaticTarget = focused instanceof HTMLElement && focused.hasAttribute('tabindex') && focused.tabIndex < 0
+      if (focused === element || !element.contains(focused) || atEdge || programmaticTarget) {
         event.preventDefault()
         const target = event.shiftKey ? last : first
         target.focus()

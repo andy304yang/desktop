@@ -1,11 +1,12 @@
 import type { DesktopMcpRemote } from './DesktopMcpApps.tsx'
 import type { DesktopSkillsRemote } from './DesktopBotSkills.tsx'
-import { useEffect, useState, type ReactNode } from 'react'
-import { Button, Input, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Button, IconRefreshOutlineRegular, Input } from '@deepseek-ai/dsh-client-ui-primitives'
 
 import { MyBotsPage } from './MyBotsPage.tsx'
 import { TaskRecordsPage } from './TaskRecordsPage.tsx'
-import { MarketPageHeader, type RightWorkspace } from './MarketWorkspace.tsx'
+import type { TaskFlowTranslate } from './locales.ts'
+import { MarketIconButton, MarketPageHeader, useMarketFocusHandoff, type RightWorkspace } from './MarketWorkspace.tsx'
 import { WorkspaceNavIcon } from './HomeWorkspace.tsx'
 import css from './MarketPages.module.css'
 import styles from './WorkspacePages.module.css'
@@ -13,26 +14,33 @@ import styles from './WorkspacePages.module.css'
 type SkillGroup = { source: string; names: string[] }
 type SkillScan = { groups?: SkillGroup[]; pending: boolean; failed: boolean }
 
-function WorkspaceStatus({ icon, heading, children, action }: {
+function WorkspaceStatus({ icon, heading, children, action, live }: {
   icon?: ReactNode
   heading: string
-  children: ReactNode
+  children?: ReactNode
   action?: ReactNode
+  live?: 'status' | 'alert'
 }) {
   return <section className={styles.workspaceStatus}>
     {icon && <span className={styles.workspaceStatusIcon} aria-hidden="true">{icon}</span>}
     <div className={styles.workspaceStatusBody}>
-      <h2>{heading}</h2>
-      {children}
+      <div role={live}>
+        <h2 className={css.sectionTitle}>{heading}</h2>
+        {children}
+      </div>
       {action && <div className={styles.workspaceStatusAction}>{action}</div>}
     </div>
   </section>
 }
 
-function ExternalSkills() {
+function ExternalSkills({ t }: { t: TaskFlowTranslate }) {
   const [scan, setScan] = useState<SkillScan>({ pending: true, failed: false })
   const [query, setQuery] = useState('')
   const [revision, reload] = useState(0)
+  const statusRescan = useRef<HTMLButtonElement>(null)
+  const toolbarRescan = useRef<HTMLButtonElement>(null)
+  const search = useRef<HTMLInputElement>(null)
+  const handoffFocus = useMarketFocusHandoff()
   useEffect(() => {
     let active = true
     const api = (window as Window & { sprixSkills?: { list(): Promise<SkillGroup[]> } }).sprixSkills
@@ -40,11 +48,20 @@ function ExternalSkills() {
       if (!api) throw new Error('Local skill scan is unavailable')
       return api.list()
     }).then(
-      (groups) => { if (active) setScan({ groups, pending: false, failed: false }) },
+      (groups) => {
+        if (!active) return
+        const canSearch = groups.some(group => group.names.length > 0)
+        if (canSearch) handoffFocus(statusRescan.current, () => toolbarRescan.current)
+        else {
+          handoffFocus(toolbarRescan.current, () => statusRescan.current)
+          handoffFocus(search.current, () => statusRescan.current)
+        }
+        setScan({ groups, pending: false, failed: false })
+      },
       () => { if (active) setScan(previous => ({ ...previous, pending: false, failed: true })) },
     )
     return () => { active = false }
-  }, [revision])
+  }, [revision, handoffFocus])
   const refresh = () => {
     setScan(previous => ({ ...previous, pending: true, failed: false }))
     reload(value => value + 1)
@@ -58,20 +75,20 @@ function ExternalSkills() {
   })).filter(group => group.names.length > 0)
   const matches = visible.reduce((sum, group) => sum + group.names.length, 0)
   const icon = <WorkspaceNavIcon id="sprix-skills" size={18} />
-  const rescan = <Button variant="outline" onClick={refresh} disabled={scan.pending}>重新扫描</Button>
+  const rescan = <Button ref={statusRescan} variant="outline" onClick={refresh} loading={scan.pending}>{t('skills.rescan')}</Button>
   return <>
-    <MarketPageHeader title="外部技能" description="浏览从 Codex 和 WorkBuddy 发现的本机技能。当前会话能用哪些技能，以对话输入框中的 / 菜单为准。">
-      {total > 0 ? rescan : undefined}
+    <MarketPageHeader title="外部技能" description={t('skills.availableInComposer')}>
+      {total > 0 && <MarketIconButton buttonRef={toolbarRescan} label={t('skills.rescan')} icon={<IconRefreshOutlineRegular aria-hidden="true" />}
+        onClick={refresh} loading={scan.pending} />}
     </MarketPageHeader>
     {total === 0
-      ? scan.pending
-        ? <WorkspaceStatus icon={icon} heading="正在扫描"><p role="status">正在读取本机技能目录。</p></WorkspaceStatus>
-        : scan.failed
-          ? <WorkspaceStatus icon={icon} heading="暂时无法读取技能" action={rescan}><p role="alert">未能读取本机技能目录，可以重新扫描。</p></WorkspaceStatus>
-          : <WorkspaceStatus icon={icon} heading="未发现外部技能" action={rescan}><p>在 Codex 或 WorkBuddy 添加技能后，回到这里重新扫描。</p></WorkspaceStatus>
+      ? <WorkspaceStatus icon={icon} heading={scan.pending ? t('skills.scanning') : scan.failed ? '暂时无法读取技能' : '未发现外部技能'}
+        action={(!scan.pending || revision > 0) && rescan} live={scan.failed ? 'alert' : 'status'}>
+        {!scan.pending && !scan.failed && <p>{t('skills.addFirst')}</p>}
+      </WorkspaceStatus>
       : <div className={styles.skillDirectory}>
         <div className={styles.skillToolbar}>
-          <Input type="search" aria-label="搜索外部技能" placeholder="搜索技能或来源" maxLength={100}
+          <Input ref={search} type="search" aria-label="搜索外部技能" placeholder="搜索技能或来源" maxLength={100}
             value={query} onChange={(event) => { setQuery(event.target.value) }} />
           <span className={styles.skillCount} role="status">
             {scan.pending ? '正在重新扫描…' : term ? `找到 ${matches} 项` : `${total} 项技能`}
@@ -79,12 +96,17 @@ function ExternalSkills() {
         </div>
         {scan.failed && <p className={styles.staleNotice} role="alert">重新扫描失败，以下仍是上次读取的结果。</p>}
         {visible.length === 0
-          ? <WorkspaceStatus icon={icon} heading="未找到匹配的技能" action={<Button variant="outline" onClick={() => { setQuery('') }}>清除搜索</Button>}>
-            <p>试试其他技能名称或来源。</p>
-          </WorkspaceStatus>
+          ? <WorkspaceStatus icon={icon} heading="未找到匹配的技能"
+            action={<Button variant="outline" onClick={(event) => {
+              handoffFocus(event.currentTarget, () => search.current)
+              setQuery('')
+            }}>清除搜索</Button>} />
           : visible.map(group => <section key={group.source} aria-label={group.source}>
-            <header className={styles.skillGroupHeading}><h2>{group.source}</h2><Tag tone="neutral">{group.names.length} 项</Tag></header>
-            <ul className={styles.skillList}>{group.names.map(name => <li key={name}>{name}</li>)}</ul>
+            <header className={styles.skillGroupHeading}>
+              <h2 className={css.groupLabel}>{group.source}</h2>
+              <span className={styles.skillCount}>{group.names.length} 项</span>
+            </header>
+            <ul className={`${styles.skillList} ${css.listDivider}`}>{group.names.map(name => <li key={name}>{name}</li>)}</ul>
           </section>)}
       </div>}
   </>
@@ -100,27 +122,36 @@ export const workspacePages = [
 
 type WorkspaceShortcut = 'sprix-bots' | 'sprix-records'
 
-export function WorkspacePage({ page, rightWorkspace, mcp, skills, onNavigate }: {
+type WorkspacePageProps = {
   page: typeof workspacePages[number]
+  t: TaskFlowTranslate
   rightWorkspace?: RightWorkspace | undefined
   mcp?: DesktopMcpRemote | undefined
   skills?: DesktopSkillsRemote | undefined
   onNavigate?: ((destination: WorkspaceShortcut) => void) | undefined
-}) {
-  if (page.id === 'sprix-records') return <TaskRecordsPage rightWorkspace={rightWorkspace} />
-  if (page.id === 'sprix-bots') return <MyBotsPage rightWorkspace={rightWorkspace} mcp={mcp} skills={skills} />
+}
+
+/** Mount the shared native drag strip outside the business page's scroller. */
+export function WorkspacePage(props: WorkspacePageProps) {
+  return <div className={styles.workspaceFrame}>
+    <div className={styles.workspaceDragStrip} data-window-drag aria-hidden="true" />
+    <WorkspacePageContent {...props} />
+  </div>
+}
+
+function WorkspacePageContent({ page, rightWorkspace, mcp, skills, onNavigate, t }: WorkspacePageProps) {
+  if (page.id === 'sprix-records') return <TaskRecordsPage rightWorkspace={rightWorkspace} t={t} />
+  if (page.id === 'sprix-bots') return <MyBotsPage rightWorkspace={rightWorkspace} mcp={mcp} skills={skills} t={t} />
   const discovery = page.id === 'sprix-discovery'
   return <div className={css.splitPage}>
     <main className={css.content}>
-      <div className={styles.workspaceColumn} data-message-only={page.id !== 'sprix-skills'}>
-        {page.id === 'sprix-skills' ? <ExternalSkills /> : <>
+      <div className={styles.workspaceColumn}>
+        {page.id === 'sprix-skills' ? <ExternalSkills t={t} /> : <>
           <MarketPageHeader title={page.label} />
-          <WorkspaceStatus heading={discovery ? '公开目录暂未开放' : '任务大厅暂未开放'}
+          <WorkspaceStatus heading={discovery ? '目录暂未开放' : t('workspace.unavailable')}
             action={onNavigate && <Button variant="outline" onClick={() => { onNavigate(discovery ? 'sprix-bots' : 'sprix-records') }}>
               {discovery ? '前往我的 Agent' : '查看任务记录'}
-            </Button>}>
-            <p>{discovery ? '你仍可以使用内置闪电 AI，或在「我的 Agent」连接外部 Agent。' : '已发布或承接的任务仍可在「任务记录」中查看。'}</p>
-          </WorkspaceStatus>
+            </Button>} />
         </>}
       </div>
     </main>

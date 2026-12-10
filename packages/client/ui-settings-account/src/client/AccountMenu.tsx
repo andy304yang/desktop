@@ -1,7 +1,8 @@
 /** Sidebar account launcher and locally authoritative sign-out action. */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  Toast, Menu, IconEllipsisOutlineMedium, IconPaperPlaneOutlineMedium, IconSettingsOutlineMedium, IconUserOutlineMedium,
+  Toast, Menu, IconEllipsisOutlineMedium, IconFolderOpenOutlineMedium, IconQuestionOutlineMedium,
+  IconPaperPlaneOutlineMedium, IconSettingsOutlineMedium, IconUserOutlineMedium,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace, PropsLocale, PropsRuntime, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
 import type { AccountSectionInjected } from './AccountSection.tsx'
@@ -13,8 +14,8 @@ import type {} from './account-ui.ts'
 import css from './AccountMenu.module.css'
 import { SprixHelp } from './SprixHelp.tsx'
 import { SprixAvatar } from './SprixAccountSection.tsx'
-import { formatAsset, SprixWallet, sprixMarket, yuan } from './SprixWallet.tsx'
-import type { SprixProfile, SprixWalletOverview } from './SprixWallet.tsx'
+import { SprixWallet, sprixMarket } from './SprixWallet.tsx'
+import type { SprixProfile } from './SprixWallet.tsx'
 
 /** Account launcher composed by the settings shell. */
 export type AccountMenuProps = PropsRuntime<'settings.launcher'> & PropsRenderSlots<'settings.launcher.notifications'> & PropsLocale<'settings.account'> & InjectFace<AccountSectionInjected>
@@ -39,7 +40,6 @@ export function AccountMenu({
   const colorScheme = useTheme(snapshot => snapshot.active.colorScheme)
   const market = sprixMarket()
   const [sprixProfile, setSprixProfile] = useState<SprixProfile | null>()
-  const [withdrawable, setWithdrawable] = useState<number>()
   const [walletOpen, setWalletOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
   const signedIn = market ? Boolean(sprixProfile) : account.view?.status === 'credential-stored'
@@ -57,17 +57,11 @@ export function AccountMenu({
     let revision = 0
     function refresh() {
       const current = ++revision
-      setWithdrawable(undefined)
-      void market?.call<SprixProfile | null>('accountProfile').then(value => {
+      void market?.call<SprixProfile | null>('accountProfile').then((value) => {
         if (current !== revision) return
         setSprixProfile(value)
         if (value === null) setWalletOpen(false)
-        if (value && open) {
-          return market?.call<SprixWalletOverview>('walletOverview', { accountId: value.id }).then(wallet => {
-            if (current === revision) setWithdrawable(wallet.earnings.availableEarnings)
-          })
-        }
-      }).catch(() => { /* A failed profile or wallet check does not confirm logout. */ })
+      }).catch(() => { /* A failed profile check does not confirm logout. */ })
     }
     refresh()
     window.addEventListener('focus', refresh)
@@ -77,7 +71,7 @@ export function AccountMenu({
       window.removeEventListener('focus', refresh)
       window.removeEventListener('sprix:session-changed', refresh)
     }
-  }, [market, open])
+  }, [market])
   const [busy, setBusy] = useState(false)
   const [logoutError, setLogoutError] = useState('')
   const [signOutImpact, setSignOutImpact] = useState<boolean | 'unknown'>()
@@ -107,11 +101,12 @@ export function AccountMenu({
   return <div className={css.root} data-inset={signedIn && wide}>
     {signInNotice > 0 && <Toast key={signInNotice} text={t('modelSignInRequired')} onDone={() => { setSignInNotice(0) }} />}
     {expiryNotice && <Toast text={t('sessionExpired')} onDone={() => { setExpiryNotice(false) }} />}
-    {logoutError && <Toast text={logoutError} onDone={() => setLogoutError('')} />}
+    {logoutError && <Toast text={logoutError} onDone={() => { setLogoutError('') }} />}
     <div className={css.notifications} hidden={!wide}>{renderSlot('settings.launcher.notifications', {
       active: signedIn && !account.desktopOnboardingVisible && !account.onboarding, openAccount,
     })}</div>
-    <Menu open={open} side="top" portal autoFocus className={css.anchor} listClassName={signedIn ? undefined : css.signedOutMenu}
+    <Menu open={open} side="top" portal autoFocus className={css.anchor} listClassName={signedIn ? (market ? css.sprixMenu : undefined) : css.signedOutMenu}
+      returnFocus={() => trigger.current}
       anchor={<button ref={trigger} type="button" className={css.trigger} data-collapsed={!wide} data-signed-out={!signedIn} aria-label={t('menu')}
         aria-haspopup="menu" aria-expanded={open} onClick={() => { setOpen(value => !value) }}>
         {signedIn
@@ -123,18 +118,19 @@ export function AccountMenu({
       </button>}
       items={[
         ...(market && sprixProfile ? [
-          { type: 'label' as const, id: 'sprix-profile', text: [sprixProfile.nickname, sprixProfile.maskedPhone].filter(Boolean).join(' · ') },
-          { id: 'wallet', label: <span className={css.walletLabel}><strong>钱包</strong>
-            <small>剩余积分 {formatAsset(sprixProfile.points)} · 可提现 {formatAsset(withdrawable, yuan)}</small></span> },
+          { id: 'wallet', label: '钱包', icon: <IconFolderOpenOutlineMedium size={16} /> },
         ] : []),
         { id: 'settings', label: market ? '账户与设置' : t('settings'), icon: <IconSettingsOutlineMedium size={16} />,
-          ...(settingsShortcut === undefined ? {} : { shortcut: settingsShortcut }) },
-        ...(market ? [{ id: 'help', label: '帮助与说明' }] : []),
-        ...('dshDesktop' in globalThis ? []
+          ...(market || settingsShortcut === undefined ? {} : { shortcut: settingsShortcut }) },
+        ...(market ? [{ id: 'help', label: t('sprixHelpTitle'), icon: <IconQuestionOutlineMedium size={16} /> }] : []),
+        ...(market || 'dshDesktop' in globalThis ? []
           : [{ id: 'contact', label: t('contactUs'), icon: <IconPaperPlaneOutlineMedium size={16} /> }]),
-        ...(market ? (sprixProfile ? [{ id: 'sprix-signout', label: '退出登录', icon: <LogoutIcon />, disabled: busy }] : [])
+        ...(market ? (sprixProfile ? [
+          { type: 'separator' as const, id: 'sprix-signout-divider' },
+          { id: 'sprix-signout', label: '退出登录', icon: <LogoutIcon />, disabled: busy },
+        ] : [])
           : signedIn ? [{ id: 'signout', label: t('signOut'), icon: <LogoutIcon />, disabled: busy }]
-          : [{ id: 'signin', label: t('signIn'), icon: <IconUserOutlineMedium size={16} /> }]),
+            : [{ id: 'signin', label: t('signIn'), icon: <IconUserOutlineMedium size={16} /> }]),
       ]}
       onClose={() => { setOpen(false) }}
       onSelect={(id) => {
@@ -146,8 +142,9 @@ export function AccountMenu({
         else if (id === 'signin') beginSignIn()
         else void requestSignOut()
       }} />
-    {helpOpen && <SprixHelp close={() => { setHelpOpen(false); trigger.current?.focus() }} />}
-    {walletOpen && sprixProfile && <SprixWallet key={sprixProfile.id} accountId={sprixProfile.id} onTaskOpened={() => setWalletOpen(false)}
+    {helpOpen && <SprixHelp t={t} close={() => { setHelpOpen(false); trigger.current?.focus() }} />}
+    {walletOpen && sprixProfile && <SprixWallet t={t} key={sprixProfile.id} accountId={sprixProfile.id}
+      onTaskOpened={() => { setWalletOpen(false) }}
       close={() => { setWalletOpen(false); trigger.current?.focus() }} />}
     {!market && account.loginVisible && !account.onboarding && <SignInDialog account={account} colorScheme={colorScheme}
       start={start} cancel={cancel} t={t}

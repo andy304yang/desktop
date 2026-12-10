@@ -181,6 +181,47 @@ it.each([en, zh])('updates the Settings menu keycaps and accessible combination 
   expect(props.openSettings).toHaveBeenCalledOnce()
 })
 
+it('opens Sprix account settings without a shortcut hint in the account menu', async () => {
+  vi.stubGlobal('sprixTestMarket', { call: vi.fn().mockResolvedValue(null) })
+  const { AccountMenu } = await import('../src/client/AccountMenu.tsx')
+  const operations = operationsOf({ status: 'signed-out', attempt: null })
+  const openSettings = vi.fn()
+  render(<AccountMenu renderSlot={() => null} {...({} as GlobalStandardProps)} {...operations}
+    useAccount={selector => selector(operations.hooks.account.getSnapshot())}
+    useTheme={selector => selector(operations.hooks.theme.getSnapshot())}
+    wide settingsOpen={false} openOnboarding={() => {}} openSettings={openSettings}
+    settingsShortcut={{ keys: ['⌘', ','], aria: 'Meta+,' }}
+    t={key => zh[key as AccountKey]} />)
+  fireEvent.click(screen.getByRole('button', { name: zh.menu }))
+  const settings = screen.getByRole('menuitem', { name: '账户与设置' })
+  expect(settings.querySelector('kbd')).toBeNull()
+  fireEvent.click(settings)
+  expect(openSettings).toHaveBeenCalledExactlyOnceWith('account')
+})
+
+it('opens a concise Sprix account menu without requesting wallet balances until Wallet opens', async () => {
+  const call = vi.fn(async (action: string) => action === 'accountProfile'
+    ? { id: 'sprix-menu-user', nickname: '闪电 AI 用户', maskedPhone: '138****1234', points: 90 }
+    : null)
+  vi.stubGlobal('sprixTestMarket', { call })
+  const { AccountMenu } = await import('../src/client/AccountMenu.tsx')
+  const operations = operationsOf({ status: 'signed-out', attempt: null })
+  render(<AccountMenu renderSlot={() => null} {...({} as GlobalStandardProps)} {...operations}
+    useAccount={selector => selector(operations.hooks.account.getSnapshot())}
+    useTheme={selector => selector(operations.hooks.theme.getSnapshot())}
+    wide settingsOpen={false} openOnboarding={() => {}} openSettings={vi.fn()}
+    t={key => zh[key as AccountKey]} />)
+  await screen.findByText('闪电 AI 用户')
+  fireEvent.click(screen.getByRole('button', { name: zh.menu }))
+  const menu = within(screen.getByRole('menu'))
+  for (const name of ['钱包', '账户与设置', '帮助与说明', '退出登录']) {
+    expect(menu.getByRole('menuitem', { name })).toBeTruthy()
+  }
+  expect(menu.getAllByRole('menuitem')).toHaveLength(4)
+  expect(menu.queryByText(/138|剩余积分|可提现/)).toBeNull()
+  expect(call.mock.calls.map(([name]) => name)).not.toContain('walletOverview')
+})
+
 it.each([en, zh])('offers settings, contact and sign-in from the signed-out account menu', async (copy) => {
   const openSettings = vi.fn()
   const operations = operationsOf({ status: 'signed-out', attempt: null })

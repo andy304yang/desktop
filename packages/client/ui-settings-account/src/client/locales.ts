@@ -1,8 +1,44 @@
 /** Account settings copy, owned by the account feature. */
 import { onboardingZh, onboardingEn, onboardingJa, onboardingEs, onboardingFr, onboardingDe, onboardingRu, onboardingPt } from './locales/onboarding.ts'
 
+import { sprixGuideEn, sprixGuideZh } from '@deepseek-ai/dsh-client-ui-primitives'
+
+const sprixAccountEn = {
+  sprixEditNickname: 'Edit nickname',
+  sprixCopyUserId: 'Copy User ID',
+  sprixOwnIdentity: 'Use your own identity information.',
+  sprixGeneratingVerification: 'Generate Alipay verification QR code',
+  sprixVerifyWithAlipay: 'Scan with Alipay. Verification is automatic.',
+  sprixEligibilityClosed: 'Task acceptance is not enabled',
+  sprixEligibilityNeedsIdentity: 'Verify your identity to enable task acceptance.',
+  sprixVerifyReceivingAccount: 'Scan with the Alipay account you entered. Verification is automatic.',
+  sprixVerificationExpired: 'QR code expired',
+  sprixWithdrawalEstimate: 'Applications are usually processed within 7 business days.',
+  sprixEarningsTax: 'Earnings are shown before tax. Tax is withheld based on the settlement.',
+  sprixHelpTitle: 'Help and information',
+  sprixCloseHelp: 'Close help',
+} as const
+
+const sprixAccountZh: Record<keyof typeof sprixAccountEn, string> = {
+  sprixEditNickname: '编辑昵称',
+  sprixCopyUserId: '复制 User ID',
+  sprixOwnIdentity: '请使用本人的身份信息。',
+  sprixGeneratingVerification: '生成支付宝核验二维码',
+  sprixVerifyWithAlipay: '请用支付宝扫码，系统会自动核验。',
+  sprixEligibilityClosed: '接单资格未开通',
+  sprixEligibilityNeedsIdentity: '开通时需要完成身份核验。',
+  sprixVerifyReceivingAccount: '请用填写的支付宝账户扫码，系统会自动核验。',
+  sprixVerificationExpired: '二维码已过期',
+  sprixWithdrawalEstimate: '申请提交后，预计 7 个工作日内处理完成。',
+  sprixEarningsTax: '收益为税前金额，税费按结算结果代扣。',
+  sprixHelpTitle: '帮助与说明',
+  sprixCloseHelp: '关闭帮助',
+}
+
 /** English account dictionary. */
 export const en = {
+  ...sprixAccountEn,
+  ...sprixGuideEn,
   modelSignInRequired: 'Model unavailable. Please sign in and try again.',
   sessionExpired: 'You have signed out of your account, please log in again.',
   ...onboardingEn,
@@ -36,8 +72,11 @@ export const en = {
 } as const
 /** Account locale keys. */
 export type AccountKey = keyof typeof en
+export type AccountTranslate = (key: AccountKey) => string
 /** Chinese account settings copy. */
 export const zh: Record<AccountKey, string> = {
+  ...sprixAccountZh,
+  ...sprixGuideZh,
   modelSignInRequired: '当前模型暂不可用，请登录后再试',
   sessionExpired: '登录信息已失效，请重新登录',
   ...onboardingZh,
@@ -72,6 +111,8 @@ export const zh: Record<AccountKey, string> = {
 
 /** Japanese copy, checked against the English keys. */
 export const ja = {
+  ...sprixAccountEn,
+  ...sprixGuideEn,
   ...onboardingJa,
   'modelSignInRequired': 'モデルを利用できません。ログインしてから再試行してください。',
   'sessionExpired': 'アカウントからログアウトしました。もう一度ログインしてください。',
@@ -131,6 +172,8 @@ export const ja = {
 
 /** Spanish dictionary, checked against the English keys. */
 export const es = {
+  ...sprixAccountEn,
+  ...sprixGuideEn,
   modelSignInRequired: 'Modelo no disponible. Por favor inicia sesión y vuelve a intentarlo.',
   sessionExpired: 'Has cerrado sesión en tu cuenta, inicia sesión nuevamente.',
   ...onboardingEs,
@@ -165,6 +208,8 @@ export const es = {
 
 /** French dictionary, checked against the English keys. */
 export const fr = {
+  ...sprixAccountEn,
+  ...sprixGuideEn,
   modelSignInRequired: 'Modèle indisponible. Veuillez vous connecter et réessayer.',
   sessionExpired: 'Vous vous êtes déconnecté de votre compte, veuillez vous reconnecter.',
   ...onboardingFr,
@@ -199,6 +244,8 @@ export const fr = {
 
 /** German dictionary, checked against the English keys. */
 export const de = {
+  ...sprixAccountEn,
+  ...sprixGuideEn,
   modelSignInRequired: 'Modell nicht verfügbar. Bitte melden Sie sich an und versuchen Sie es erneut.',
   sessionExpired: 'Sie haben sich von Ihrem Konto abgemeldet. Bitte melden Sie sich erneut an.',
   ...onboardingDe,
@@ -233,6 +280,8 @@ export const de = {
 
 /** Russian dictionary, checked against the English keys. */
 export const ru = {
+  ...sprixAccountEn,
+  ...sprixGuideEn,
   modelSignInRequired: 'Модель недоступна. Пожалуйста, войдите в систему и повторите попытку.',
   sessionExpired: 'Вы вышли из своей учетной записи, пожалуйста, войдите снова.',
   ...onboardingRu,
@@ -267,6 +316,8 @@ export const ru = {
 
 /** Portuguese dictionary, checked against the English keys. */
 export const pt = {
+  ...sprixAccountEn,
+  ...sprixGuideEn,
   modelSignInRequired: 'Modelo indisponível. Faça login e tente novamente.',
   sessionExpired: 'Você saiu da sua conta, faça login novamente.',
   ...onboardingPt,

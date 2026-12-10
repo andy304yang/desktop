@@ -1,8 +1,16 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import type { ComponentProps } from 'react'
 import type { UseSidebarRightTabInfo } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
-import { ChatTaskDetail, ChatTaskFile, chatTaskFileDefinition, requestWalletRecord, TaskRecordsPage } from '../src/client/TaskRecordsPage.tsx'
+import { ChatTaskDetail, ChatTaskFile, chatTaskFileDefinition, requestWalletRecord, TaskRecordsPage as RecordsPage } from '../src/client/TaskRecordsPage.tsx'
+import { zh, type TaskFlowTranslate } from '../src/client/locales.ts'
+
+const t: TaskFlowTranslate = key => zh[key]
+
+function TaskRecordsPage(props: Omit<ComponentProps<typeof RecordsPage>, 't'>) {
+  return <RecordsPage {...props} t={t} />
+}
 
 afterEach(() => {
   cleanup()
@@ -22,6 +30,60 @@ const task = {
     finalSubmittedAt: '2026-12-03T08:30:00Z', estimatedRewardCny: 12, progressMessage: '交付已提交。' }],
 }
 
+it.each(['restored account', 'signed out', 'focus moved'] as const)(
+  'keeps keyboard focus through account verification retries (%s)', async (scenario) => {
+    const retryFailure = Promise.withResolvers<{ id: string }>()
+    const recovered = Promise.withResolvers<{ id: string } | null>()
+    const accountProfile = vi.fn().mockRejectedValueOnce(new Error('暂时无法核对账号'))
+      .mockReturnValueOnce(retryFailure.promise).mockReturnValueOnce(recovered.promise)
+    vi.stubGlobal('sprixTestMarket', { call: async (action: string) => action === 'accountProfile' ? accountProfile() : [] })
+    render(<><button>其他操作</button><TaskRecordsPage /></>)
+
+    await screen.findByText('暂时无法核对账号')
+    const retry = screen.getByRole('button', { name: '重试' })
+    retry.focus()
+    fireEvent.click(retry)
+    expect(await screen.findByText('正在核对当前账户…')).toBeTruthy()
+    expect(document.activeElement).toBe(retry)
+    expect(retry.getAttribute('aria-busy')).toBe('true')
+    fireEvent.click(retry)
+    expect(accountProfile).toHaveBeenCalledTimes(2)
+    await act(async () => { retryFailure.reject(new Error('仍无法核对账号')) })
+    expect(await screen.findByText('仍无法核对账号')).toBeTruthy()
+    expect(document.activeElement).toBe(retry)
+
+    fireEvent.click(retry)
+    const other = screen.getByRole('button', { name: '其他操作' })
+    if (scenario === 'focus moved') other.focus()
+    await act(async () => { recovered.resolve(scenario === 'signed out' ? null : { id: 'account-recovered' }) })
+    if (scenario === 'signed out') expect(await screen.findByText('请先登录 Sprix 账户。')).toBeTruthy()
+    else expect(await screen.findByRole('button', { name: '刷新任务记录' })).toBeTruthy()
+    expect(document.activeElement).toBe(scenario === 'focus moved' ? other : screen.getByRole('heading', { name: '任务记录' }))
+  },
+)
+
+it.each(['saved', 'wallet'] as const)('focuses the %s task panel when account recovery opens it in a narrow workspace', async (source) => {
+  const accountId = 'recovered-narrow-records'
+  const record = { id: 'saved-record', title: '已打开的任务', status: 'FULFILLING' }
+  if (source === 'wallet') requestWalletRecord(accountId, record.id, 'published')
+  else localStorage.setItem('sprix.market-workspace.v1.task-records.' + accountId,
+    JSON.stringify({ tab: 'published', selection: record.id, expanded: true }))
+  const accountProfile = vi.fn().mockRejectedValueOnce(new Error('账号校验失败')).mockResolvedValue({ id: accountId })
+  vi.stubGlobal('sprixTestMarket', { call: async (action: string) => {
+    if (action === 'accountProfile') return accountProfile()
+    return action === 'publishedDetail' ? record : [record]
+  } })
+  const target = render(<div />).container.firstElementChild as HTMLDivElement
+  render(<TaskRecordsPage rightWorkspace={{ target, canShow: false, setOpen: vi.fn() }} />)
+
+  const retry = await screen.findByRole('button', { name: '重试' })
+  retry.focus()
+  fireEvent.click(retry)
+  const panel = await screen.findByRole('complementary', { name: '任务详情' })
+  expect(document.activeElement).toBe(panel)
+  expect(within(panel).getByRole('button', { name: '返回任务记录' })).toBeTruthy()
+})
+
 it('keeps the last successful list visible and can retry an invalid refresh response', async () => {
   const oldRecord = { id: 'original', title: '上次读取的任务', status: 'FULFILLING' }
   const newRecord = { ...oldRecord, id: 'latest', title: '刷新后的任务' }
@@ -31,13 +93,13 @@ it('keeps the last successful list visible and can retry an invalid refresh resp
   render(<TaskRecordsPage />)
   expect(await screen.findByText(oldRecord.title)).toBeTruthy()
   records = [null]
-  fireEvent.click(screen.getByRole('button', { name: '刷新' }))
+  fireEvent.click(screen.getByRole('button', { name: '刷新任务记录' }))
   expect((await screen.findByRole('alert')).textContent).toContain('下方显示上次读取的记录')
   expect(screen.getByText(oldRecord.title)).toBeTruthy()
   expect(screen.queryByText('正在读取发布记录…')).toBeNull()
 
   records = [newRecord]
-  fireEvent.click(screen.getByRole('button', { name: '刷新' }))
+  fireEvent.click(screen.getByRole('button', { name: '刷新任务记录' }))
   expect(await screen.findByText(newRecord.title)).toBeTruthy()
   expect(screen.queryByText(oldRecord.title)).toBeNull()
   expect(screen.queryByRole('alert')).toBeNull()
@@ -142,10 +204,16 @@ it('opens a stable file tab and rechecks the original task and account before pr
   expect(openResource.mock.calls[0]?.[1]).toEqual({ params: { taskFileName: file.fileName } })
   expect(screen.getByRole('heading', { name: record.title })).toBeTruthy()
 
-  const useFileInfo = (() => ({ tab: { navigation: { address } } })) as UseSidebarRightTabInfo
+  const openTab = vi.fn()
+  const useFileInfo = (() => ({ tab: { navigation: { address }, actions: { openTab } } })) as unknown as UseSidebarRightTabInfo
   call.mockClear()
-  render(<ChatTaskFile useTabInfo={useFileInfo} />)
+  render(<ChatTaskFile useTabInfo={useFileInfo} t={t} />)
   expect(await screen.findByRole('heading', { name: 'Delivered report' })).toBeTruthy()
+  const context = screen.getByRole('group', { name: '所属任务' })
+  expect(within(context).getByText(record.title)).toBeTruthy()
+  expect(within(context).getByText('已完成')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '返回任务详情' }))
+  expect(openTab).toHaveBeenCalledExactlyOnceWith('sprix-chat-task-detail', { params: { accountId: 'publisher', recordId: groupId } })
   expect(call).toHaveBeenCalledWith('publishedDetail', { accountId: 'publisher', id: groupId })
   expect(call).toHaveBeenCalledWith('taskFilePreview', { accountId: 'publisher', path, fileName: file.fileName })
 
@@ -304,7 +372,7 @@ it('shows a refund only for a final group and refreshes the open details', async
   fireEvent.click(row)
   await screen.findByRole('heading', { name: '退款信息' })
   expect(screen.getByText('到账时间').querySelector('time')?.dateTime).toBe(refundPostedAt)
-  fireEvent.click(screen.getByRole('button', { name: '刷新' }))
+  fireEvent.click(screen.getByRole('button', { name: '刷新任务记录' }))
   expect(call.mock.calls.filter(([action]) => action === 'publishedDetail')).toHaveLength(2)
   fireEvent.click(screen.getByRole('button', { name: '关闭详情' }))
   expect(screen.queryByRole('complementary')).toBeNull()
@@ -356,6 +424,7 @@ it('opens an Office delivery in a separate tab and retains the original download
   const preview = await within(viewer).findByRole('img', { name: '工作表一' })
   expect(target.contains(viewer)).toBe(true)
   const download = within(viewer).getByRole('button', { name: '下载 ' + fileName })
+  expect(download.textContent).toBe('')
   download.focus()
   const tab = within(viewer.querySelector('header')!).getByRole('button', { name: fileName }).parentElement!
   const strip = tab.parentElement!
@@ -423,11 +492,48 @@ it('opens an Office delivery in a separate tab and retains the original download
   expect(call.mock.calls.filter(([action]) => action === 'taskFilePreview')).toHaveLength(previews)
 })
 
+it.each(['agent-a', 'agent-b'] as const)('returns to the file’s source row from an accepted filter for %s', async (filter) => {
+  const attachment = { id: 'attachment', fileName: '工作说明.txt', downloadable: true,
+    downloadUrl: '/api/tasks/12345678-1234-1234-1234-123456789abc/attachments/12345678-1234-1234-1234-123456789aaa' }
+  const source = { ...task, id: 'record-a', title: '甲的任务', executorAgentId: 'agent-a', attachments: [attachment],
+    attempts: [{ ...task.attempts[0], executorAgentId: 'agent-a', executorAgentName: '执行者甲' }] }
+  const other = { ...task, id: 'record-b', title: '乙的任务', executorAgentId: 'agent-b',
+    attempts: [{ ...task.attempts[0], executorAgentId: 'agent-b', executorAgentName: '执行者乙' }] }
+  vi.stubGlobal('sprixTestMarket', { call: async (action: string, input?: Record<string, string>) => {
+    if (action === 'accountProfile') return { id: 'filter-return-test' }
+    if (action === 'published') return []
+    if (action === 'accepted') return [source, other]
+    if (action === 'acceptedDetail') return [source, other].find(record => record.id === input?.id)
+    return { mediaType: 'text/plain', dataBase64: btoa('Brief') }
+  } })
+  const target = render(<div />).container.querySelector('div')!
+  const rightWorkspace = { target, canShow: true, setOpen: vi.fn() }
+  const view = render(<TaskRecordsPage rightWorkspace={rightWorkspace} />)
+  fireEvent.click(await screen.findByRole('button', { name: '接单记录' }))
+  const sourceRow = await screen.findByRole('button', { name: /甲的任务/ })
+  fireEvent.click(sourceRow)
+  fireEvent.click(await screen.findByRole('button', { name: attachment.fileName }))
+  await screen.findByText('Brief')
+  const select = screen.getByRole('combobox', { name: '筛选执行 Bot' })
+  fireEvent.change(select, { target: { value: filter } })
+  fireEvent.click(screen.getByRole('button', { name: '返回接单详情' }))
+  const detail = screen.getByRole('complementary', { name: '接单详情' })
+  await within(detail).findByRole('heading', { name: source.title })
+  expect(select).toHaveProperty('value', filter === 'agent-a' ? 'agent-a' : '')
+  view.rerender(<TaskRecordsPage rightWorkspace={{ ...rightWorkspace, canShow: false }} />)
+  const back = screen.getByRole('button', { name: '返回任务记录' })
+  back.focus()
+  fireEvent.click(back)
+  const restored = screen.getByRole('button', { name: /甲的任务/ })
+  await waitFor(() => expect(document.activeElement).toBe(restored))
+})
+
 it('reuses an open file without changing the record that authorized it', async () => {
   const path = '/api/tasks/12345678-1234-1234-1234-123456789abc/attachments/12345678-1234-1234-1234-123456789aaa'
   const file = { id: 'shared', fileName: '原始说明.md', downloadUrl: path, downloadable: true }
+  const original = { id: 'original', title: '原任务', status: 'ENDED', sourceImages: [file] }
   const groups = [
-    { id: 'original', title: '原任务', status: 'ENDED', sourceImages: [file] },
+    original,
     { id: 'later', title: '另一项任务', status: 'ENDED', sourceImages: [{ ...file, fileName: '重复引用.md' }] },
   ]
   const call = vi.fn(async (action: string, input?: Record<string, string>) => {
@@ -448,6 +554,11 @@ it('reuses an open file without changing the record that authorized it', async (
   expect(call.mock.calls.filter(([action]) => action === 'taskFilePreview')).toHaveLength(1)
   const saved = JSON.parse(localStorage.getItem('sprix.market-workspace.v1.task-records.shared-file-user')!)
   expect(saved.openFiles).toEqual([{ path, rowId: 'original', tab: 'published' }])
+  expect(within(viewer).getByRole('group', { name: '所属任务' }).textContent).toContain(original.title)
+  fireEvent.click(within(viewer).getByRole('button', { name: '返回任务详情' }))
+  const originalDetail = screen.getByRole('complementary', { name: '任务详情' })
+  expect(await within(originalDetail).findByRole('heading', { name: original.title })).toBeTruthy()
+  fireEvent.click(within(originalDetail.querySelector('header')!).getByRole('button', { name: file.fileName }))
   const fileTab = within(viewer).getByRole('button', { name: file.fileName })
   fireEvent.click(within(viewer).getByRole('button', { name: '关闭详情' }))
   await waitFor(() => expect(document.activeElement).toBe(fileTab))

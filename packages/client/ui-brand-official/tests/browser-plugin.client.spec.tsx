@@ -5,7 +5,8 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { apply, inject } from '../src/client/index.ts'
 import { OfficialBrandMark } from '../src/client/Brand.tsx'
-import { WorkspaceHeroActions, WorkspaceReceivingStatus } from '../src/client/HomeWorkspace.tsx'
+import { WorkspaceHeroActions, WorkspaceReceivingStatus, WorkspaceRunStatus } from '../src/client/HomeWorkspace.tsx'
+import { en, zh, type TaskFlowTranslate } from '../src/client/locales.ts'
 import { marketSessionChanged } from '../src/client/MarketBridge.ts'
 import { apply as hostApply } from '../src/index.ts'
 
@@ -22,9 +23,11 @@ const HOLES = [
 ] as const
 
 const HERO_FRAME = 'conversation.hero.frame'
+const t: TaskFlowTranslate = key => zh[key]
 
 async function bench(declare = true) {
   const ctx = new Context()
+  ctx.provide('locale', { register: () => () => {} } as never)
   await ctx.plugin(SlotRegistry).await()
   const slots = ctx.get('slots') as SlotRegistry
   const declareHoles = () => slots.register({
@@ -49,10 +52,10 @@ describe('official browser-brand plugin', () => {
     // The aggregate remote proxy rejects undeclared namespace property reads.
     ctx.provide('remote', { get mcpManager() { throw new Error('undeclared remote namespace access') } } as never)
     await ctx.plugin({ inject, apply }).await()
-    const Main = slots.entries('main').find(entry => entry.options.key === 'sprix-bots')?.component as () => React.JSX.Element
-    const view = render(<Main />)
+    const Main = slots.entries('main').find(entry => entry.options.key === 'sprix-bots')?.component as (props: { t: TaskFlowTranslate }) => React.JSX.Element
+    const view = render(<Main t={t} />)
     fireEvent.click(await view.findByRole('button', { name: /闪电 AI/ }))
-    expect(view.getByRole('heading', { name: '主要负责工作' })).toBeTruthy()
+    expect(view.getByRole('heading', { name: '闪电 AI' })).toBeTruthy()
     expect(view.queryByRole('button', { name: '应用管理' })).toBeNull()
   })
 
@@ -66,6 +69,7 @@ describe('official browser-brand plugin', () => {
     }
     const props = {
       inputActions,
+      t,
       useInput: (select: (state: object) => unknown) => select({ draft, attachmentIds: attachments, draftRev: 11, phase: 'plain' }),
     } as unknown as Parameters<typeof WorkspaceHeroActions>[0]
     return { ...render(<WorkspaceHeroActions {...props} />), inputActions }
@@ -74,13 +78,40 @@ describe('official browser-brand plugin', () => {
   it('inserts a delegation prefix before the existing draft without replacing its references or attachments', () => {
     const view = shortcuts('整理资料和 @相关文件', ['attachment'])
     expect(view.getByRole('heading', { name: '你想完成什么？' })).toBeTruthy()
-    fireEvent.click(view.getByRole('button', { name: '发布任务' }))
+    fireEvent.click(view.getByRole('button', { name: '委托其他 Agent' }))
     expect(view.inputActions.insertText).toHaveBeenCalledExactlyOnceWith('请委托其他 Bot 执行：', {
       start: 0, end: 0, draftRev: 11,
     })
     expect(view.inputActions.setDraft).not.toHaveBeenCalled()
     expect(view.inputActions.removeAttachment).not.toHaveBeenCalled()
     expect(view.inputActions.submit).not.toHaveBeenCalled()
+  })
+
+  it('shows the selected conversation’s live status and prioritizes an unanswered request', () => {
+    type Props = Parameters<typeof WorkspaceRunStatus>[0]
+    type Snapshot = Parameters<Parameters<Props['useSessionStatus']>[0]>[0]
+    const sessionId = 'current' as Props['sessionId']
+    let state: Snapshot = new Map()
+    const useSessionStatus: Props['useSessionStatus'] = select => select(state)
+    const props = { sessionId, useSessionStatus, t } as Props
+    const view = render(<WorkspaceRunStatus {...props} />)
+    expect(view.queryByRole('status')).toBeNull()
+
+    state = new Map([[sessionId, { running: true, pendingInteraction: undefined, completionUnread: false }]])
+    view.rerender(<WorkspaceRunStatus {...props} />)
+    expect(view.getByRole('status').textContent).toBe('处理中')
+
+    state = new Map([[sessionId, {
+      running: true, pendingInteraction: { sessionId, key: 'request', kind: 'test' } as never, completionUnread: false,
+    }]])
+    view.rerender(<WorkspaceRunStatus {...props} />)
+    expect(view.getByRole('status').textContent).toBe('需要你操作')
+    view.rerender(<WorkspaceRunStatus {...props} t={key => en[key]} />)
+    expect(view.getByRole('status').textContent).toBe('Action needed')
+
+    state = new Map([[sessionId, { running: false, pendingInteraction: undefined, completionUnread: false }]])
+    view.rerender(<WorkspaceRunStatus {...props} />)
+    expect(view.queryByRole('status')).toBeNull()
   })
 
   it('queries an unverified receiving state and asks before replacing an existing draft', () => {

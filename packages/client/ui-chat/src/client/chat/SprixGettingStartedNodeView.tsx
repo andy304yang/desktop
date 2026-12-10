@@ -30,6 +30,6 @@ export function SprixGettingStartedNodeView({ sessionId, focusComposer, t, useIn
       <h2>欢迎使用 Sprix</h2>
       <p>先在下方试一件你想做的事。现在就能开始，不用先连接外部 Bot。</p>
     </header>
-    <SprixGuideCarousel finish={{ label: t('sprix.guide.startChat'), run: focusComposer, disabled: writingLocked }} />
+    <SprixGuideCarousel t={t} finish={{ label: t('sprix.guide.startChat'), run: focusComposer, disabled: writingLocked }} />
   </article>
 }

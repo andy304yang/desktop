@@ -1,11 +1,34 @@
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
-import { Button, IconChevronLeftOutlineRegular, IconCloseOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactNode, type Ref, type RefCallback } from 'react'
+import { Button, IconChevronLeftOutlineRegular, IconCloseOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import { createPortal } from 'react-dom'
 import { callMarket, marketError, marketSessionChanged } from './MarketBridge.ts'
 import css from './MarketPages.module.css'
 
 export type RightWorkspace = NonNullable<PropsRuntime<'main'>['rightWorkspace']>
+
+type FocusTarget = () => HTMLElement | null | undefined
+
+/** Restore focus after a panel transition if the user has not moved it elsewhere. */
+export function restoreMarketFocus(getTarget: FocusTarget) {
+  const origin = document.activeElement
+  requestAnimationFrame(() => {
+    if (document.activeElement === origin || document.activeElement === document.body) getTarget()?.focus()
+  })
+}
+
+/** Hand focus to the replacement when a result removes the focused control. */
+export function useMarketFocusHandoff() {
+  const pending = useRef<FocusTarget>()
+  useLayoutEffect(() => {
+    const target = pending.current
+    pending.current = undefined
+    if (document.activeElement === document.body) target?.()?.focus()
+  })
+  return useCallback((control: HTMLElement | null, getTarget: FocusTarget) => {
+    if (control && document.activeElement === control) pending.current = getTarget
+  }, [])
+}
 
 type MarketWorkspaceScope = 'my-bots' | 'agent-creation-draft' | 'local-agent-profiles' | 'task-records'
 
@@ -30,29 +53,45 @@ export function writeMarketWorkspace(scope: MarketWorkspaceScope, accountId: str
 }
 
 /** Shared page header; actions stay with the page title as the content column narrows. */
-export function MarketPageHeader({ title, description, children }: {
+export function MarketPageHeader({ title, description, headingRef, children }: {
   title: string
   description?: string
+  headingRef?: Ref<HTMLHeadingElement> | undefined
   children?: ReactNode
 }) {
   return <header className={css.pageHeading}>
-    <div className={css.headingText}><h1>{title}</h1>{description && <p>{description}</p>}</div>
+    <div className={css.headingText}>
+      <h1 ref={headingRef} tabIndex={headingRef ? -1 : undefined}>{title}</h1>
+      {description && <p>{description}</p>}
+    </div>
     {children && <div className={css.actions}>{children}</div>}
   </header>
 }
 
+/** A compact workspace action with an accessible name and a shared tooltip. */
+export function MarketIconButton({ label, tooltip = label, buttonRef, ...props }: {
+  label: string
+  tooltip?: string
+  buttonRef?: Ref<HTMLButtonElement>
+} & Omit<ComponentPropsWithoutRef<typeof Button>, 'size' | 'children' | 'className' | 'aria-label' | 'title'>) {
+  return <Tooltip label={tooltip} side="top" portal>
+    <Button {...props} ref={buttonRef} size="sm" className={css.panelIcon} aria-label={label} />
+  </Tooltip>
+}
+
 /** The same chrome row for docked and inline task, preview and Bot panels. */
-export function MarketPanelHeader({ title, context, headingRef, back, onClose, children }: {
+export function MarketPanelHeader({ title, context, headingRef, back, onClose, children, className }: {
   title: string
   context?: string | undefined
   headingRef?: Ref<HTMLHeadingElement> | undefined
-  back?: { label: string; run: () => void } | undefined
+  className?: string | undefined
+  back?: { label: string; run: () => void; showLabel?: boolean } | undefined
   onClose?: (() => void) | undefined
   children?: ReactNode
 }) {
-  return <header className={css.panelHeader} aria-label="右侧工作区" data-window-drag>
-    {back && <Button size="sm" className={css.panelIcon} icon={<IconChevronLeftOutlineRegular aria-hidden="true" />}
-      aria-label={back.label} title={back.label} onClick={back.run} />}
+  return <header className={className ? `${css.panelHeader} ${className}` : css.panelHeader} aria-label="右侧工作区" data-window-drag>
+    {back && <Button size="sm" className={back.showLabel ? undefined : css.panelIcon} icon={<IconChevronLeftOutlineRegular aria-hidden="true" />}
+      aria-label={back.label} title={back.label} onClick={back.run}>{back.showLabel ? back.label : undefined}</Button>}
     {children ?? <div className={css.panelTitle}>
       {context && <span aria-hidden="true">{context}</span>}
       <h2 ref={headingRef} tabIndex={headingRef ? -1 : undefined} aria-label={context ? context + ' / ' + title : undefined}>{title}</h2>
@@ -64,25 +103,35 @@ export function MarketPanelHeader({ title, context, headingRef, back, onClose, c
 
 export function MarketAccountPage({ title, children }: {
   title: string
-  children: (accountId: string) => ReactNode
+  children: (accountId: string, recoveryFocusRef: RefCallback<HTMLElement>) => ReactNode
 }) {
   const [accountId, setAccountId] = useState<string | null>()
   const [error, setError] = useState('')
+  const [checking, setChecking] = useState(true)
   const [revision, retry] = useState(0)
+  const retryButton = useRef<HTMLButtonElement>(null)
+  const fallbackHeading = useRef<HTMLHeadingElement>(null)
+  const recoveredContent = useRef<HTMLElement | null>(null)
+  const recoveryFocusRef: RefCallback<HTMLElement> = useCallback((node) => { recoveredContent.current = node }, [])
+  const handoffFocus = useMarketFocusHandoff()
   useEffect(() => {
     let active = true
     let request = 0
     const verify = () => {
       const current = ++request
       setAccountId(undefined)
-      setError('')
+      setChecking(true)
       void callMarket<{ id: string } | null>('accountProfile').then((profile) => {
         if (!active || current !== request) return
         const id = typeof profile?.id === 'string' && profile.id ? profile.id : undefined
+        handoffFocus(retryButton.current, () => recoveredContent.current ?? fallbackHeading.current)
+        setError('')
         setAccountId(id ?? null)
-      }).catch((cause) => {
+      }).catch((cause: unknown) => {
         if (!active || current !== request) return
         setError(marketError(cause))
+      }).finally(() => {
+        if (active && current === request) setChecking(false)
       })
     }
     verify()
@@ -91,16 +140,19 @@ export function MarketAccountPage({ title, children }: {
       active = false
       window.removeEventListener(marketSessionChanged, verify)
     }
-  }, [revision])
+  }, [revision, handoffFocus])
 
-  if (accountId) return children(accountId)
+  if (accountId) return children(accountId, recoveryFocusRef)
   return <div className={css.splitPage}>
     <main className={css.content}>
-      <MarketPageHeader title={title} />
-      {error ? <>
-        <p role="alert" className={css.error}>{error}</p>
-        <Button variant="outline" onClick={() => retry(value => value + 1)}>重试</Button>
-      </> : <p role="status">{accountId === null ? '请先登录 Sprix 账户。' : '正在核对当前账户…'}</p>}
+      <MarketPageHeader title={title} headingRef={fallbackHeading} />
+      {checking || !error
+        ? <p role="status">{accountId === null ? '请先登录 Sprix 账户。' : '正在核对当前账户…'}</p>
+        : <p role="alert" className={css.error}>{error}</p>}
+      {error && <Button ref={retryButton} variant="outline" loading={checking} onClick={() => {
+        setChecking(true)
+        retry(value => value + 1)
+      }}>重试</Button>}
     </main>
   </div>
 }
@@ -109,7 +161,8 @@ export function useMarketRightPanel(workspace: RightWorkspace | undefined, expan
   const target = workspace?.canShow ? workspace.target : undefined
   const setOpen = workspace?.setOpen
   const shown = target !== undefined && expanded
-  useEffect(() => {
+  // Commit the shell's visibility before a frame callback can hand focus to the panel.
+  useLayoutEffect(() => {
     setOpen?.(shown)
     return () => setOpen?.(false)
   }, [setOpen, shown])

@@ -73,6 +73,13 @@ const CHROME_ROWS: readonly ChromeRow[] = [
     height: ['min-height', 'var(--dsh-frame-top-clearance, 49px)'],
   },
   {
+    file: 'client/ui-brand-official/src/client/WorkspacePages.module.css',
+    selector: '.workspaceDragStrip',
+    markup: 'client/ui-brand-official/src/client/WorkspacePages.tsx',
+    height: ['block-size', 'max(0px, calc(var(--dsh-frame-top-clearance, 0px) - 8px))'],
+    inset: ['inset', '8px 4px auto'],
+  },
+  {
     file: 'client/ui-brand-official/src/client/MarketPages.module.css',
     selector: '.panelHeader',
     markup: 'client/ui-brand-official/src/client/MarketWorkspace.tsx',

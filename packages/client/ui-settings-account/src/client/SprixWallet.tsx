@@ -4,6 +4,7 @@ import { Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import { SprixReceivingAccount, type ReceivingAccount } from './SprixReceivingAccount.tsx'
 import { SprixJobEligibility } from './SprixJobEligibility.tsx'
 import { SprixHelp } from './SprixHelp.tsx'
+import type { AccountTranslate } from './locales.ts'
 import css from './SprixWallet.module.css'
 
 interface SprixMarketBridge {
@@ -89,7 +90,8 @@ const withdrawalRecoveryLabel: Record<WithdrawalRecovery, string> = {
 }
 const withdrawalCap = 1_000_000
 
-function WithdrawForm({ wallet, accountId, onBack, onSubmitted, onBusy, onRecover }: {
+function WithdrawForm({ wallet, accountId, onBack, onSubmitted, onBusy, onRecover, t }: {
+  t: AccountTranslate
   wallet: SprixWalletOverview
   accountId: string
   onBack: (tab: 'earnings' | 'withdrawals') => void
@@ -170,7 +172,7 @@ function WithdrawForm({ wallet, accountId, onBack, onSubmitted, onBusy, onRecove
         requestId.current = undefined
       }}>全部</Button>
     </div>
-    {!uncertain && <p>提现申请提交成功后，预计在 7 个工作日内完成处理。</p>}
+    {!uncertain && <p>{t('sprixWithdrawalEstimate')}</p>}
     {(error || (attempted && invalid)) && <p role="alert">{error || invalid}</p>}
     <div className={css.withdrawActions}>
       <Button variant="outline" type="button" disabled={busy} onClick={() => onBack(uncertain ? 'withdrawals' : 'earnings')}>
@@ -178,12 +180,15 @@ function WithdrawForm({ wallet, accountId, onBack, onSubmitted, onBusy, onRecove
       </Button>
       {recovery ? <Button variant="primary" type="button" disabled={busy} onClick={() => onRecover(recovery)}>
         {withdrawalRecoveryLabel[recovery]}
-      </Button> : <Button variant="primary" type="submit" disabled={busy}>{busy ? '提交中…' : uncertain ? '重试同一笔申请' : '确认申请'}</Button>}
+      </Button> : <Button variant="primary" type="submit" disabled={busy} loading={busy}>
+        {uncertain ? '重试同一笔申请' : '确认申请'}
+      </Button>}
     </div>
   </form>
 }
 
-export function SprixWallet({ close, accountId, onTaskOpened }: {
+export function SprixWallet({ close, accountId, onTaskOpened, t }: {
+  t: AccountTranslate
   close: () => void
   accountId: string
   onTaskOpened?: () => void
@@ -246,25 +251,25 @@ export function SprixWallet({ close, accountId, onTaskOpened }: {
     setOpeningEligibility(false)
     retry(value => value + 1)
   }
-  if (openingEligibility && market) return <SprixJobEligibility key={accountId} accountId={accountId} market={market}
+  if (openingEligibility && market) return <SprixJobEligibility t={t} key={accountId} accountId={accountId} market={market}
     onClose={returnFromEligibility} onOpened={() => {
       window.dispatchEvent(new Event('sprix:eligibility-changed'))
       returnFromEligibility()
     }} />
-  if (receiving && market) return <SprixReceivingAccount key={accountId} accountId={accountId} current={receiving} market={market}
+  if (receiving && market) return <SprixReceivingAccount t={t} key={accountId} accountId={accountId} current={receiving} market={market}
     onClose={() => { setReceiving(undefined); retry(value => value + 1) }} onBound={() => {
       setReceivingFeedback(receiving.bound ? '支付宝收款账户已换绑' : '支付宝收款账户已绑定')
       setReceiving(undefined)
       retry(value => value + 1)
     }} />
-  if (helpOpen) return <SprixHelp close={() => setHelpOpen(false)} />
+  if (helpOpen) return <SprixHelp t={t} close={() => setHelpOpen(false)} />
   const earningsTabs = <div className={css.tabs} aria-label="收益记录类型">
-    <Button aria-pressed={tab === 'earnings'} onClick={() => select('earnings')}>收益明细</Button>
-    <Button aria-pressed={tab === 'withdrawals'} onClick={() => select('withdrawals')}>提现记录</Button>
+    <Button size="sm" aria-pressed={tab === 'earnings'} onClick={() => select('earnings')}>收益明细</Button>
+    <Button size="sm" aria-pressed={tab === 'withdrawals'} onClick={() => select('withdrawals')}>提现记录</Button>
   </div>
   return <Modal open title="钱包" closeLabel="关闭钱包" onClose={() => { if (!submitting) close() }}
     className={css.dialog as string} contentClassName={css.dialogContent as string}>
-    {applying && wallet ? <WithdrawForm wallet={wallet} accountId={accountId} onBusy={setSubmitting} onRecover={recoverWithdrawal}
+    {applying && wallet ? <WithdrawForm t={t} wallet={wallet} accountId={accountId} onBusy={setSubmitting} onRecover={recoverWithdrawal}
       onBack={(next) => {
         select(next)
         retry(value => value + 1)
@@ -274,8 +279,8 @@ export function SprixWallet({ close, accountId, onTaskOpened }: {
         retry(value => value + 1)
       }} /> : <>
       <div className={css.tabs} aria-label="钱包分类">
-        <Button aria-pressed={tab === 'points'} onClick={() => select('points')}>积分</Button>
-        <Button aria-pressed={tab !== 'points'} onClick={() => select('earnings')}>收益</Button>
+        <Button size="sm" aria-pressed={tab === 'points'} onClick={() => select('points')}>积分</Button>
+        <Button size="sm" aria-pressed={tab !== 'points'} onClick={() => select('earnings')}>收益</Button>
       </div>
       {receipt && tab !== 'points' && <p role="status" className={css.receipt}>提现申请已提交 · {receipt}</p>}
       {receivingFeedback && tab !== 'points' && <p role="status">{receivingFeedback}</p>}
@@ -313,7 +318,7 @@ export function SprixWallet({ close, accountId, onTaskOpened }: {
             </p>}
             {wallet.earnings.canWithdraw === false && wallet.earnings.withdrawalBlockedReason &&
                 <p>{wallet.earnings.withdrawalBlockedReason}</p>}
-            <p>收益相关金额均为税前金额，实际打款时将根据第三方结算结果代扣税费。</p>
+            <p>{t('sprixEarningsTax')}</p>
           </div>
         </>}
       </>}

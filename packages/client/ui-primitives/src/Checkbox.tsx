@@ -12,9 +12,10 @@ import css from './Checkbox.module.css'
  * @param props.title - optional localized hover text.
  * @param props.className - extra class for the label's placement.
  * @param props.modalAutofocus - designate the input for the owning Modal's initial focus without React autoFocus.
+ * @param props.aria-describedby - id of visible text that completes or explains the checkbox label.
  * @returns the label containing its checkbox.
  */
-export function Checkbox({ checked, onChange, label, disabled = false, title, className, modalAutofocus = false }: {
+export function Checkbox({ checked, onChange, label, disabled = false, title, className, modalAutofocus = false, 'aria-describedby': describedBy }: {
   checked: boolean
   onChange: (next: boolean) => void
   label: string
@@ -22,10 +23,11 @@ export function Checkbox({ checked, onChange, label, disabled = false, title, cl
   title?: string | undefined
   className?: string | undefined
   modalAutofocus?: boolean
+  'aria-describedby'?: string
 }) {
   return (
     <label className={clsx(css.checkbox, className)} title={title}>
-      <input type="checkbox" checked={checked} disabled={disabled}
+      <input type="checkbox" checked={checked} disabled={disabled} aria-describedby={describedBy}
         data-modal-autofocus={modalAutofocus || undefined}
         onChange={(event) => { onChange(event.target.checked) }} />
       <span>{label}</span>

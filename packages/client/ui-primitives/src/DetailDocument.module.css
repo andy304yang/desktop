@@ -1,7 +1,7 @@
 .section {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--dsw-space-12);
   min-width: 0;
 }
 
@@ -14,7 +14,7 @@
   border-block: 0.5px solid var(--dsw-alias-border-l1);
   /* Keep the scrollbar off the text and the text width independent of overflow. */
   scrollbar-gutter: stable;
-  padding: 12px 0;
+  padding: var(--dsw-space-12) 0;
   overflow-wrap: anywhere;
 }
 
@@ -32,7 +32,7 @@
 .error {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--dsw-space-6);
   margin: 0;
   font-size: 13px;
   line-height: 20px;

@@ -1,10 +1,10 @@
 import { DesktopMcpApps, type DesktopMcpRemote } from './DesktopMcpApps.tsx'
 import { DesktopBotSkills, type DesktopSkillsRemote } from './DesktopBotSkills.tsx'
 import {
-  Button, IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconLinkOutlineRegular, Menu,
-  IconPanelLeftOutlineRegular, IconRefreshOutlineRegular,
+  Button, IconAgentPresetOutlineRegular, IconAppsAddOutlineRegular, IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular,
+  IconChevronRightOutlineRegular, IconPanelLeftOutlineRegular, IconRefreshOutlineRegular, Menu,
 } from '@deepseek-ai/dsh-client-ui-primitives'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref, type RefCallback } from 'react'
 import { OfficialBrandMark } from './Brand.tsx'
 import { AgentImportDialog } from './AgentImportDialog.tsx'
 import { AgentCreationDraft } from './AgentCreationDraft.tsx'
@@ -12,9 +12,11 @@ import { createLocalAgentProfiles, readLocalAgentProfiles, type AgentSuggestion,
 import { callMarket, marketError } from './MarketBridge.ts'
 import { LinkedBotProfile } from './LinkedBotProfile.tsx'
 import { ExternalBotConnectDialog } from './ExternalBotConnectDialog.tsx'
+import type { TaskFlowTranslate } from './locales.ts'
 import { externalBotHosts } from './external-bot-hosts.ts'
-import { MarketAccountPage, MarketPageHeader, MarketPanelHeader, MarketRightPanel, readMarketWorkspace, useMarketRightPanel, writeMarketWorkspace, type RightWorkspace } from './MarketWorkspace.tsx'
+import { MarketAccountPage, MarketIconButton, MarketPageHeader, MarketPanelHeader, MarketRightPanel, readMarketWorkspace, restoreMarketFocus, useMarketRightPanel, writeMarketWorkspace, type RightWorkspace } from './MarketWorkspace.tsx'
 import css from './MarketPages.module.css'
+import agentCss from './MyBotsPage.module.css'
 
 type Agent = {
   id: string
@@ -31,26 +33,87 @@ const creationItems = [
   { id: 'draft', label: '创建新 Agent' },
   { id: 'import', label: '从本机拆分 Agent' },
 ] satisfies Parameters<typeof Menu>[0]['items']
-const hostNames = new Map<string, string>(externalBotHosts.map(host => [host.type, host.name]))
+type ExternalHost = typeof externalBotHosts[number]
+const hosts = new Map<string, ExternalHost>(externalBotHosts.map(host => [host.type, host]))
+
+function hostIcon(host: ExternalHost) {
+  return <img src={host.icon} alt="" width={16} height={16} draggable={false} />
+}
+
+function AgentRowText({ icon, name, description, builtIn }: {
+  icon: ReactNode
+  name: string
+  description?: string | undefined
+  builtIn?: string | undefined
+}) {
+  return <>
+    <span className={agentCss.glyph} aria-hidden="true">{icon}</span>
+    <span className={agentCss.rowText}>
+      <span className={agentCss.rowTitle}>{name}{builtIn && <small>{builtIn}</small>}</span>
+      {description && <span className={agentCss.secondary}>{description}</span>}
+    </span>
+  </>
+}
+
+function AgentRow({ icon, name, description, builtIn, status, selected, controls, onOpen, buttonRef, label }: {
+  icon: ReactNode
+  name: string
+  description?: string | undefined
+  builtIn?: string | undefined
+  status?: string | undefined
+  selected?: boolean | undefined
+  controls?: string | undefined
+  onOpen: () => void
+  buttonRef?: Ref<HTMLButtonElement> | undefined
+  label?: string | undefined
+}) {
+  return <Button ref={buttonRef} className={agentCss.row} aria-label={label}
+    aria-expanded={selected} aria-controls={controls} onClick={onOpen}>
+    <AgentRowText icon={icon} name={name} description={description} builtIn={builtIn} />
+    {status && <span className={agentCss.status}>{status}</span>}
+    <IconChevronRightOutlineRegular className={agentCss.chevron} aria-hidden="true" />
+  </Button>
+}
+
+function DetailIdentity({ icon, name, source, headingRef }: {
+  icon: ReactNode
+  name: string
+  source: string
+  headingRef: Ref<HTMLHeadingElement>
+}) {
+  return <div className={agentCss.identity}>
+    <span className={agentCss.glyph} aria-hidden="true">{icon}</span>
+    <div>
+      <h2 ref={headingRef} tabIndex={-1}>{name}</h2>
+      <p>{source}</p>
+    </div>
+  </div>
+}
 
 type BotView = { selection?: string | undefined; expanded: boolean }
 
 type BotPageProps = {
+  t: TaskFlowTranslate
   rightWorkspace?: RightWorkspace | undefined
   mcp?: DesktopMcpRemote | undefined
   skills?: DesktopSkillsRemote | undefined
 }
 
-export function MyBotsPage({ rightWorkspace, mcp, skills }: BotPageProps = {}) {
+export function MyBotsPage({ rightWorkspace, mcp, skills, t }: BotPageProps) {
   return <MarketAccountPage title="我的 Agent">
-    {accountId => <MyBotsView key={accountId} accountId={accountId} rightWorkspace={rightWorkspace} mcp={mcp} skills={skills} />}
+    {(accountId, recoveryFocusRef) => <MyBotsView key={accountId} accountId={accountId} recoveryFocusRef={recoveryFocusRef}
+      rightWorkspace={rightWorkspace} mcp={mcp} skills={skills} t={t} />}
   </MarketAccountPage>
 }
 
-function MyBotsView({ accountId, rightWorkspace, mcp, skills }: BotPageProps & { accountId: string }) {
+function MyBotsView({ accountId, rightWorkspace, mcp, skills, t, recoveryFocusRef }: BotPageProps & {
+  accountId: string
+  recoveryFocusRef: RefCallback<HTMLElement>
+}) {
   const [localProfiles, setLocalProfiles] = useState(() => readLocalAgentProfiles(accountId))
   const [creationNotice, setCreationNotice] = useState('')
   const [agents, setAgents] = useState<Agent[]>([])
+  const [refreshing, setRefreshing] = useState(false)
   const [listState, setListState] = useState<'loading' | 'ready' | 'failed'>('loading')
   const [runtime, setRuntime] = useState<{ agentId: string; online: boolean }>()
   const refreshRevision = useRef(0)
@@ -62,7 +125,11 @@ function MyBotsView({ accountId, rightWorkspace, mcp, skills }: BotPageProps & {
   const activeCard = useRef<HTMLButtonElement>(null)
   const detailHeading = useRef<HTMLHeadingElement>(null)
   const [listNotice, setListNotice] = useState('')
-  const [connecting, setConnecting] = useState(false)
+  const [connecting, setConnecting] = useState<ExternalHost['id']>()
+  const connectTrigger = useRef<HTMLButtonElement | null>(null)
+  const connectGroupTrigger = useRef<HTMLButtonElement>(null)
+  const refreshButton = useRef<HTMLButtonElement>(null)
+  const pendingConnectionFocus = useRef<{ button: HTMLButtonElement; row: HTMLElement | null }>()
   const [section, setSection] = useState<'apps' | 'agent-apps' | 'skills'>()
   const [creation, setCreation] = useState<'draft' | 'import'>()
   const [draftSaved, setDraftSaved] = useState(false)
@@ -73,29 +140,62 @@ function MyBotsView({ accountId, rightWorkspace, mcp, skills }: BotPageProps & {
   const skillsButton = useRef<HTMLButtonElement>(null)
   const detailId = useId()
 
-  async function refresh(afterConnect = false) {
+  function rememberExternalFocus() {
+    const button = document.activeElement
+    const row = button?.closest<HTMLElement>('[data-sprix-external-host]') ?? null
+    if (button instanceof HTMLButtonElement && (row || button === connectGroupTrigger.current)) {
+      pendingConnectionFocus.current = { button, row }
+    }
+  }
+
+  function restoreExternalFocus(trigger: HTMLButtonElement | null, row: HTMLElement | null) {
+    if (document.activeElement !== document.body) return
+    const target = trigger?.isConnected ? trigger
+      : row?.isConnected ? row.querySelector('button') ?? row : refreshButton.current
+    target?.focus()
+  }
+
+  useLayoutEffect(() => {
+    const previous = pendingConnectionFocus.current
+    pendingConnectionFocus.current = undefined
+    if (previous && !previous.button.isConnected) restoreExternalFocus(previous.button, previous.row)
+  }, [agents, listState])
+
+  function closeConnection() {
+    const trigger = connectTrigger.current
+    const row = trigger?.closest<HTMLElement>('[data-sprix-external-host]') ?? null
+    setConnecting(undefined)
+    requestAnimationFrame(() => { restoreExternalFocus(trigger, row) })
+    void refresh(true)
+  }
+
+  async function refresh(afterConnect = false, fromButton = false) {
     if (pendingRevision.current !== undefined && !afterConnect) return
     const revision = ++refreshRevision.current
     pendingRevision.current = revision
+    if (fromButton) setRefreshing(true)
     const current = () => revision === refreshRevision.current
     setRuntime(undefined)
     setListNotice('')
     try {
       const next = await callMarket<Agent[]>('linkedAgents', { accountId })
       if (!current()) return
-      const linkedAgents = next.filter(agent => hostNames.has(agent.agentType))
+      const linkedAgents = next.filter(agent => hosts.has(agent.agentType))
+      rememberExternalFocus()
       setAgents(linkedAgents)
       setListState('ready')
       const codex = linkedAgents.find(agent => agent.agentType === 'CODEX')
-      if (codex) void callMarket<{ agentId: string; online: boolean }>('linkedAgentRuntime', { accountId, agentId: codex.id }).then((status) => {
+      if (codex) void callMarket<{ agentId: string; online: boolean } | null>('linkedAgentRuntime', { accountId, agentId: codex.id }).then((status) => {
         if (current() && status?.agentId === codex.id && typeof status.online === 'boolean') setRuntime(status)
       }).catch(() => { /* Keep the online state unverified. */ })
     } catch (error) {
       if (!current()) return
+      rememberExternalFocus()
       setListState('failed')
       setListNotice(marketError(error))
     } finally {
       if (pendingRevision.current === revision) pendingRevision.current = undefined
+      if (fromButton) setRefreshing(false)
     }
   }
 
@@ -121,7 +221,15 @@ function MyBotsView({ accountId, rightWorkspace, mcp, skills }: BotPageProps & {
   const { selection, expanded } = view
   const linked = agents.find(agent => agent.id === selection)
   const local = localProfiles.find(profile => profile.id === selection)
-  const agentName = local?.name ?? (linked ? linked.name || hostNames.get(linked.agentType) || '外部 Agent' : defaultName)
+  const host = linked ? hosts.get(linked.agentType) : undefined
+  const agentName = local?.name ?? (linked ? linked.name || host?.name || '外部 Agent' : defaultName)
+  const isBuiltIn = selection === localBot
+  const source = externalBotHosts.find(item => item.id === local?.source)
+  const sourceLabel = isBuiltIn ? t('agent.builtInSource') : host?.name ?? (source
+    ? t('agent.localSourceWithHost', { host: source.name }) : t('agent.localSource'))
+  const identity = <DetailIdentity name={agentName} source={sourceLabel}
+    headingRef={detailHeading}
+    icon={isBuiltIn ? <OfficialBrandMark size={24} /> : host ? hostIcon(host) : <IconAgentPresetOutlineRegular size={16} />} />
   const editableAgent = selection === localBot || local !== undefined
   const hasDetail = editableAgent || linked !== undefined
   const globalApps = section === 'apps' && mcp
@@ -131,22 +239,21 @@ function MyBotsView({ accountId, rightWorkspace, mcp, skills }: BotPageProps & {
   const rightTarget = useMarketRightPanel(rightWorkspace, showDetail)
   const inlineDetail = !rightTarget && showDetail
   const hasSinglePane = rightWorkspace !== undefined && !rightTarget
-  const toggleLabel = showDetail ? '收起右侧工作区' : '展开右侧工作区'
+  const restoreLabel = '展开右侧工作区'
 
   function backToOverview() {
     const button = section === 'skills' ? skillsButton : section === 'agent-apps' ? agentAppsButton : appsButton
     setSection(undefined)
-    requestAnimationFrame(() => button.current?.focus())
+    restoreMarketFocus(() => button.current)
   }
 
   const closePanel = () => {
-    const opener = activeCard.current
-    updateView({ expanded: false })
-    requestAnimationFrame(() => { opener?.focus() })
+    updateView({ selection, expanded: false })
+    restoreMarketFocus(() => activeCard.current ?? refreshButton.current)
   }
   function openDetail(selection: string | undefined) {
     updateView({ selection, expanded: true })
-    if (hasSinglePane) requestAnimationFrame(() => { detailHeading.current?.focus() })
+    if (hasSinglePane) restoreMarketFocus(() => detailHeading.current)
   }
   function openCreation(next: string) {
     if (next !== 'draft' && next !== 'import') return
@@ -158,7 +265,7 @@ function MyBotsView({ accountId, rightWorkspace, mcp, skills }: BotPageProps & {
 
   function closeCreation() {
     setCreation(undefined)
-    requestAnimationFrame(() => createButton.current?.focus())
+    restoreMarketFocus(() => createButton.current)
   }
 
   function createFromScan(source: LocalAgentSource, candidates: AgentSuggestion[]) {
@@ -174,38 +281,47 @@ function MyBotsView({ accountId, rightWorkspace, mcp, skills }: BotPageProps & {
     }
   }
 
+  const inlineOnly = hasSinglePane && inlineDetail
   const detail = hasDetail && <aside id={detailId} className={css.detail} hidden={!showDetail}
-    data-shell-workspace={rightTarget ? true : undefined} data-workbench-detail="" aria-label="Agent 详情">
-    {!showAppSettings && !showSkills && <MarketPanelHeader title={agentName} headingRef={detailHeading} onClose={closePanel} />}
-    <div className={css.detailBody} data-app-settings={showAppSettings || showSkills ? true : undefined}>
+    ref={inlineOnly ? recoveryFocusRef : undefined} tabIndex={inlineOnly ? -1 : undefined}
+    data-shell-workspace={rightTarget ? true : undefined} data-workbench-detail="" aria-label={t('agent.detail')}>
+    {!showAppSettings && !showSkills && (hasSinglePane
+      ? <MarketPanelHeader title={agentName} className={agentCss.backBar}>
+        <Button size="sm" icon={<IconChevronLeftOutlineRegular aria-hidden="true" />} onClick={closePanel}>{t('agent.backToList')}</Button>
+      </MarketPanelHeader>
+      : <MarketPanelHeader title={t('agent.detail')} onClose={closePanel} />)}
+    <div className={css.detailBody}
+      data-app-settings={showAppSettings || showSkills ? true : undefined}>
       {showAppSettings ? <DesktopMcpApps
-        remote={showAppSettings} agentName={agentName} onBack={backToOverview} onClose={closePanel}/>
+        remote={showAppSettings} agentName={agentName} onBack={backToOverview} onClose={closePanel} t={t}/>
         : showSkills ? <DesktopBotSkills key={selection} remote={skills} profile={local} onBack={backToOverview} onClose={closePanel}/> : <>
-          {!linked && <section className={css.detailSection}>
-            <h3>主要负责工作</h3><p>{local?.duties ?? defaultDuties}</p>
-            <p className={css.muted}>{local ? '本机 Agent · 平台身份待登记' : '平台身份待登记'}</p>
-          </section>}
-          {editableAgent && showDetail && (local || skills || mcp) && <section className={css.detailSection}>
-            <h3>能力配置</h3>
-            {(local || skills) && <button ref={skillsButton} type="button" aria-label="查看技能" className={css.mcpAppRow}
-              onClick={() => setSection('skills')}>
-              <span>
-                <strong>技能</strong>
-                {local && <span>{local.skills.length} 项来自 {externalBotHosts.find(host => host.id === local.source)?.name}</span>}
-              </span>
-              <IconChevronRightOutlineRegular aria-hidden="true"/>
-            </button>}
-            {mcp && <button ref={agentAppsButton} type="button" aria-label="管理应用" className={css.mcpAppRow} onClick={() => setSection('agent-apps')}>
-              <span><strong>应用</strong><span>查看本机通用应用</span></span>
-              <IconChevronRightOutlineRegular aria-hidden="true"/>
-            </button>}
+          <div className={agentCss.detailIdentity}>{identity}</div>
+          {!linked && <p className={agentCss.summary}>{local?.duties ?? defaultDuties}</p>}
+          {editableAgent && showDetail && (local || skills || mcp) && <section className={agentCss.detailGroup} aria-label="能力配置">
+            <div className={`${agentCss.rows} ${css.listDivider}`}>
+              {(local || skills) && <AgentRow buttonRef={skillsButton} name={local ? '技能' : '查看可用技能'}
+                label={local ? '查看技能' : undefined}
+                icon={<IconAgentPresetOutlineRegular size={16} />} description={local
+                  ? t('agent.skillsCount', {
+                    count: local.skills.length,
+                    source: externalBotHosts.find(item => item.id === local.source)?.name ?? t('agent.localDevice'),
+                  }) : undefined}
+                onOpen={() => { setSection('skills') }} />}
+              {mcp && <AgentRow buttonRef={agentAppsButton} name="应用" label="管理应用" icon={<IconAppsAddOutlineRegular size={16} />}
+                onOpen={() => { setSection('agent-apps') }} />}
+            </div>
           </section>}
           {linked && <>
-            <section className={css.detailSection}>
-              <h3>连接状态</h3>
-              <p>{hostNames.get(linked.agentType)} · {onlineLabel(linked.id)}</p>
+            <section className={agentCss.detailGroup}>
+              <h3 className={css.sectionTitle}>连接状态</h3>
+              <p className={agentCss.summary}>{host?.name} · {onlineLabel(linked.id)}</p>
             </section>
-            {linked.capabilityOverview && <section className={css.detailSection}><h3>能力概览</h3><p>{linked.capabilityOverview}</p></section>}
+            {linked.capabilityOverview && <section className={agentCss.detailGroup}>
+              <h3 className={css.sectionTitle}>能力概览</h3><p className={agentCss.summary}>{linked.capabilityOverview}</p>
+            </section>}
+            {linked.profilePreview?.evaluationId && <LinkedBotProfile
+              key={linked.id + ':' + linked.profilePreview.evaluationId} accountId={accountId}
+              agentId={linked.id} evaluationId={linked.profilePreview.evaluationId} />}
           </>}
         </>}
     </div>
@@ -219,90 +335,69 @@ function MyBotsView({ accountId, rightWorkspace, mcp, skills }: BotPageProps & {
 
   return <div className={css.splitPage} data-detail={inlineDetail && !hasSinglePane}
     data-inline-detail={inlineDetail} data-single-pane={hasSinglePane || undefined}>
-    {globalApps && <main className={css.content}><DesktopMcpApps remote={globalApps} onBack={backToOverview}/></main>}
-    <main className={css.content} hidden={!!globalApps} {...{ inert: hasSinglePane && inlineDetail ? '' : undefined }}>
-      <MarketPageHeader title="我的 Agent" description="管理本机 Agent 和已连接的外部 Agent。">
-        {mcp && <Button ref={appsButton} variant="outline" onClick={() => setSection('apps')}>应用管理</Button>}
+    {globalApps && <main className={css.content}><DesktopMcpApps remote={globalApps} onBack={backToOverview} t={t}/></main>}
+    <main className={css.content} hidden={!!globalApps} {...{ inert: inlineOnly ? '' : undefined }}>
+      <MarketPageHeader title="我的 Agent" headingRef={inlineOnly ? undefined : recoveryFocusRef}>
+        {mcp && <Button ref={appsButton} size="sm" onClick={() => { setSection('apps') }}>应用管理</Button>}
+        <MarketIconButton buttonRef={refreshButton} label={t('agent.refresh')} icon={<IconRefreshOutlineRegular aria-hidden="true" />}
+          loading={refreshing} onClick={() => void refresh(false, true)} />
         <Menu portal align="end" open={createOpen} autoFocus items={creationItems}
-          onSelect={openCreation} onClose={() => setCreateOpen(false)} returnFocus={() => createButton.current}
+          onSelect={openCreation} onClose={() => { setCreateOpen(false) }} returnFocus={() => createButton.current}
           anchor={<Button ref={createButton} variant="primary" aria-haspopup="menu" aria-expanded={createOpen}
-            onClick={() => setCreateOpen(open => !open)}>创建 Agent <IconChevronDownOutlineRegular aria-hidden="true" /></Button>} />
-        <Button variant="outline" aria-label="刷新 Agent 状态" title="刷新 Agent 状态"
-          icon={<IconRefreshOutlineRegular aria-hidden="true" />} onClick={() => void refresh()} />
-        {hasDetail && <Button aria-label={toggleLabel} title={toggleLabel}
+            onClick={() => { setCreateOpen(open => !open) }}>创建 Agent <IconChevronDownOutlineRegular aria-hidden="true" /></Button>} />
+        {hasDetail && !hasSinglePane && !showDetail && <Button size="sm" aria-label={restoreLabel} title={restoreLabel}
           icon={<IconPanelLeftOutlineRegular aria-hidden="true" />}
-          aria-expanded={showDetail} aria-controls={detailId}
-          onClick={() => {
-            if (showDetail) updateView({ selection, expanded: false })
-            else openDetail(selection)
+          aria-expanded={false} aria-controls={detailId} onClick={() => {
+            openDetail(selection)
+            restoreMarketFocus(() => detailHeading.current)
           }} />}
       </MarketPageHeader>
 
-      <section className={css.botSection} aria-labelledby="sprix-local-bot-heading">
-        <div className={css.sectionHeading}>
-          <h2 id="sprix-local-bot-heading">客户端 Agent</h2>
-          <span className={css.muted}>共 {localProfiles.length + 1} 个</span>
+      <section className={agentCss.group} aria-labelledby="sprix-local-bot-heading">
+        <div className={agentCss.groupHeading}>
+          <h2 id="sprix-local-bot-heading" className={css.groupLabel}>{t('agent.localGroup')}</h2>
+          <span className={agentCss.secondary}>{localProfiles.length + 1} 个</span>
         </div>
-        {creationNotice && <p role="status">{creationNotice}</p>}
-        <div className={css.localAgentGrid}>
-          <button type="button" className={css.botCard} aria-expanded={showDetail && selection === localBot}
-            ref={selection === localBot ? activeCard : undefined}
-            aria-controls={selection === localBot ? detailId : undefined} onClick={() => { openDetail(localBot) }}>
-            <span className={css.botHead}>
-              <span className={css.iconTile}><OfficialBrandMark size={24} /></span>
-              <strong>{defaultName}</strong>
-              <IconChevronRightOutlineRegular className={css.botArrow} aria-hidden="true"/>
-            </span>
-            <span className={css.muted}>{defaultDuties}</span>
-          </button>
-          {localProfiles.map(profile => <button key={profile.id} type="button" className={css.botCard}
-            aria-expanded={showDetail && selection === profile.id}
-            ref={selection === profile.id ? activeCard : undefined}
-            aria-controls={selection === profile.id ? detailId : undefined}
-            onClick={() => openDetail(profile.id)}>
-            <span className={css.botHead}>
-              <span className={css.iconTile}><OfficialBrandMark size={24}/></span>
-              <strong>{profile.name}</strong>
-              <IconChevronRightOutlineRegular className={css.botArrow} aria-hidden="true"/>
-            </span>
-            <span className={css.muted}>{profile.duties}</span>
-          </button>)}
+        {creationNotice && <p role="status" className={agentCss.notice}>{creationNotice}</p>}
+        <div className={`${agentCss.rows} ${css.listDivider}`}>
+          <AgentRow icon={<OfficialBrandMark size={20} />} name={defaultName} description={defaultDuties} builtIn={t('agent.builtIn')}
+            selected={showDetail && isBuiltIn} controls={isBuiltIn ? detailId : undefined}
+            buttonRef={isBuiltIn ? activeCard : undefined} onOpen={() => { openDetail(localBot) }} />
+          {localProfiles.map(profile => <AgentRow key={profile.id} icon={<IconAgentPresetOutlineRegular size={16} />}
+            name={profile.name} description={profile.duties}
+            selected={showDetail && selection === profile.id} controls={selection === profile.id ? detailId : undefined}
+            buttonRef={selection === profile.id ? activeCard : undefined} onOpen={() => { openDetail(profile.id) }} />)}
         </div>
       </section>
 
-      <section className={css.botSection} aria-labelledby="sprix-linked-bot-heading">
-        <div className={css.sectionHeading}>
-          <h2 id="sprix-linked-bot-heading">外部 Agent</h2>
-          <Button variant="outline" icon={<IconLinkOutlineRegular aria-hidden="true" />}
-            onClick={() => setConnecting(true)}>连接外部 Agent</Button>
+      <section className={agentCss.group} aria-labelledby="sprix-linked-bot-heading">
+        <div className={agentCss.groupHeading}>
+          <h2 id="sprix-linked-bot-heading" className={css.groupLabel}>外部 Agent</h2>
+          {listState === 'ready' && externalBotHosts.every(item => agents.some(agent => agent.agentType === item.type))
+            && <Button ref={connectGroupTrigger} size="sm" onClick={(event) => {
+              connectTrigger.current = event.currentTarget
+              setConnecting(externalBotHosts[0].id)
+            }}>{t('connect.title')}</Button>}
         </div>
-        {listNotice && <p className={css.error} role="status">{listNotice}</p>}
-        <div className={css.botGrid}>
-          {externalBotHosts.map((host) => {
-            const agent = agents.find(item => item.agentType === host.type)
-            const online = agent ? onlineLabel(agent.id) : listState === 'ready' ? '未连接' : undefined
-            return <article key={host.type} className={css.externalBot} aria-label={host.name}>
-              <header className={css.botHead}>
-                <span className={css.iconTile}><img src={host.icon} alt="" width={24} height={24} draggable={false}/></span>
-                <strong>{host.name}</strong>
-                {online && <span className={css.badge} data-tone={online === '在线' ? 'success' : undefined}>{online}</span>}
-              </header>
-              <p className={css.muted}>{host.description}</p>
-              {!agent ? <div className={css.botEmpty}>
-                {listState === 'ready' ? <><strong>尚未连接 {host.name}</strong><p>连接后可查看能力画像和在线状态。</p></>
-                  : <p className={css.muted}>{listState === 'loading' ? '正在查询连接状态…' : '连接状态待核实。'}</p>}
-              </div> : <>
-                {agent.capabilityOverview && <p>{agent.capabilityOverview}</p>}
-                <Button size="sm" variant="outline"
-                  aria-expanded={showDetail && selection === agent.id}
-                  aria-controls={selection === agent.id ? detailId : undefined}
-                  ref={selection === agent.id ? activeCard : undefined}
-                  onClick={() => { openDetail(agent.id) }}>
-                  {agent.name || host.name} · 详情<IconChevronRightOutlineRegular aria-hidden="true" />
-                </Button>
-                {agent.profilePreview?.evaluationId && <LinkedBotProfile key={agent.id + ':' + agent.profilePreview.evaluationId}
-                  accountId={accountId} agentId={agent.id} evaluationId={agent.profilePreview.evaluationId} />}
-              </>}
+        {listState !== 'ready' && <p role="status" className={agentCss.notice}>
+          {t(listState === 'loading' ? 'agent.connectionLoading' : 'agent.connectionUnknown')}
+        </p>}
+        {listNotice && <p className={`${agentCss.notice} ${agentCss.failure}`} role="status">{listNotice}</p>}
+        <div className={`${agentCss.rows} ${css.listDivider}`}>
+          {externalBotHosts.map((item) => {
+            const agent = agents.find(value => value.agentType === item.type)
+            return <article key={item.id} aria-label={item.name} data-sprix-external-host={item.id} tabIndex={-1}>
+              {agent ? <AgentRow icon={hostIcon(item)} name={agent.name || item.name}
+                description={agent.capabilityOverview || item.description} status={onlineLabel(agent.id)}
+                selected={showDetail && selection === agent.id} controls={selection === agent.id ? detailId : undefined}
+                buttonRef={selection === agent.id ? activeCard : undefined} onOpen={() => { openDetail(agent.id) }} />
+                : <div className={agentCss.externalRow}>
+                  <AgentRowText icon={hostIcon(item)} name={item.name} />
+                  {listState === 'ready' && <Button size="sm" variant="outline" aria-label={t('agent.connectHost', { host: item.name })} onClick={(event) => {
+                    connectTrigger.current = event.currentTarget
+                    setConnecting(item.id)
+                  }}>{t('agent.connect')}</Button>}
+                </div>}
             </article>
           })}
         </div>
@@ -310,12 +405,10 @@ function MyBotsView({ accountId, rightWorkspace, mcp, skills }: BotPageProps & {
 
       {draftSaved && <p role="status">已保存本机草稿。再次打开「创建新 Agent」可继续填写。</p>}
     </main>
-    {creation === 'draft' && <AgentCreationDraft accountId={accountId} close={closeCreation} onSave={() => setDraftSaved(true)}/>}
+    {creation === 'draft' && <AgentCreationDraft accountId={accountId} close={closeCreation}
+      onSave={() => { setDraftSaved(true) }} />}
     {creation === 'import' && <AgentImportDialog accountId={accountId} close={closeCreation} onCreate={createFromScan}/>}
-    {connecting && <ExternalBotConnectDialog close={() => {
-      setConnecting(false)
-      void refresh(true)
-    }} />}
+    {connecting && <ExternalBotConnectDialog initialHost={connecting} close={closeConnection} t={t} />}
 
     <MarketRightPanel target={rightTarget}>{detail}</MarketRightPanel>
   </div>

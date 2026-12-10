@@ -3,8 +3,8 @@
 .field {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 12px 0;
+  gap: var(--dsw-space-6);
+  padding: var(--dsw-space-12) 0;
 }
 
 .field + .field {
@@ -14,7 +14,7 @@
 .head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--dsw-space-8);
 }
 
 .label {
@@ -29,7 +29,7 @@
 .labelGroup {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--dsw-space-4);
   flex: 1;
   min-width: 0;
 }
@@ -82,13 +82,13 @@
 }
 
 .help > p + p {
-  margin-top: 8px;
+  margin-top: var(--dsw-space-8);
 }
 
 .badges {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--dsw-space-8);
 }
 
 .reset {
@@ -114,7 +114,7 @@
 
 .input {
   height: 34px;
-  padding: 0 12px;
+  padding: 0 var(--dsw-space-12);
   border: 0.5px solid var(--dsw-alias-border-l4);
   border-radius: var(--dsw-radius-md);
   background: var(--dsw-alias-bg-layer-3);

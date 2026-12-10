@@ -5,7 +5,7 @@ import { expect, it } from 'vitest'
 const css = readFileSync(new URL('../src/client/AccountMenu.module.css', import.meta.url), 'utf8')
 
 it('insets only the account root without resizing the settings carrier', () => {
-  expect(css).toMatch(/\.root\[data-inset='true'\]\s*\{\s*margin-inline: 2px;\s*\}/)
+  expect(css).toMatch(/\.root\[data-inset='true'\]\s*\{\s*margin-inline: var\(--dsw-space-2\);\s*\}/)
   expect(css).toMatch(/\.root\s*\{[^}]*flex: 1;[^}]*min-width: 0;/)
 })
 

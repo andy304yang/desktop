@@ -50,8 +50,8 @@ const ROW_CONTENT_SELECTOR = ROW_CONTENT.replace(SLOT_ANCHOR, "[data-slot='sideb
 
 describe('SidebarRoot.module.css', () => {
   it('uses a compact expanded navigation gap without shrinking the collapsed rail spacing', () => {
-    expect(declarations('.panelList')?.get('gap')).toBe('2px')
-    expect(declarations('.collapsed .panelList')?.get('gap')).toBe('12px')
+    expect(declarations('.panelList')?.get('gap')).toBe('var(--dsw-space-2)')
+    expect(declarations('.collapsed .panelList')?.get('gap')).toBe('var(--dsw-space-12)')
   })
 
   it('fits expanded navigation into 32px rows while retaining 36px rail controls', () => {
@@ -69,9 +69,9 @@ describe('SidebarRoot.module.css', () => {
   it('owns a shared scrollport whose gaps scroll away', () => {
     const root = declarations('.root')
     const scrollport = declarations('.scrollArea')
-    expect(root?.get('--dsh-sidebar-inline-padding')).toBe('8px')
-    expect(root?.get('--dsh-sidebar-row-padding')).toBe('12px')
-    expect(root?.get('--dsh-sidebar-label-gap')).toBe('6px')
+    expect(root?.get('--dsh-sidebar-inline-padding')).toBe('var(--dsw-space-8)')
+    expect(root?.get('--dsh-sidebar-row-padding')).toBe('var(--dsw-inset-row)')
+    expect(root?.get('--dsh-sidebar-label-gap')).toBe('var(--dsw-space-6)')
     expect(root?.get('--dsh-sidebar-paint-inset')).toBe('3px')
     expect(root?.get('padding')).toBe('6px var(--dsh-sidebar-inline-padding)')
     expect(declarations('.scrollRegion')?.get('min-height')).toBe('0')
@@ -82,9 +82,9 @@ describe('SidebarRoot.module.css', () => {
     expect(scrollport?.get('overflow-x')).toBe('hidden')
     expect(scrollport?.get('grid-template-columns')).toBe('4px minmax(0, 1fr) calc(var(--dsh-sidebar-inline-padding) - 2px)')
     expect(scrollport?.get('grid-template-rows')).toBe('8px max-content 2px max-content')
-    expect(declarations('.scrollRegion')?.get('margin-top')).toBe('4px')
+    expect(declarations('.scrollRegion')?.get('margin-top')).toBe('var(--dsw-space-4)')
     expect(declarations('.collapsed .scrollRegion')?.get('margin-top')).toBe('0')
-    expect(scrollport?.get('margin-left')).toBe('-4px')
+    expect(scrollport?.get('margin-left')).toBe('calc(-1 * var(--dsw-space-4))')
     expect(scrollport?.get('margin-right')).toBe('calc(2px - var(--dsh-sidebar-inline-padding))')
     expect(scrollport?.get('scroll-padding-block')).toBeUndefined()
     expect(declarations('.panelList')?.get('grid-row')).toBe('2')
@@ -109,17 +109,17 @@ describe('SidebarRoot.module.css', () => {
   })
 
   it('keeps the reviewed expanded spacing separate from rail and caption controls', () => {
-    expect(declarations('.logoRow')?.get('padding')).toBe('8px 0 8px 8px')
+    expect(declarations('.logoRow')?.get('padding')).toBe('var(--dsw-space-8) 0 var(--dsw-space-8) var(--dsw-space-8)')
     expect(declarations('.logoRow')?.get('margin-bottom')).toBe('0')
     expect(declarations('.newSessionRow')?.get('margin')).toBe('0 calc(var(--dsh-sidebar-paint-inset) + 1px)')
     expect(declarations('.newSession')?.get('margin')).toBe('0')
     expect(declarations('.newSessionContent')?.get('justify-content')).toBe('center')
     expect(declarations(":global(html[data-platform='darwin']:not([data-fullscreen])) .root:not(.collapsed) > .topStrip > .toggle")?.get('transform')).toBe('translateX(4px)')
     expect(css).not.toContain(':not(.fading)')
-    expect(declarations(':global([data-windows-titlebar]) .root:not(.collapsed) .newSessionRow')?.get('margin-top')).toBe('6px')
+    expect(declarations(':global([data-windows-titlebar]) .root:not(.collapsed) .newSessionRow')?.get('margin-top')).toBe('var(--dsw-space-6)')
     expect(declarations(':global([data-windows-titlebar]) .root:not(.collapsed) .newSessionRow')?.has('margin-left')).toBe(false)
     expect(declarations('.topStrip')?.get('height')).toBe('52px')
-    expect(declarations('.root.collapsed')?.get('padding')).toBe('18px 10px 6px')
+    expect(declarations('.root.collapsed')?.get('padding')).toBe('18px 10px var(--dsw-space-6)')
   })
 
   it('moves the upper controls while the settings seat only fades', () => {

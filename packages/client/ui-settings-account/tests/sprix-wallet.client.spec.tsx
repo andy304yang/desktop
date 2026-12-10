@@ -3,10 +3,30 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, expect, it, vi } from 'vitest'
 import { sprixMarket, SprixWallet } from '../src/client/SprixWallet.tsx'
 import { SprixReceivingAccount } from '../src/client/SprixReceivingAccount.tsx'
+import { SprixJobEligibility } from '../src/client/SprixJobEligibility.tsx'
 import { SprixPhoneChange } from '../src/client/SprixPhoneChange.tsx'
 import { SprixAccountSection } from '../src/client/SprixAccountSection.tsx'
+import { zh, type AccountTranslate } from '../src/client/locales.ts'
+
+const t: AccountTranslate = key => zh[key]
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
+
+it('keeps the identity verification action named and focused while the QR code is loading', async () => {
+  const call = vi.fn(() => new Promise<never>(() => {}))
+  const market = { call } as unknown as NonNullable<ReturnType<typeof sprixMarket>>
+  render(<SprixJobEligibility t={t} accountId="test-account" market={market} onClose={vi.fn()} onOpened={vi.fn()} />)
+  fireEvent.change(screen.getByLabelText('真实姓名'), { target: { value: '测试用户' } })
+  fireEvent.change(screen.getByLabelText('身份证号'), { target: { value: '000000000000000000' } })
+  const submit = screen.getByRole('button', { name: zh.sprixGeneratingVerification })
+  submit.focus()
+  fireEvent.click(submit)
+  expect(screen.getByRole('button', { name: zh.sprixGeneratingVerification })).toBe(submit)
+  expect(submit.getAttribute('aria-busy')).toBe('true')
+  expect(document.activeElement).toBe(submit)
+  fireEvent.click(submit)
+  expect(call).toHaveBeenCalledTimes(1)
+})
 
 it('retries account lookups independently and restores the account actions from fresh results', async () => {
   let receivingAttempts = 0
@@ -21,7 +41,7 @@ it('retries account lookups independently and restores the account actions from 
     throw new Error('测试网络异常')
   })
   vi.stubGlobal('sprixTestMarket', { call })
-  render(<SprixAccountSection />)
+  render(<SprixAccountSection t={t} />)
 
   fireEvent.click(await screen.findByRole('button', { name: '重试读取提现账户' }))
   expect(await screen.findByRole('button', { name: '换绑提现账户' })).toBeTruthy()
@@ -33,6 +53,11 @@ it('retries account lookups independently and restores the account actions from 
   expect(screen.getByText('未开通')).toBeTruthy()
   expect(receivingAttempts).toBe(2)
   expect(call.mock.calls.filter(([action]) => action === 'accountProfile')).toHaveLength(1)
+  const edit = screen.getByRole('button', { name: '编辑昵称' })
+  expect(edit.textContent).toBe('')
+  expect(screen.getByRole('button', { name: '复制 User ID' }).textContent).toBe('')
+  fireEvent.click(edit)
+  expect(screen.getByRole('textbox', { name: '昵称' })).toHaveProperty('value', profile.nickname)
 })
 
 it('verifies the current phone first, keeps the dialog open when confirmation is canceled, and scopes the code to the new phone', async () => {
@@ -80,7 +105,7 @@ it('opens an earnings record with its task and wallet account identities', async
   const onTaskOpened = vi.fn()
   window.addEventListener('sprix:open-wallet-task', listener)
   try {
-    render(<SprixWallet accountId="1000000001" close={() => {}} onTaskOpened={onTaskOpened} />)
+    render(<SprixWallet t={t} accountId="1000000001" close={() => {}} onTaskOpened={onTaskOpened} />)
     fireEvent.click(screen.getByRole('button', { name: '收益' }))
     fireEvent.click(await screen.findByRole('button', { name: '查看接单详情 已结算的任务' }))
     expect((listener.mock.calls[0]?.[0] as CustomEvent).detail).toEqual({
@@ -105,7 +130,7 @@ it('renders one total and links both the debit and refund to the published task 
   const listener = vi.fn((event: Event) => event.preventDefault())
   window.addEventListener('sprix:open-wallet-task', listener)
   try {
-    render(<SprixWallet accountId="1000000001" close={() => {}} />)
+    render(<SprixWallet t={t} accountId="1000000001" close={() => {}} />)
     await screen.findByRole('heading', { name: '积分流水' })
     expect(screen.getByText('累计消耗').parentElement?.textContent).toBe('累计消耗46')
     expect(screen.queryByText('市场委托累计净消耗')).toBeNull()
@@ -122,7 +147,7 @@ it('renders verified settled delegation points when the unified total is unavail
   vi.stubGlobal('sprixTestMarket', { call: async () => ({
     points: { balance: 120, settledTaskPoints: 50, entries: { items: [], page: 1, totalPages: 1 } },
   }) })
-  render(<SprixWallet accountId="1000000001" close={() => {}} />)
+  render(<SprixWallet t={t} accountId="1000000001" close={() => {}} />)
   expect((await screen.findByText('已结算委托消耗')).parentElement?.textContent).toBe('已结算委托消耗50')
   expect(screen.queryByText('累计消耗')).toBeNull()
 })
@@ -139,7 +164,7 @@ it('opens the shared help from a failed payout and returns to the same records',
     ] },
   }))
   vi.stubGlobal('sprixTestMarket', { call })
-  render(<SprixWallet accountId={accountId} close={() => {}} />)
+  render(<SprixWallet t={t} accountId={accountId} close={() => {}} />)
   fireEvent.click(screen.getByRole('button', { name: '收益' }))
   fireEvent.click(await screen.findByRole('button', { name: '提现记录' }))
   const entry = await screen.findByRole('button', { name: '帮助与说明' })
@@ -148,7 +173,7 @@ it('opens the shared help from a failed payout and returns to the same records',
   fireEvent.click(entry)
   expect(screen.getByRole('dialog', { name: '帮助与说明' })).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: '下一张' }))
-  expect(screen.getByRole('heading', { name: 'Bot 如何协作' })).toBeTruthy()
+  expect(screen.getByRole('heading', { name: '委托其他 Agent' })).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: '关闭帮助' }))
   expect(screen.getByRole('dialog', { name: '钱包' })).toBeTruthy()
   expect(screen.getByText('SPX-W-3R5WJNS00HT2')).toBeTruthy()
@@ -171,7 +196,7 @@ it('requires confirmation and keeps the amount and request ID when retrying', as
       }
     },
   })
-  render(<SprixWallet accountId="1000000001" close={() => {}} />)
+  render(<SprixWallet t={t} accountId="1000000001" close={() => {}} />)
   fireEvent.click(screen.getByRole('button', { name: '收益' }))
   fireEvent.click(await screen.findByRole('button', { name: '申请提现' }))
   const input = screen.getByRole<HTMLInputElement>('textbox', { name: '提现金额（元）' })
@@ -209,7 +234,7 @@ it('keeps earnings navigation available when withdrawal history fails to load', 
       withdrawals: entries,
     }
   } })
-  render(<SprixWallet accountId="1000000001" close={() => {}} />)
+  render(<SprixWallet t={t} accountId="1000000001" close={() => {}} />)
   fireEvent.click(screen.getByRole('button', { name: '收益' }))
   fireEvent.click(await screen.findByRole('button', { name: '提现记录' }))
   expect(await screen.findByRole('alert')).toBeTruthy()
@@ -237,7 +262,7 @@ it('resumes the saved withdrawal with its original amount and key even after the
     }
   })
   vi.stubGlobal('sprixTestMarket', { call })
-  render(<SprixWallet accountId="1000000001" close={() => {}} />)
+  render(<SprixWallet t={t} accountId="1000000001" close={() => {}} />)
   fireEvent.click(screen.getByRole('button', { name: '收益' }))
   fireEvent.click(await screen.findByRole('button', { name: '核对待确认的提现' }))
   expect(screen.getByRole('heading', { name: '核对原申请' })).toBeTruthy()
@@ -267,7 +292,7 @@ it.each([
     }
   })
   vi.stubGlobal('sprixTestMarket', { call })
-  render(<SprixWallet accountId="1000000001" close={() => {}} />)
+  render(<SprixWallet t={t} accountId="1000000001" close={() => {}} />)
   fireEvent.click(screen.getByRole('button', { name: '收益' }))
   fireEvent.click(await screen.findByRole('button', { name: '申请提现' }))
   fireEvent.change(screen.getByRole('textbox', { name: '提现金额（元）' }), { target: { value: '1.00' } })
@@ -295,7 +320,8 @@ it('requires both SMS verification and explicit consent before replacing a recei
   }
   const invoke = vi.fn(async (action: string, _input?: Record<string, string>) => response[action])
   const market = { call: invoke as <T>(action: string, input?: Record<string, string>) => Promise<T> }
-  render(<SprixReceivingAccount accountId={accountId} current={{ bound: true }} market={market} onClose={() => {}} onBound={onBound} />)
+  render(<SprixReceivingAccount t={t} accountId={accountId} current={{ bound: true }}
+    market={market} onClose={() => {}} onBound={onBound} />)
   fireEvent.click(await screen.findByRole('button', { name: '获取验证码' }))
   await screen.findByRole('button', { name: /秒后重发/ })
   expect(screen.queryByRole('textbox', { name: '支付宝账户' })).toBeNull()
@@ -309,7 +335,7 @@ it('requires both SMS verification and explicit consent before replacing a recei
   const confirm = screen.getByRole<HTMLButtonElement>('button', { name: '确认换绑' })
   expect(confirm.disabled).toBe(true)
   expect(onBound).not.toHaveBeenCalled()
-  fireEvent.click(screen.getByRole('checkbox', { name: '我已阅读并同意' }))
+  fireEvent.click(screen.getByRole('checkbox', { name: '我已阅读并同意', description: '查看云账户正式协议' }))
   fireEvent.click(confirm)
   await waitFor(() => expect(onBound).toHaveBeenCalledWith({ bound: true, accountMasked: 'b***' }))
   expect(invoke).toHaveBeenLastCalledWith('bindReceivingAccount', {
@@ -331,7 +357,8 @@ it('continues an unbound account after confirmed identity and the eligibility ag
   const invoke = vi.fn(async (action: string, _input?: Record<string, string>) => responses[action])
   const market = { call: invoke as <T>(action: string, input?: Record<string, string>) => Promise<T> }
   const onBound = vi.fn()
-  render(<SprixReceivingAccount accountId={accountId} current={{ bound: false }} market={market} onClose={() => {}} onBound={onBound} />)
+  render(<SprixReceivingAccount t={t} accountId={accountId} current={{ bound: false }}
+    market={market} onClose={() => {}} onBound={onBound} />)
   fireEvent.click(await screen.findByRole('button', { name: '开通接单资格' }))
   fireEvent.change(screen.getByRole('textbox', { name: '真实姓名' }), { target: { value: '测试用户' } })
   fireEvent.change(screen.getByRole('textbox', { name: '身份证号' }), { target: { value: '12345619990101002X' } })

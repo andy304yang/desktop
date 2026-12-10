@@ -1,10 +1,13 @@
 /** Chat-owned locale namespace and dictionaries. */
 
+import { sprixGuideEn, sprixGuideZh } from '@deepseek-ai/dsh-client-ui-primitives'
+
 /** Namespace for Chat target, node, statistics, and details copy. */
 export const NS = 'chat'
 
 /** Simplified Chinese dictionary and key-set source of truth. */
 export const zh = {
+  ...sprixGuideZh,
   'sprix.guide.startChat': '开始对话',
   'message.stepProcess.thinking': '正在分析请求',
   'message.stepProcess.read': '正在读取文件',
@@ -220,6 +223,7 @@ export type ChatKey = keyof typeof zh
 
 /** English dictionary, checked against the Chinese key set. */
 export const en = {
+  ...sprixGuideEn,
   'sprix.guide.startChat': 'Start chatting',
   'message.stepProcess.thinking': 'Analyzing the request',
   'message.stepProcess.read': 'Reading files',
@@ -432,6 +436,7 @@ export const en = {
 
 /** Japanese copy, checked against the English keys. */
 export const ja = {
+  ...sprixGuideEn,
   'sprix.guide.startChat': 'チャットを始める',
   'message.stepProcess.thinking': 'リクエストを分析中',
   'message.stepProcess.read': 'ファイルを読み取り中',
@@ -644,6 +649,7 @@ export const ja = {
 
 /** Spanish dictionary, checked against the English keys. */
 export const es = {
+  ...sprixGuideEn,
   'sprix.guide.startChat': 'Iniciar conversación',
   'message.stepProcess.thinking': 'Analizando la solicitud',
   'message.stepProcess.read': 'Leyendo archivos',
@@ -856,6 +862,7 @@ export const es = {
 
 /** French dictionary, checked against the English keys. */
 export const fr = {
+  ...sprixGuideEn,
   'sprix.guide.startChat': 'Commencer la conversation',
   'message.stepProcess.thinking': 'Analyser la demande',
   'message.stepProcess.read': 'Lecture de fichiers',
@@ -1068,6 +1075,7 @@ export const fr = {
 
 /** German dictionary, checked against the English keys. */
 export const de = {
+  ...sprixGuideEn,
   'sprix.guide.startChat': 'Unterhaltung beginnen',
   'message.stepProcess.thinking': 'Analyse der Anfrage',
   'message.stepProcess.read': 'Dateien lesen',
@@ -1280,6 +1288,7 @@ export const de = {
 
 /** Russian dictionary, checked against the English keys. */
 export const ru = {
+  ...sprixGuideEn,
   'sprix.guide.startChat': 'Начать разговор',
   'message.stepProcess.thinking': 'Анализ запроса',
   'message.stepProcess.read': 'Чтение файлов',
@@ -1492,6 +1501,7 @@ export const ru = {
 
 /** Portuguese dictionary, checked against the English keys. */
 export const pt = {
+  ...sprixGuideEn,
   'sprix.guide.startChat': 'Iniciar conversa',
   'message.stepProcess.thinking': 'Analisando a solicitação',
   'message.stepProcess.read': 'Lendo arquivos',

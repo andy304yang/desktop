@@ -20,6 +20,11 @@ function mount(attempt: AccountView['attempt'], copy: typeof en | typeof zh = en
   render(<SignInDialog {...props} />)
   return props
 }
+function waitingCopy() {
+  const dialog = screen.getByRole('dialog').cloneNode(true) as HTMLElement
+  dialog.querySelector('button[data-loading]')?.remove()
+  return `${dialog.textContent}\n`
+}
 it.each([en, zh])('offers account sign-in', async (copy) => {
   const props = mount(null, copy)
   await expect(`${screen.getByRole('dialog').textContent}\n`).toMatchFileSnapshot(`./expected/login-${copy === en ? 'en' : 'zh'}.txt`)
@@ -35,8 +40,10 @@ it.each([en, zh])('requires a user action after timeout', async (copy) => {
 })
 it.each([en, zh])('shows waiting actions and cancels before dismissing', async (copy) => {
   const props = mount({ id, phase: 'waiting-browser', authorizeUrl: 'https://platform.deepseek.com/dsh/authorize?state=example' }, copy)
-  expect(screen.getByRole('button', { name: copy.waiting }).hasAttribute('disabled')).toBe(true)
-  await expect(`${screen.getByRole('dialog').textContent}\n`).toMatchFileSnapshot(`./expected/login-waiting-${copy === en ? 'en' : 'zh'}.txt`)
+  const waiting = screen.getByRole('button', { name: copy.waiting })
+  expect(waiting.hasAttribute('disabled')).toBe(true)
+  expect(waiting.getAttribute('aria-busy')).toBe('true')
+  await expect(waitingCopy()).toMatchFileSnapshot(`./expected/login-waiting-${copy === en ? 'en' : 'zh'}.txt`)
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: copy.cancel })) })
   expect(props.cancel).toHaveBeenCalledExactlyOnceWith(id)
   expect(props.close).toHaveBeenCalledOnce()
@@ -105,7 +112,7 @@ it.each([en, zh])('shows a temporary copy failure without interrupting sign-in',
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: copy.copyLink })) })
     expect(screen.getByRole('dialog', { name: copy.browserTitle })).toBeTruthy()
     expect(screen.getByRole('button', { name: copy.copyFailed })).toBeTruthy()
-    await expect(`${screen.getByRole('dialog').textContent}\n`).toMatchFileSnapshot(`./expected/login-copy-failed-${copy === en ? 'en' : 'zh'}.txt`)
+    await expect(waitingCopy()).toMatchFileSnapshot(`./expected/login-copy-failed-${copy === en ? 'en' : 'zh'}.txt`)
     act(() => { vi.advanceTimersByTime(1000) })
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined })
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: copy.copyFailed })) })

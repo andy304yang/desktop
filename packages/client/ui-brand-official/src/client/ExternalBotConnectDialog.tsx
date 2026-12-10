@@ -1,34 +1,47 @@
-import { Button, Modal, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconCheckOutlineRegular, IconCopyOutlineRegular, Modal, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useEffect, useRef, useState } from 'react'
 import { callMarket, marketError } from './MarketBridge.ts'
+import { MarketIconButton, useMarketFocusHandoff } from './MarketWorkspace.tsx'
 import { externalBotHosts as hosts } from './external-bot-hosts.ts'
+import type { TaskFlowTranslate } from './locales.ts'
 import css from './MarketPages.module.css'
 
 type Host = typeof hosts[number]
 
-export function ExternalBotConnectDialog({ close }: { close: () => void }) {
-  const [host, setHost] = useState<Host>(hosts[0])
+export function ExternalBotConnectDialog({ close, initialHost = hosts[0].id, t }: {
+  t: TaskFlowTranslate
+  close: () => void
+  initialHost?: Host['id']
+}) {
+  const [host, setHost] = useState<Host>(() => hosts.find(item => item.id === initialHost) ?? hosts[0])
   const [instruction, setInstruction] = useState<string>()
   const [loadError, setLoadError] = useState('')
   const [attempt, retry] = useState(0)
+  const [retrying, setRetrying] = useState(false)
   const [copyStatus, setCopyStatus] = useState<'idle' | 'pending' | 'copied' | 'failed'>('idle')
   const [opening, setOpening] = useState(false)
   const [openFeedback, setOpenFeedback] = useState('')
   const interaction = useRef(0)
+  const retryButton = useRef<HTMLButtonElement>(null)
+  const openButton = useRef<HTMLButtonElement>(null)
+  const handoffFocus = useMarketFocusHandoff()
 
   useEffect(() => {
     let current = true
-    setLoadError('')
     void callMarket<string>('externalBotInstruction').then((value) => {
-      if (current) setInstruction(value)
-    }).catch((error) => { if (current) setLoadError(marketError(error)) })
+      if (!current) return
+      handoffFocus(retryButton.current, () => openButton.current)
+      setInstruction(value)
+      setLoadError('')
+    }).catch((error: unknown) => { if (current) setLoadError(marketError(error)) })
+      .finally(() => { if (current) setRetrying(false) })
     return () => { current = false }
-  }, [attempt])
+  }, [attempt, handoffFocus])
   useEffect(() => () => { interaction.current++ }, [])
   useEffect(() => {
     if (copyStatus !== 'copied') return
-    const timer = window.setTimeout(() => setCopyStatus('idle'), 1600)
-    return () => window.clearTimeout(timer)
+    const timer = window.setTimeout(() => { setCopyStatus('idle') }, 1600)
+    return () => { window.clearTimeout(timer) }
   }, [copyStatus])
 
   function select(next: Host) {
@@ -56,8 +69,7 @@ export function ExternalBotConnectDialog({ close }: { close: () => void }) {
       const result = await callMarket<'prefill-requested' | 'open-requested'>('openExternalBot', { host: host.id })
       if (current !== interaction.current) return
       setOpenFeedback(result === 'prefill-requested'
-        ? '请在 Codex 检查预填指令后自行发送。如未预填，可复制并手动粘贴。'
-        : '请在 ' + host.name + ' 的对话输入框粘贴指令，检查后自行发送。')
+        ? t('connect.prefilled') : t('connect.paste'))
     } catch (error) {
       if (current === interaction.current) setOpenFeedback(marketError(error))
     } finally {
@@ -65,33 +77,36 @@ export function ExternalBotConnectDialog({ close }: { close: () => void }) {
     }
   }
 
-  return <Modal open title="连接外部 Agent" closeLabel="关闭连接" onClose={close} className={css.connectModal ?? ''}
-    description="选择 Codex 或 WorkBuddy，在对应应用中发送连接指令。">
-    <fieldset aria-label="选择应用" className={css.connectHosts}>
+  const copyLabel = t(copyStatus === 'copied' ? 'connect.copied' : 'connect.copy')
+  const CopyIcon = copyStatus === 'copied' ? IconCheckOutlineRegular : IconCopyOutlineRegular
+  return <Modal open title={t('connect.title')} closeLabel={t('connect.close')} onClose={close}
+    className={css.connectModal ?? ''} contentClassName={css.connectDialogContent ?? ''}>
+    <fieldset aria-label={t('connect.chooseApp')} className={css.connectHosts}>
       {hosts.map(option => <label key={option.id} className={css.connectHost}>
         <input type="radio" name="sprix-external-host" checked={option === host}
-          data-modal-autofocus={option === hosts[0] ? '' : undefined}
-          onChange={() => select(option)} />
+          data-modal-autofocus={option.id === initialHost ? '' : undefined}
+          onChange={() => { select(option) }} />
         <img src={option.icon} alt="" width={22} height={22} draggable={false}/>
         {option.name}
       </label>)}
     </fieldset>
     {loadError ? <div>
-      <p role="alert" className={css.error}>{loadError}</p>
-      <Button type="button" variant="outline" onClick={() => retry(value => value + 1)}>重试</Button>
-    </div> : !instruction ? <p role="status">正在读取安装指令…</p> : <>
-      <section className={css.connectInstruction} aria-label={host.name + ' 连接指令'}>
-        <p>{instruction}</p>
-        <Button type="button" variant="outline" disabled={copyStatus === 'pending'} onClick={() => void copy()}>
-          {copyStatus === 'copied' ? '已复制' : '复制指令'}
-        </Button>
-        {copyStatus === 'failed' && <p role="status">复制失败，请手动选择并复制上方指令。</p>}
+      {retrying ? <p role="status">{t('connect.loading')}</p> : <p role="alert" className={css.error}>{loadError}</p>}
+      <Button ref={retryButton} variant="outline" loading={retrying} onClick={() => {
+        setRetrying(true)
+        retry(value => value + 1)
+      }}>{t('connect.retry')}</Button>
+    </div> : !instruction ? <p role="status">{t('connect.loading')}</p> : <>
+      <section className={css.connectInstruction} aria-label={t('connect.instructions', { host: host.name })}>
+        <p className={css.instructionText}>{instruction}</p>
+        <MarketIconButton label={copyLabel} icon={<CopyIcon aria-hidden="true" />}
+          loading={copyStatus === 'pending'} onClick={() => void copy()} />
+        {copyStatus === 'failed' && <p className={css.instructionError} role="status">{t('connect.copyFailed')}</p>}
       </section>
-      {openFeedback && <p role="status">{openFeedback}</p>}
+      <p className={css.connectNote} role="status">{openFeedback || t('connect.sendInstructions')}</p>
+      <div className={css.connectActions}>
+        <Button ref={openButton} variant="primary" loading={opening} onClick={() => void open()}>{t('connect.openApp', { host: host.name })}</Button>
+      </div>
     </>}
-    <p className={css.connectNote}>通过 MCP 连接。需完成 Sprix 账户授权或其他必要操作时，按对应应用或页面的现有指引完成。</p>
-    {instruction && !loadError && <div className={css.connectActions}>
-      <Button variant="primary" disabled={opening} onClick={() => void open()}>打开 {host.name}</Button>
-    </div>}
   </Modal>
 }

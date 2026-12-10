@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
-import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { SprixJobEligibility } from './SprixJobEligibility.tsx'
 import { sprixMarket } from './SprixWallet.tsx'
 import css from './SprixWallet.module.css'
@@ -25,8 +25,8 @@ function EligibilityCard({ session, open }: PropsRuntime<'conversation.input.doc
     if (!market || !running) return
     let active = true
     let timer: number
-    async function check() {
-      const value = await market!.call<PendingEligibility | null>('pendingChatEligibility', { sessionId }).catch(() => null)
+    const check = async () => {
+      const value = await market.call<PendingEligibility | null>('pendingChatEligibility', { sessionId }).catch(() => null)
       if (!active) return
       setPending(value)
       timer = window.setTimeout(() => { void check() }, 800)
@@ -40,7 +40,7 @@ function EligibilityCard({ session, open }: PropsRuntime<'conversation.input.doc
   </button>
 }
 
-function EligibilityTab({ sessionId, useTabInfo }: PropsRuntime<'sidebar.right.pane.tab'>) {
+function EligibilityTab({ sessionId, useTabInfo, t }: PropsRuntime<'sidebar.right.pane.tab'> & PropsLocale<'settings.account'>) {
   const { tab } = useTabInfo()
   const navigation = tab.navigation.params
   const market = sprixMarket()
@@ -48,7 +48,7 @@ function EligibilityTab({ sessionId, useTabInfo }: PropsRuntime<'sidebar.right.p
     return <p role="status">这次资格办理已结束。</p>
   }
   const { accountId, id } = navigation
-  return <SprixJobEligibility embedded key={id} accountId={accountId} market={market}
+  return <SprixJobEligibility t={t} embedded key={id} accountId={accountId} market={market}
     onClose={() => tab.actions.close()}
     onOpened={async () => {
       const resumed = await market.call<boolean | null>('resumeChatEligibility', { sessionId, id })
@@ -59,7 +59,7 @@ function EligibilityTab({ sessionId, useTabInfo }: PropsRuntime<'sidebar.right.p
 }
 
 export function installSprixChatEligibility(ctx: Context) {
-  ctx.inject(['sidebarRight', 'sidebarRightTabs'], scope => {
+  ctx.inject(['sidebarRight', 'sidebarRightTabs'], (scope) => {
     const tabs = new Map<string, PendingEligibility>()
     scope.effect(() => scope.sidebarRightTabs.register({
       id: tabKind, kind: tabKind, multiple: false, title: () => '开通接单资格', keepMounted: true,
@@ -70,7 +70,7 @@ export function installSprixChatEligibility(ctx: Context) {
       if (pending) void sprixMarket()?.call('cancelChatEligibility', { sessionId, id: pending.id }).catch(() => {})
     }))
     scope.slots.inject('sidebar.right.pane.tab', () => scope.slots.register({
-      name: 'sidebar.right.pane.tab', key: tabKind,
+      name: 'sidebar.right.pane.tab', key: tabKind, locale: 'settings.account',
     }, EligibilityTab))
     scope.slots.inject('conversation.input.dock', () => scope.slots.register({
       name: 'conversation.input.dock', id: tabKind,

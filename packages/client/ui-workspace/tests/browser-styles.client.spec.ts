@@ -53,14 +53,14 @@ describe('WorkspaceBrowser.module.css list', () => {
     expect(list?.get('overflow')).toBe('visible')
     expect(list?.get('overflow-y')).toBeUndefined()
     expect(list?.get('scrollbar-gutter')).toBeUndefined()
-    expect(list?.get('padding-bottom')).toBe('16px')
+    expect(list?.get('padding-bottom')).toBe('var(--dsw-space-16)')
     expect(listArea?.get('overflow')).toBe('visible')
     expect(expandedListArea?.get('display')).toBe('block')
     expect(expandedListArea?.get('overflow-x')).toBe('hidden')
     expect(expandedListArea?.get('overflow-y')).toBe('auto')
     expect(expandedListArea?.get('scrollbar-gutter')).toBe('stable')
-    expect(expandedListArea?.get('margin-left')).toBe('-4px')
-    expect(expandedListArea?.get('padding-left')).toBe('4px')
+    expect(expandedListArea?.get('margin-left')).toBe('calc(-1 * var(--dsw-space-4))')
+    expect(expandedListArea?.get('padding-left')).toBe('var(--dsw-space-4)')
     expect(expandedListArea?.get('margin-right')).toBe('calc(2px - var(--dsh-sidebar-inline-padding))')
     expect(expandedListArea?.get('padding-right'))
       .toBe('calc(var(--dsh-sidebar-inline-padding) - var(--dsh-scrollbar-width) - 2px)')
@@ -91,10 +91,10 @@ describe('WorkspaceBrowser.module.css list', () => {
   })
 
   it('keeps 2px between rows and 4px between workspace groups', () => {
-    expect(declarations('.flatList > * + *')?.get('margin-top')).toBe('2px')
-    expect(declarations(".searchTree > [role='treeitem'] + [role='treeitem']")?.get('margin-top')).toBe('2px')
-    expect(declarations('.groupSection > * + *')?.get('margin-top')).toBe('2px')
-    expect(declarations('.groupSection + .groupSection')?.get('margin-top')).toBe('4px')
+    expect(declarations('.flatList > * + *')?.get('margin-top')).toBe('var(--dsw-space-2)')
+    expect(declarations(".searchTree > [role='treeitem'] + [role='treeitem']")?.get('margin-top')).toBe('var(--dsw-space-2)')
+    expect(declarations('.groupSection > * + *')?.get('margin-top')).toBe('var(--dsw-space-2)')
+    expect(declarations('.groupSection + .groupSection')?.get('margin-top')).toBe('var(--dsw-space-4)')
   })
 
   it('draws drag targets as a leading chevron joined to the insertion line', () => {
@@ -132,13 +132,14 @@ describe('WorkspaceBrowser.module.css list', () => {
     expect(rowDeclarations('.sessionRow .title')?.get('margin')).toBe('0 6px 0 var(--dsh-sidebar-label-gap)')
     expect(rowDeclarations('.searchResultRow')?.get('min-height')).toBe('48px')
     expect(rowDeclarations('.searchResultTitle')?.get('margin')).toBe('0 var(--dsh-sidebar-label-gap)')
-    expect(rowDeclarations('.sessionRow.selected')?.get('background-color'))
-      .toBe('var(--dsw-alias-interactive-bg-hover)')
+    for (const selector of ['.sessionRow.selected', '.searchResultRow.selected']) {
+      expect(rowDeclarations(selector)?.get('background-color')).toBe('var(--dsw-alias-selection-bg)')
+    }
   })
 
   it('shares action spacing and inset backgrounds without moving the title column', () => {
     for (const selector of ['.projectRow', '.sessionRow']) {
-      expect(rowDeclarations(selector)?.get('padding')).toBe('0 8px')
+      expect(rowDeclarations(selector)?.get('padding')).toBe('0 var(--dsw-space-8)')
       expect(rowDeclarations(selector)?.get('background-clip')).toBe('padding-box')
       expect(rowDeclarations(selector)?.get('border-inline')).toBe('var(--dsh-sidebar-paint-inset) solid transparent')
     }
@@ -153,7 +154,7 @@ describe('WorkspaceBrowser.module.css list', () => {
     const button = rowDeclarations('.iconButton')
     expect(button?.get('width')).toBe('24px')
     expect(button?.get('height')).toBe('24px')
-    expect(button?.get('margin')).toBe('-4px')
+    expect(button?.get('margin')).toBe('calc(-1 * var(--dsw-space-4))')
     expect(button?.get('background')).toBe('transparent')
     expect(rowDeclarations('.iconButton::after')).toBeUndefined()
     expect(rowDeclarations('.iconButton:focus-visible')?.get('outline-offset')).toBe('-2px')
@@ -174,7 +175,7 @@ describe('WorkspaceBrowser.module.css list', () => {
     expect(header?.get('padding-inline')).toBe('calc(var(--dsh-sidebar-paint-inset) + 1px)')
     expect(header?.get('gap')).toBe('0')
     expect(declarations('.root:not(.rail) .sectionHeader:not(:has(.searchExpanded))')?.get('padding-right')).toBe('1px')
-    expect(declarations('.root:not(.rail) .sectionHeader:not(:has(.searchExpanded))')?.get('margin-right')).toBe('-4px')
+    expect(declarations('.root:not(.rail) .sectionHeader:not(:has(.searchExpanded))')?.get('margin-right')).toBe('calc(-1 * var(--dsw-space-4))')
     expect(declarations('.searchExpanded')?.get('width')).toBe('100%')
     expect(declarations('.searchExpanded')?.get('margin-inline')).toBe('0')
     expect(declarations('.searchExpanded .searchButton')?.get('height')).toBe('32px')

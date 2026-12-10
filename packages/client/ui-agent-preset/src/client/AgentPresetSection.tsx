@@ -100,7 +100,6 @@ export function AgentPresetSection({
     )
   return <section className={css.section}>
     <h2 className={css.title}>{t('nav')}</h2>
-    <p className={css.intro}>{t('sectionIntro')}</p>
     {state.error === null ? null : <p className={css.error} role="alert">{state.error}</p>}
     {([true, false] as const).map((builtIn) => {
       const rows = state.rows.filter(row => isBuiltInPreset(row) === builtIn
@@ -129,9 +128,7 @@ export function AgentPresetSection({
                     {row.broken === undefined ? null : <span className={css.brokenBadge}>
                       {t('brokenBadge')}<span className={css.brokenTip} aria-hidden="true">{row.broken}</span>
                     </span>}
-                    <Tag tone={row.isDefault ? 'solid' : 'outline'}>
-                      {row.isDefault ? t('inUse') : t(builtIn ? 'builtInGroup' : 'customGroup')}
-                    </Tag>
+                    {row.isDefault && <Tag tone="solid">{t('inUse')}</Tag>}
                   </span>
                   <code className={css.cardId} title={row.id}>{row.id}</code>
                 </span>

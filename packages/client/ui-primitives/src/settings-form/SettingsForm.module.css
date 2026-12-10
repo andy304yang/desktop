@@ -7,7 +7,7 @@
 
 .readOnly,
 .unavailable {
-  margin: 0 0 12px;
+  margin: 0 0 var(--dsw-space-12);
   font-size: 12px;
   line-height: 1.5;
   color: var(--dsw-alias-label-tertiary);
@@ -16,8 +16,8 @@
 .footer {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding-top: 16px;
+  gap: var(--dsw-space-8);
+  padding-top: var(--dsw-space-16);
 }
 
 .failed {

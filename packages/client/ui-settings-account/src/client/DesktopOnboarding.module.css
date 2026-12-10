@@ -57,7 +57,7 @@
 }
 
 .heroDescription {
-  margin: 24px 0 0;
+  margin: var(--dsw-space-24) 0 0;
   font-size: 16px;
   line-height: 28px;
   font-weight: 300;
@@ -113,7 +113,7 @@
 
 .creditIllustration { width: 100%; height: auto; aspect-ratio: 594 / 509; object-fit: contain; }
 .credit .copy { max-width: 400px; }
-.creditActions { display: flex; gap: 24px; margin-top: 60px; }
+.creditActions { display: flex; gap: var(--dsw-space-24); margin-top: 60px; }
 .creditActions > button { flex: 1; max-width: 160px; }
 .creditActions .laterAction { background: var(--dsw-alias-onboarding-secondary-fill); }
 @media (hover: hover) {
@@ -127,7 +127,7 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 48px;
+  gap: var(--dsw-space-48);
   top: calc(50% - 188.5px);
   transform: translateX(-50%);
 }
@@ -137,8 +137,8 @@
 .purpose .copy, .process .copy { text-align: center; }
 .purpose .copy h1, .process .copy h1 { font-size: 28px; line-height: 39px; }
 .purpose .brand { line-height: 0; }
-.subtitle { margin: 16px 0 0; font-size: 16px; line-height: 22px; font-weight: 300; color: var(--dsw-alias-label-tertiary); }
-.purposeCards, .processCards { display: grid; width: 100%; gap: 16px; align-items: stretch; }
+.subtitle { margin: var(--dsw-space-16) 0 0; font-size: 16px; line-height: 22px; font-weight: 300; color: var(--dsw-alias-label-tertiary); }
+.purposeCards, .processCards { display: grid; width: 100%; gap: var(--dsw-space-16); align-items: stretch; }
 .purposeCards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 17px; }
 .processCards { grid-template-columns: repeat(3, minmax(0, 1fr)); min-height: 225px; padding-block: 1.5px; box-sizing: border-box; }
 
@@ -176,7 +176,7 @@
 }
 .card::before { border: 0.5px solid var(--dsw-alias-border-l2); }
 .card::after {
-  padding: 2px;
+  padding: var(--dsw-space-2);
   background: conic-gradient(from var(--dsh-onboarding-border-angle), var(--card-border-stops));
   mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
   mask-composite: exclude;
@@ -209,7 +209,7 @@
 }
 .card:focus-visible, html:not([data-input-modality='pointer']) .card:has(:focus-visible) { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 5px; }
 .card[aria-disabled='true'] { cursor: wait; }
-.cardTop { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; height: 40px; margin-bottom: 12px; }
+.cardTop { display: flex; align-items: center; justify-content: space-between; gap: var(--dsw-space-12); width: 100%; height: 40px; margin-bottom: var(--dsw-space-12); }
 .cardCheckbox { position: static; }
 .card .cardCheckbox input:focus-visible, .card .cardCheckbox input:focus-visible + span { outline: none; }
 .cardCheckbox::after { content: ''; position: absolute; inset: 0; z-index: 1; cursor: pointer; }
@@ -226,8 +226,8 @@
   to { opacity: 1; transform: scale(1); }
 }
 .cardTitle { font-size: 20px; line-height: 28px; font-weight: 400; }
-.cardDescription { margin-top: 8px; font-size: 15px; line-height: 21px; font-weight: 300; color: var(--dsw-alias-label-tertiary); }
-.processIcon { display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; margin-bottom: 12px; }
+.cardDescription { margin-top: var(--dsw-space-8); font-size: 15px; line-height: 21px; font-weight: 300; color: var(--dsw-alias-label-tertiary); }
+.processIcon { display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; margin-bottom: var(--dsw-space-12); }
 .primaryAction { position: absolute; top: 100%; width: 100%; min-height: 44px; display: flex; justify-content: center; margin-top: 100px; }
 .primaryAction > button { width: min(240px, 100%); }
 .primaryAction > button[aria-disabled='true'] { cursor: wait; }
@@ -244,22 +244,22 @@
 }
 
 .navigation button { pointer-events: auto; }
-.navigation button { display: flex; align-items: center; gap: 20px; padding: 0; border: 0; background: transparent; color: var(--dsw-alias-label-tertiary); font: inherit; font-size: 16px; font-weight: 300; line-height: 32px; cursor: pointer; }
+.navigation button { display: flex; align-items: center; gap: var(--dsw-space-20); padding: 0; border: 0; background: transparent; color: var(--dsw-alias-label-tertiary); font: inherit; font-size: 16px; font-weight: 300; line-height: 32px; cursor: pointer; }
 .navigation button:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 5px; }
 @media (hover: hover) {
   .navigation button:hover:not(:disabled) { color: var(--dsw-alias-label-primary); }
 }
 .backIcon { width: 17px; height: 14px; flex: none; background: currentColor; mask-size: contain; mask-repeat: no-repeat; mask-position: center; }
 .status { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); font-size: 14px; line-height: 22px; }
-.confirmation { padding: 22px 24px 0; color: var(--dsw-alias-label-primary); }
-.confirmationHeading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+.confirmation { padding: 22px var(--dsw-space-24) 0; color: var(--dsw-alias-label-primary); }
+.confirmationHeading { display: flex; align-items: center; justify-content: space-between; gap: var(--dsw-space-8); margin-bottom: var(--dsw-space-12); }
 .confirmation h2 { margin: 0; font-size: 16px; line-height: 24px; font-weight: 500; }
 .confirmationClose { display: flex; align-items: center; justify-content: center; flex: none; width: 28px; height: 28px; border: 0; border-radius: 28px; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; }
 @media (hover: hover) {
   .confirmationClose:hover { background: var(--dsw-alias-interactive-bg-hover); }
 }
 .confirmation p { margin: 0; font-size: 14px; line-height: 22px; }
-.confirmationActions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+.confirmationActions { display: flex; justify-content: flex-end; gap: var(--dsw-space-8); margin-top: var(--dsw-space-20); }
 .dialogButton { border-radius: 12px; font-family: var(--dsw-font-family); font-weight: 500; }
 .dialogButton:first-child { font-weight: 400; }
 
@@ -268,15 +268,15 @@
 
   .purpose .copy h1, .process .copy h1 { font-size: 28px; line-height: 39px; }
 
-  .subtitle { margin-top: 16px; line-height: 21px; }
+  .subtitle { margin-top: var(--dsw-space-16); line-height: 21px; }
 
   .card { padding: 24.5px 32.5px 32.5px; min-height: 187px; }
 
   .processCards { min-height: 0; padding-block: 0; }
 
-  .primaryAction { margin-top: 40px; }
+  .primaryAction { margin-top: var(--dsw-space-40); }
 
-  .creditActions { margin-top: 32px; }
+  .creditActions { margin-top: var(--dsw-space-32); }
 }
 
 @media (max-width: 1200px) {
@@ -312,7 +312,7 @@
 .page .action {
   height: 44px;
   border-radius: 12px;
-  padding: 0 24px;
+  padding: 0 var(--dsw-space-24);
   font-family: var(--dsw-font-family);
   font-size: 14px;
   font-weight: 500;

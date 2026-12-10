@@ -68,7 +68,7 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 4px;
+  gap: var(--dsw-space-4);
   height: var(--workspace-toolbar-height);
   padding-left: var(--dsh-sidebar-row-padding);
   margin-bottom: var(--workspace-toolbar-gap);
@@ -86,7 +86,7 @@
 }
 
 .root:not(.rail) .sectionHeader:not(:has(.searchExpanded)) {
-  margin-right: -4px;
+  margin-right: calc(-1 * var(--dsw-space-4));
   padding-right: 1px;
 }
 
@@ -111,7 +111,7 @@
 
 .sectionLabelHidden {
   max-width: 0;
-  margin-right: -4px;
+  margin-right: calc(-1 * var(--dsw-space-4));
   opacity: 0;
   transform: translateX(-4px);
   visibility: hidden;
@@ -141,7 +141,7 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--dsw-space-4);
   max-width: 60px;
   opacity: 1;
   overflow: hidden;
@@ -201,7 +201,7 @@
   width: 100%;
   height: 32px;
   margin-inline: 0;
-  padding: 0 4px 0 0;
+  padding: 0 var(--dsw-space-4) 0 0;
   border: 0.5px solid var(--dsw-alias-border-l4);
   border-radius: var(--dsw-radius-md);
   background: transparent;
@@ -254,7 +254,7 @@
 }
 
 .searchExpanded .searchInput {
-  margin-left: -2px;
+  margin-left: calc(-1 * var(--dsw-space-2));
   opacity: 1;
   pointer-events: auto;
 }
@@ -291,7 +291,7 @@
 .rail .sectionHeader {
   gap: 0;
   padding-left: 0;
-  margin-bottom: 12px;
+  margin-bottom: var(--dsw-space-12);
   justify-content: flex-start;
 }
 
@@ -311,7 +311,7 @@
   width: 36px;
   height: 36px;
   padding: 0;
-  margin: 0 0 12px;
+  margin: 0 0 var(--dsw-space-12);
   gap: 0;
   /* The collapsed search frame clips its button's hover, so it must carry the
      rail's 12px rounding itself. */
@@ -349,9 +349,9 @@
    sidebar's inline padding. */
 .root:not(.rail) .listArea {
   display: block;
-  margin-left: -4px;
+  margin-left: calc(-1 * var(--dsw-space-4));
   margin-right: calc(2px - var(--dsh-sidebar-inline-padding));
-  padding-left: 4px;
+  padding-left: var(--dsw-space-4);
   padding-right: calc(var(--dsh-sidebar-inline-padding) - var(--dsh-scrollbar-width) - 2px);
   overflow-x: hidden;
   overflow-y: auto;
@@ -390,17 +390,17 @@
   min-height: 0;
   overflow: visible;
   /* Clears the shell's bottom fade at the end of the list. */
-  padding-bottom: 16px;
+  padding-bottom: var(--dsw-space-16);
 }
 
 .flatList > * + *,
 .searchTree > [role='treeitem'] + [role='treeitem'],
 .groupSection > * + * {
-  margin-top: 2px;
+  margin-top: var(--dsw-space-2);
 }
 
 .searchStatus {
-  padding: 10px 12px;
+  padding: 10px var(--dsw-space-12);
   font-size: 12px;
   line-height: 18px;
   color: var(--dsw-alias-label-tertiary);
@@ -433,7 +433,7 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--dsw-space-6);
 }
 
 .skeletonDot,
@@ -465,11 +465,11 @@
 }
 
 .groupSection + .groupSection {
-  margin-top: 4px;
+  margin-top: var(--dsw-space-4);
 }
 
 .pinnedSectionLabel {
-  padding: 7px 10px 4px;
+  padding: 7px 10px var(--dsw-space-4);
   font-size: 12px;
   color: var(--dsw-alias-label-secondary);
 }
@@ -477,9 +477,9 @@
 .projectsToggle {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--dsw-space-6);
   width: 100%;
-  padding: 7px 10px 4px;
+  padding: 7px 10px var(--dsw-space-4);
   border: 0;
   background: transparent;
   color: var(--dsw-alias-label-secondary);
@@ -499,7 +499,7 @@
 
 .projectsHeader .projectAdd {
   flex: none;
-  margin-inline-end: 4px;
+  margin-inline-end: var(--dsw-space-4);
   opacity: 0;
   pointer-events: none;
 }
@@ -585,7 +585,7 @@
 .sessionOverflowButton:has(> [role='img']) {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--dsw-space-6);
 }
 
 @media (hover: hover) {
@@ -596,7 +596,7 @@
 }
 
 .empty {
-  padding: 16px 12px;
+  padding: var(--dsw-space-16) var(--dsw-space-12);
   color: var(--dsw-alias-label-tertiary);
   font-size: 13px;
 }
@@ -605,16 +605,16 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: var(--dsw-space-8);
   margin-top: 80px;
-  padding: 0 12px;
+  padding: 0 var(--dsw-space-12);
   color: var(--dsw-alias-label-tertiary);
   font-size: 13px;
   line-height: 20px;
 }
 
 .emptyState > svg {
-  margin-bottom: 4px;
+  margin-bottom: var(--dsw-space-4);
   color: var(--dsw-alias-label-caption);
 }
 
@@ -649,7 +649,7 @@
 }
 
 .renameError {
-  margin-top: 8px;
+  margin-top: var(--dsw-space-8);
   font-size: 12px;
   line-height: 18px;
   color: var(--dsw-alias-state-error-primary);
@@ -658,7 +658,7 @@
 .projectFolder {
   display: grid;
   justify-items: start;
-  gap: 8px;
+  gap: var(--dsw-space-8);
   margin-top: 14px;
   overflow-wrap: anywhere;
 }
@@ -684,7 +684,7 @@
 
 /* The stop-and-archive dialog's list of work that will be stopped. */
 .archiveActivity {
-  margin: 0 0 8px;
+  margin: 0 0 var(--dsw-space-8);
   padding-left: 18px;
   font-size: 13px;
   line-height: 20px;

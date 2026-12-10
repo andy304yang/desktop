@@ -7,9 +7,9 @@
    mid-slide. */
 
 .root {
-  --dsh-sidebar-inline-padding: 8px;
-  --dsh-sidebar-row-padding: 12px;
-  --dsh-sidebar-label-gap: 6px;
+  --dsh-sidebar-inline-padding: var(--dsw-space-8);
+  --dsh-sidebar-row-padding: var(--dsw-inset-row);
+  --dsh-sidebar-label-gap: var(--dsw-space-6);
   --dsh-sidebar-paint-inset: 3px;
   display: flex;
   flex-direction: column;
@@ -39,7 +39,7 @@
    rail (10px side padding), 12px vertical rhythm, 18px from the rail top to
    the whale's box (24px to the 24-wide whale glyph itself). */
 .root.collapsed {
-  padding: 18px 10px 6px;
+  padding: 18px 10px var(--dsw-space-6);
 }
 
 /* The brand stays in the sidebar; fixed caption controls survive zero-width collapse. */
@@ -62,7 +62,7 @@
 }
 
 :global([data-windows-titlebar]) .root:not(.collapsed) .brand {
-  padding-left: 8px;
+  padding-left: var(--dsw-space-8);
 }
 
 :global([data-windows-titlebar]) .brandIdentity {
@@ -82,7 +82,7 @@
 }
 
 :global([data-windows-titlebar]) .root:not(.collapsed) .newSessionRow {
-  margin-top: 6px;
+  margin-top: var(--dsw-space-6);
 }
 
 :global([data-windows-titlebar]) .collapsed .panelList,
@@ -200,7 +200,7 @@
   /* The 2px foot centres the 28px toggle at y 25, level with the collapsed
      seat (ui-layout .leadingSeat, top 11) and the conversation title row, so
      collapse/expand never shifts it vertically. */
-  padding: 0 12px 2px;
+  padding: 0 var(--dsw-space-12) var(--dsw-space-2);
 }
 
 :global(html[data-platform='darwin']:not([data-fullscreen])) .root:not(.collapsed) > .topStrip > .toggle {
@@ -217,7 +217,7 @@
    tucks 12px back under it, still clear of the toggle (28px control centered
    in the strip ends at y 40). */
 .topStrip + .logoRow {
-  margin-top: -12px;
+  margin-top: calc(-1 * var(--dsw-space-12));
 }
 
 /* Logo row: 8px vertical and leading padding, with no trailing padding or
@@ -238,9 +238,9 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
+  gap: var(--dsw-space-8);
   height: 60px;
-  padding: 8px 0 8px 8px;
+  padding: var(--dsw-space-8) 0 var(--dsw-space-8) var(--dsw-space-8);
   margin-bottom: 0;
   box-sizing: border-box;
   overflow: hidden;
@@ -249,7 +249,7 @@
 .collapsed .logoRow {
   height: 36px;
   padding: 0;
-  margin-bottom: 12px;
+  margin-bottom: var(--dsw-space-12);
   justify-content: flex-start;
   /* The settled rail's 36px toggle is wider than this 35px row; the base row's clip would cut
      the control's right edge, so the rail stops clipping once the slide has settled. */
@@ -299,7 +299,7 @@
 .brandName {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--dsw-space-6);
   min-width: 0;
   height: 24px;
   font-size: 18px;
@@ -425,7 +425,7 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--dsw-space-6);
   margin: 0 calc(var(--dsh-sidebar-paint-inset) + 1px);
 }
 
@@ -441,7 +441,7 @@
   justify-content: center;
   gap: 0;
   height: 38px;
-  padding: 8px 12px;
+  padding: var(--dsw-space-8) var(--dsw-space-12);
   margin: 0;
   box-sizing: border-box;
   border: 0.5px solid var(--dsw-alias-border-l3);
@@ -478,8 +478,8 @@
 .collapsed .newSessionRow {
   flex-direction: column;
   align-items: flex-start;
-  gap: 4px;
-  margin: 0 0 12px;
+  gap: var(--dsw-space-4);
+  margin: 0 0 var(--dsw-space-12);
 }
 
 .collapsed .newSession {
@@ -532,7 +532,7 @@
     mask-image: linear-gradient(to right, black calc(100% - 16px), transparent);
   }
 }
-.newSessionContent { display: flex; width: 100cqw; align-items: center; justify-content: center; gap: 6px; }
+.newSessionContent { display: flex; width: 100cqw; align-items: center; justify-content: center; gap: var(--dsw-space-6); }
 .newSessionContent > svg { flex: none; }
 
 .newSessionShortcut {
@@ -554,7 +554,7 @@
 }
 
 .scrollRegion {
-  margin-top: 4px;
+  margin-top: var(--dsw-space-4);
   position: relative;
   flex: 1;
   min-height: 0;
@@ -577,7 +577,7 @@
   grid-template-columns: 4px minmax(0, 1fr) calc(var(--dsh-sidebar-inline-padding) - 2px);
   grid-template-rows: 8px max-content 2px max-content;
   align-content: start;
-  margin-left: -4px;
+  margin-left: calc(-1 * var(--dsw-space-4));
   margin-right: calc(2px - var(--dsh-sidebar-inline-padding));
   overflow-x: hidden;
   overflow-y: auto;
@@ -663,11 +663,11 @@
 }
 
 .root:has(:global([data-sprix-sidebar-brand])) .panelEntryActive {
-  background-color: var(--dsw-specific-sidebar-nav-item-active);
+  background-color: var(--dsw-alias-selection-bg);
 }
 @media (hover: hover) {
   .root:has(:global([data-sprix-sidebar-brand])) .panelEntryActive:hover {
-    background-color: var(--dsw-specific-sidebar-nav-item-active);
+    background-color: var(--dsw-alias-selection-bg);
   }
 }
 
@@ -708,8 +708,8 @@
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  margin-bottom: 8px;
+  gap: var(--dsw-space-2);
+  margin-bottom: var(--dsw-space-8);
 }
 
 /* Panel entries use a 3px paint inset, the New Session bar's 12px radius,
@@ -775,8 +775,8 @@
 }
 
 .collapsed .panelList {
-  gap: 12px;
-  margin-bottom: 12px;
+  gap: var(--dsw-space-12);
+  margin-bottom: var(--dsw-space-12);
 }
 
 .collapsed .panelEntry {

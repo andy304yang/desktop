@@ -1,17 +1,17 @@
 .card {
   display: grid;
-  gap: 16px;
-  padding: 16px;
+  gap: var(--dsw-space-16);
+  padding: var(--dsw-space-16);
   min-inline-size: 0;
   border-radius: var(--dsw-radius-xl);
   background: var(--dsw-alias-bg-module-platform);
 }
 .card h3 {
-  margin: 4px 0 6px;
+  margin: var(--dsw-space-4) 0 var(--dsw-space-6);
   font-size: 16px;
   font-weight: 500;
   line-height: 24px;
 }
 .card p { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 14px; line-height: 22px; }
 .card .progress { font-size: 12px; line-height: 18px; font-variant-numeric: tabular-nums; }
-.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.actions { display: flex; flex-wrap: wrap; gap: var(--dsw-space-8); }

@@ -11,7 +11,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: max(24px, var(--dsh-frame-overlay-top, 24px)) 24px;
+  padding: max(var(--dsw-inset-panel), var(--dsh-frame-overlay-top, 0px)) var(--dsw-inset-panel);
 }
 
 /* Only paint excludes the native caption; the root still blocks background clicks. */
@@ -36,9 +36,9 @@
   z-index: 1;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: var(--dsw-space-20);
   width: min(380px, 100%);
-  padding: 0 0 24px;
+  padding: 0 0 var(--dsw-inset-panel);
   overflow: hidden;
   border: 0;
   border-radius: var(--dsw-radius-panel);
@@ -72,22 +72,20 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 22px 14px 12px 24px;
+  gap: var(--dsw-gap-actions);
+  padding: 22px 14px var(--dsw-space-12) var(--dsw-inset-panel);
 }
 
 .title {
   margin: 0;
-  font-size: 16px;
-  line-height: 24px;
-  font-weight: 500; /* figma wt510, rendered 500 */
+  font: var(--dsw-font-base-strong-16);
   color: var(--dsw-alias-label-primary);
 }
 
 .warning .title {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: var(--dsw-space-8);
 }
 
 .warningIcon {
@@ -123,10 +121,8 @@
 /* Description and body share the 332px content column (24px side pads). */
 .description {
   margin: 0;
-  padding: 0 24px;
-  font-size: 14px;
-  line-height: 22px;
-  font-weight: 400;
+  padding: 0 var(--dsw-inset-panel);
+  font: var(--dsw-font-s-14);
   color: var(--dsw-alias-label-primary);
 }
 
@@ -134,14 +130,14 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  margin-top: 20px;
-  padding: 0 24px;
+  margin-top: var(--dsw-space-20);
+  padding: 0 var(--dsw-inset-panel);
 }
 
 .footer {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
-  padding: 0 24px;
+  gap: var(--dsw-space-8);
+  padding: 0 var(--dsw-inset-panel);
 }

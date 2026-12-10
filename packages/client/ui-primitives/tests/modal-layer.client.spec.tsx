@@ -165,6 +165,34 @@ it.each([
   expect(document.activeElement).toBe(reference)
 })
 
+it('keeps Tab and Shift+Tab inside a dialog after focus moves to a status', () => {
+  render(<Modal open title="Connection" closeLabel="Close connection" onClose={() => {}}>
+    <p role="status" tabIndex={-1}>Connected</p>
+    <button tabIndex={-1}>Skipped control</button>
+    <button>Done</button>
+  </Modal>)
+  const status = screen.getByRole('status')
+  status.focus()
+  expect(fireEvent.keyDown(status, { key: 'Tab' })).toBe(false)
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Close connection' }))
+  status.focus()
+  expect(fireEvent.keyDown(status, { key: 'Tab', shiftKey: true })).toBe(false)
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Done' }))
+})
+
+it.each([true, false])('uses the selected radio as the final Tab stop (first selected: %s)', (firstSelected) => {
+  render(<Modal open title="Connection" closeLabel="Close connection" onClose={() => {}}>
+    <label><input type="radio" name="host" defaultChecked={firstSelected} />Codex</label>
+    <label><input type="radio" name="host" defaultChecked={!firstSelected} />WorkBuddy</label>
+  </Modal>)
+  const close = screen.getByRole('button', { name: 'Close connection' })
+  const selected = screen.getByRole('radio', { name: firstSelected ? 'Codex' : 'WorkBuddy' })
+  expect(fireEvent.keyDown(close, { key: 'Tab', shiftKey: true })).toBe(false)
+  expect(document.activeElement).toBe(selected)
+  expect(fireEvent.keyDown(selected, { key: 'Tab' })).toBe(false)
+  expect(document.activeElement).toBe(close)
+})
+
 it('keeps focus in a headless empty dialog and leaves portaled menu traversal to its owner', () => {
   render(<Modal open headless title="Empty" onClose={() => {}} />)
   const dialog = screen.getByRole('dialog')

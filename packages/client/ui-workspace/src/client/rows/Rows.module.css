@@ -7,7 +7,7 @@
   border-inline: var(--dsh-sidebar-paint-inset) solid transparent;
   background-clip: padding-box;
   box-sizing: border-box;
-  padding: 0 8px;
+  padding: 0 var(--dsw-space-8);
   padding-inline-start: calc(var(--dsh-sidebar-row-padding) - var(--dsh-sidebar-paint-inset) + var(--dsh-workspace-indent, 0px));
   cursor: pointer;
   -webkit-user-select: none;
@@ -22,7 +22,7 @@
 }
 
 .sessionRow.selected {
-  background-color: var(--dsw-alias-interactive-bg-hover);
+  background-color: var(--dsw-alias-selection-bg);
 }
 
 .dragPreview {
@@ -54,7 +54,7 @@
 }
 
 .searchResultRow.selected {
-  background-color: var(--dsw-alias-interactive-bg-hover);
+  background-color: var(--dsw-alias-selection-bg);
 }
 
 .searchResultHeading {
@@ -77,7 +77,7 @@
 .searchResultMeta {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--dsw-space-6);
   min-width: 0;
   margin-left: calc(16px + var(--dsh-sidebar-label-gap));
 }
@@ -175,7 +175,7 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--dsw-space-2);
 }
 
 .title {
@@ -191,7 +191,7 @@
   min-width: 0;
   font-size: 14px;
   line-height: 20px;
-  padding: 0 2px;
+  padding: 0 var(--dsw-space-2);
   border: 0.5px solid var(--dsw-alias-border-l4);
   border-radius: var(--dsw-radius-sm);
   background: var(--dsw-alias-button-elevated-fill);
@@ -250,7 +250,7 @@
   height: 20px;
   align-items: center;
   justify-content: center;
-  margin-left: 6px;
+  margin-left: var(--dsw-space-6);
   color: var(--dsw-alias-label-caption);
 }
 
@@ -302,7 +302,7 @@
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--dsw-space-6);
   color: var(--dsw-alias-label-tertiary);
 }
 
@@ -361,7 +361,7 @@
 /* An open row menu pins the hover affordances (figma: the row keeps its
    hover fill while its dropdown is up). */
 .projectRow.menuOpen,
-.sessionRow.menuOpen {
+.sessionRow.menuOpen:not(.selected) {
   background-color: var(--dsw-alias-interactive-bg-hover);
 }
 
@@ -411,7 +411,7 @@
 .hoverContent {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--dsw-space-8);
 }
 
 .hoverTitle {
@@ -437,7 +437,7 @@
 .hoverStatus {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--dsw-space-8);
   font-size: 12px;
   line-height: 20px;
   color: var(--dsw-alias-hovercard-label-tertiary);
@@ -446,7 +446,7 @@
 /* Archive glyph rides the status row's text color; slight inset aligns it with the 6px status dots. */
 .hoverArchived svg {
   flex-shrink: 0;
-  margin: 0 -4px;
+  margin: 0 calc(-1 * var(--dsw-space-4));
 }
 
 /* Compensated margins keep the 24px target on the compact icon's center. */
@@ -457,7 +457,7 @@
   justify-content: center;
   width: 24px;
   height: 24px;
-  margin: -4px;
+  margin: calc(-1 * var(--dsw-space-4));
   border: none;
   border-radius: var(--dsw-radius-xs);
   padding: 0;
@@ -494,5 +494,6 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
+  corner-shape: round;
   background: var(--dsw-alias-state-business-primary);
 }

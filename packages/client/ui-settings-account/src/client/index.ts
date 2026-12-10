@@ -317,7 +317,7 @@ export function apply(ctx: Context): void {
   }, AccountMenu)))
   if (sprixMarket()) {
     ctx.slots.inject('settings.section', () => ctx.slots.register({
-      name: 'settings.section', id: 'account', order: -10, label: () => '账户',
+      name: 'settings.section', id: 'account', order: -10, locale: 'settings.account', label: () => '账户',
     }, SprixAccountSection))
     return
   }

@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { Button, Checkbox, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { sprixMarket } from './SprixWallet.tsx'
 import { SprixJobEligibility, type JobEligibility } from './SprixJobEligibility.tsx'
+import type { AccountTranslate } from './locales.ts'
 import css from './SprixWallet.module.css'
 
 export type ReceivingAccount = { bound: boolean; accountMasked?: string }
@@ -14,7 +15,8 @@ type Verification = {
 }
 type Agreement = { agreementId: string; title?: string; url: string }
 
-export function SprixReceivingAccount({ accountId, current, market, onClose, onBound }: {
+export function SprixReceivingAccount({ accountId, current, market, onClose, onBound, t }: {
+  t: AccountTranslate
   accountId: string
   current: ReceivingAccount
   market: NonNullable<ReturnType<typeof sprixMarket>>
@@ -33,6 +35,7 @@ export function SprixReceivingAccount({ accountId, current, market, onClose, onB
   const [verification, setVerification] = useState<Verification>()
   const [agreement, setAgreement] = useState<Agreement>()
   const [agreed, setAgreed] = useState(false)
+  const agreementLabelId = useId()
   const verificationId = verification?.verificationId
   const waitingForPhone = current.bound && !phoneToken
   const title = current.bound ? '换绑提现账户' : '绑定提现账户'
@@ -87,7 +90,7 @@ export function SprixReceivingAccount({ accountId, current, market, onClose, onB
     return () => window.clearInterval(timer)
   }, [resendAt])
 
-  if (openingEligibility) return <SprixJobEligibility accountId={accountId} market={market}
+  if (openingEligibility) return <SprixJobEligibility t={t} accountId={accountId} market={market}
     onClose={onClose} onOpened={(next) => {
       setEligibility(next)
       setOpeningEligibility(false)
@@ -101,8 +104,8 @@ export function SprixReceivingAccount({ accountId, current, market, onClose, onB
       })}>重试资格校验</Button>
       : <p role="status">正在核对接单资格…</p>
       : !eligibility.open ? <>
-        <h3>请先开通接单资格</h3>
-        <p>绑定提现账户前，需要先完成 Sprix AI 接单资格开通和身份核验。</p>
+        <h3>{t('sprixEligibilityClosed')}</h3>
+        <p>{t('sprixEligibilityNeedsIdentity')}</p>
         <div className={css.walletActions}>
           <Button variant="outline" onClick={onClose}>取消</Button>
           {!current.bound && <Button variant="primary" onClick={() => setOpeningEligibility(true)}>开通接单资格</Button>}
@@ -141,16 +144,16 @@ export function SprixReceivingAccount({ accountId, current, market, onClose, onB
           {verification?.status === 'PENDING' && <>
             {verification.qrCodeDataUri && /^data:image\/(?:png|jpeg|svg\+xml);base64,[\w+/=]+$/i.test(verification.qrCodeDataUri) &&
               <img width={180} height={180} alt="支付宝收款账户核验二维码" src={verification.qrCodeDataUri} />}
-            <p role="status">请使用填写的支付宝账户扫码，页面会自动核对结果。</p>
+            <p role="status">{t('sprixVerifyReceivingAccount')}</p>
           </>}
-          {verification?.status === 'EXPIRED' && <p role="status">二维码已过期，请重新生成。</p>}
+          {verification?.status === 'EXPIRED' && <p role="status">{t('sprixVerificationExpired')}</p>}
           {verification?.status === 'FAILED' && <p role="alert">{verification.message || '支付宝账户核验未通过。'}</p>}
         </>}
         {verification?.status === 'PASSED' && <>
           <p role="status">支付宝核验已通过{verification.accountMasked && ' · ' + verification.accountMasked}</p>
           {agreement && <>
-            <p><a href={agreement.url} target="_blank" rel="noreferrer">{agreement.title || '查看云账户正式协议'}</a></p>
-            <Checkbox label="我已阅读并同意" checked={agreed} onChange={setAgreed} />
+            <p id={agreementLabelId}><a href={agreement.url} target="_blank" rel="noreferrer">{agreement.title || '查看云账户正式协议'}</a></p>
+            <Checkbox label="我已阅读并同意" aria-describedby={agreementLabelId} checked={agreed} onChange={setAgreed} />
           </>}
           <div className={css.walletActions}>
             <Button variant="outline" disabled={busy} onClick={() => void run(async () => {

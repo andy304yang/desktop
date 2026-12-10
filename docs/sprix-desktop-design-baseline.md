@@ -44,6 +44,89 @@ Runtime theme code owns numeric values, not Figma or this page. Primitives are s
 
 Synchronize in the same change: locate the source and consumers, update Figma aliases and variants to match, verify actual instances inherit variables, text styles, and layout, and compare with the same data, window, and theme. Identify uncovered semantics and consumers. Do not publish a separate palette from an exploratory file. Figma migration is gradual; old collections support archived work without becoming the authority for new designs. Traceability to code does not mean every Figma variant has been checked.
 
+<a id="desktop-spacing"></a>
+
+## Desktop spacing
+
+Choose spacing by what belongs together. Icons, titles, descriptions, rows, and independent groups use distinct levels. Check rendered glyphs, line boxes, component padding, and dividers so headings sit closer to their content. See the [Harness spacing guidelines](https://github.com/deepseek-ai/deepseek-harness/blob/master/.agents/skills/dsh-client-ui-ux/references/spacing.md).
+
+| Role | Defaults |
+| --- | --- |
+| Inline elements and dense controls | Use 2, 4, or 6 px. Use 4 px (`--dsw-gap-label`) for a label and its input or a title and a short description. |
+| Related actions, group heading and first row | Use 8 px through `--dsw-gap-actions` and `--dsw-gap-section-heading`. |
+| Row, card, and form density | Use 12 px for row inline padding (`--dsw-inset-row`), 12 or 16 px inside ordinary cards and fields, and 20 px for roomier component interiors. |
+| Independent groups, pages, and panels | Use 24 px between groups (`--dsw-gap-section`) and inside panels and dialogs (`--dsw-inset-panel`). Keep at least 32 px at wide page edges and 24 px at narrow edges. Use 40 or 48 px for large independent sections such as onboarding. |
+
+[ui-theme's base.css](../packages/client/ui-theme/src/styles/base.css) defines the shared scale and aliases. Figma stores the scale under `Harness rc.5 / Primitive → space` and role aliases in `Sprix / 桌面业务布局`. Use a semantic alias where one exists. Component internals can consume `--dsw-space-*` for a local relationship. Native window clearance, control height, optical alignment, and document typography follow their owning components. Allow rows and containers to grow when text wraps.
+
+Change repeated relationships in shared components. The business stylesheet check rejects raw spacing, with native window clearance exceptions scoped to their selectors. Review actual layouts at 1280 × 820 and 520 × 600 for spacing within and between groups, horizontal alignment, long text, and overflowing actions.
+
+The shared Modal owns the inset from the window edge. Size feature dialogs against the available Modal content area and allow them to fill it in narrow windows.
+
+<a id="desktop-typography"></a>
+
+## Desktop typography
+
+The official DeepSeek chat app uses subdued section labels in history and settings and gives the answer more visual weight than tool status. Sprix follows that reading order with values suited to desktop controls and content density. See the [official DeepSeek app](https://www.deepseek.com/download/).
+
+| Role | Size / line height, weight | Text color |
+| --- | --- | --- |
+| Empty conversation heading, business page heading | 28 / 36, 500; 24 / 32, 500 for narrow headings and business pages | Primary |
+| Detail object name, file name | 20 / 28, 500 | Primary |
+| Dialog and panel title | 16 / 24, 500 | Primary |
+| Actionable row title, detail section title | 14 / 22, 500 | Primary |
+| Ordinary labels, instructions, and body text for actions | 14 / 22, 400 | Primary |
+| List group label, supporting copy | 13 / 20; use 500 for group labels and 400 for supporting copy | Secondary |
+| Counts, timestamps, and other metadata | 12 / 18, 400 | Secondary |
+
+Use [ui-theme font tokens](../packages/client/ui-theme/src/styles/gradient-shadow-text.css) for the size, line height, and weight together. Use existing aliases for primary text, secondary text, and status. Figma pairs local text styles with bound semantic colors. File preview content, conversation Markdown, code, and the terminal use their own treatment, and conversation reading text follows the user's setting. Allow long names and field labels to wrap. Check grouping, action alignment, and overflow at narrow widths.
+
+<a id="desktop-actions"></a>
+
+## Buttons and feedback
+
+The official DeepSeek chat app places send, mode selection, and response tools in their respective action areas. Sprix applies that priority through the shared [Button](../packages/client/ui-primitives/src/Button.tsx) and existing theme materials, type, and sizing. See the [official DeepSeek app](https://www.deepseek.com/download/).
+
+| Role | Usage |
+| --- | --- |
+| Primary | Give the main next step in a group a filled `primary` button. Examples include creating an Agent, signing in, connecting an app, and confirming submission. Use 36 px for regular desktop controls. |
+| Secondary | Use `outline` for a peer alternative such as requesting a code, viewing records, or recovery. Use `ghost` for cancel, back, and lightweight toolbar actions where appropriate. Use 28 px for compact controls. |
+| Icon action | Put familiar actions such as copy, refresh, and download beside their clear target. Give each an accessible name and a tooltip. Keep visible labels for first scans, permission decisions, and consequential actions. |
+| Loading | Show the shared indicator in the original control, retain its dimensions and accessible name, and block another activation. Explain an extended wait near its source. Use a skeleton or region state for an initial load and retain existing content during refresh. |
+| Disabled, pressed, and focused | Use disabled styling for unmet preconditions. Use existing color tokens for pressed feedback and the theme ring for keyboard focus. Show a static loading indicator for reduced motion. |
+| Success and failure | A copy can finish with a short checkmark. Communicate actual submission and connection outcomes. On failure, keep existing input or list contents and provide the relevant reason and retry next to the action. |
+
+Figma reuses the existing button family and its size, variant, and state options. Check regular and narrow windows for default, loading, failure recovery, keyboard activation, and layout stability around submit and refresh actions.
+
+<a id="desktop-selection"></a>
+
+## Selection states
+
+| Scenario | Usage |
+| --- | --- |
+| Current destination or open detail row | Use the neutral `--dsw-alias-selection-bg` surface and primary ink for the sidebar, current session and file, and the Agent or task row whose detail is open. Use the lighter hover treatment on neighboring rows. |
+| Single and multiple choices, and menus | Show radio or checkbox state with its dot or check. Use `--dsw-alias-selection-indicator` on the external Agent radio controls and keep both options on the same border and surface. Prefer a trailing check in menus. A navigation menu can use the neutral fill for the current destination. Visual preview cards such as Appearance retain their component selection border. |
+| Tabs, filters, and modes | Use the indicator and selected label from the shared segmented component when it has a track. Use compact Buttons and `--dsw-alias-selection-bg` for inline categories in Task Records and the wallet. Open file tabs in the editor use the same selection fill and a consistent control style. |
+
+Derive persistent selection from the component state. Apply hover while the pointer is over the control and pressed feedback during activation. Keep the keyboard focus ring independent and match the text, dot, or check to the accessible state. Bind `alias/selection-bg` and `alias/selection-indicator` in the Figma `Harness rc.5 / Semantic` collection. In light and dark themes, check selection when the pointer leaves, adjacent unselected options, and keyboard focus.
+
+<a id="workbench-layout"></a>
+
+## Business page layout and controls
+
+My Agents, Discover Agents, Task Hall, Task Records, External Skills, and App Management use [MarketWorkspace](../packages/client/ui-brand-official/src/client/MarketWorkspace.tsx) headers and the content column, shared spacing, and row sizing in the [business page styles](../packages/client/ui-brand-official/src/client/MarketPages.module.css). The Figma collection `Sprix / 桌面业务布局` maps to these values. Use the same entry points for new pages of this type and make cross-page changes in the shared implementation.
+
+| Role | Implementation |
+| --- | --- |
+| Content column | Center within the available main column, up to 760 px. Keep at least 32 px of space on each side at wide sizes and 24 px at narrow sizes. Align the header, list, and page actions to the column and preserve the system window controls and drag area. |
+| Type hierarchy | Use [desktop typography](#desktop-typography) for business pages, lists, details, and dialogs. Long titles, descriptions, and statuses can wrap and grow their rows. |
+| Lists and cards | Use a 36 px minimum for single-line rows, 52 px for two-line rows, and 24 px between groups. Agents, records, and skills use flat lists and shared hairline dividers. Use a background for selection or interaction feedback. Use shared card materials for independent groups such as the wallet summary or account settings. An empty directory shows its current state and one available action. |
+| Controls | Choose action priority using [Buttons and feedback](#desktop-actions). Use Input for text fields, Menu for menus, and Modal for dialogs. Use the component's shared radius and semantic materials for light and dark mode. |
+| UI copy | Give each piece of information once, where it is most relevant. Titles identify the current location, grouping and alignment show relationships, and familiar icons and clear control names identify actions. Give icons accessible names. Use descriptions, placeholders, and empty states to add information needed to decide or act, such as input format, data scope, a failure reason, or an available next step. |
+| Windows | The shared panel toolbar is 48 px high, with a return action on the left and a close control when docked. If the right column is unavailable, details open in the main column. Returning restores list position, filters, and focus. The macOS frame uses its existing navigation drawer at 520 × 600. The same Harness InputBar serves empty and active conversations, with placement owned by the conversation layout. |
+
+Review at 1280 × 820 and 520 × 600 from the page entry point. Use the same data for the default view, open and return, long text, and one failure state. Verify Figma Button instances and semantic color bindings and check that code consumes the shared layout, primitives, and theme variables.
+
 ## Local migration record (2026-12-07)
 
 This record describes work during desktop development on the date above. It is not verification of an installer, a release, or full Figma acceptance.
@@ -81,7 +164,7 @@ Top-level pages, right-pane pages, and brief decision dialogs have distinct jobs
 
 - Compare wide and narrow Task Records frames with real data. The prior design existed, but its width and density did not fit the real list: each row repeated ornaments, borders, separators, and bright tags, crowding dates and settlement next to status.
 - Group Task Records by month, with title as the main reading axis and time, Bot, and settlement as secondary content. Keep only task status and a navigation hint on the right. Completed tasks use a low-emphasis public Tag; other statuses can use a soft background with readable theme text rather than bright state-colored text. Refund status comes from confirmed backend data, not the visual style.
-- Replace the fixed left-aligned 702px body with a layout that follows available main-column width. On wide windows, center within a 960px reading width; at narrow widths, shrink the body. Applies to My Agents, Discover Agents, Task Hall, Task Records, and external skills, not to the composer or Settings. For unavailable directories, use the page title axis for the explanation and one real route instead of decorative placeholder cards.
+- The body shrinks with the available main column and follows the [shared content column](#workbench-layout). An unavailable directory aligns its explanation and available action under the page title.
 - Task details and artifact tabs remain in their right workspace. Artifacts have a clear Back to Task Details action and preserve open artifacts. When there is no room for side-by-side panes, task details use the current main area; returning does not reset the category and selection. Credentials, file-read, and download rules are unchanged.
 
 Coverage is measured across the ten business areas above, not by the number of Figma boards. Whole-page gaps include the external-skills directory, General Settings, and Agent Presets. Missing flows and states within a page, such as app-read failure, unavailable directory, permission recovery, and withdrawal QR expiration, count separately. This section records implementation rules, not a claim that Figma reflects them.

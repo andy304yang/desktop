@@ -182,6 +182,9 @@ body {
   --dsw-font-markdown-code-block-small-font-size: var(--dsh-code-font-size, 11px);
   --dsw-font-markdown-code-block-small-font-style: normal;
 
+  --dsw-font-ui-hero: 500 28px/36px var(--dsw-font-family);
+  --dsw-font-ui-page: 500 24px/32px var(--dsw-font-family);
+
   --dsw-font-xl-24: 600 24px/32px var(--dsw-font-family);
   --dsw-font-xl-24-font-family: var(--dsw-font-family);
   --dsw-font-xl-24-font-weight: 600;

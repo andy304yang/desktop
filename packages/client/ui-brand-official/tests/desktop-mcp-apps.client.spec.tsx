@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { DesktopMcpApplicationView } from '@deepseek-ai/dsh-api-remotes/client'
 import { DesktopMcpApps, type DesktopMcpRemote } from '../src/client/DesktopMcpApps.tsx'
+import { taskFlowZh } from './task-flow-locale.client.ts'
 
 afterEach(cleanup)
 
@@ -28,7 +29,7 @@ it.each(['none', 'oauth', 'existing'] as const)('handles %s application results 
         ? { kind: 'authorize', id: 'attempt', url: 'https://example.test/authorize' }
         : { kind: scenario === 'existing' ? 'existing' : 'saved', app } }),
   }
-  render(<DesktopMcpApps remote={remote} onBack={vi.fn()}/>)
+  render(<DesktopMcpApps t={taskFlowZh} remote={remote} onBack={vi.fn()}/>)
   expect(await screen.findByRole('heading', { name: '还没有连接应用' })).toBeTruthy()
   expect(screen.queryByRole('searchbox')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '连接应用' }))
@@ -83,7 +84,7 @@ it('offers reauthorization on the saved application and uses its original ID', a
       .mockResolvedValue({ ok: true, value: undefined }),
     restart: vi.fn(),
   }
-  render(<DesktopMcpApps remote={remote} onBack={vi.fn()}/>)
+  render(<DesktopMcpApps t={taskFlowZh} remote={remote} onBack={vi.fn()}/>)
   fireEvent.click(await screen.findByRole('button', { name: '查看应用 团队文档' }))
   fireEvent.click(await screen.findByRole('button', { name: '重新授权' }))
   expect(screen.getByRole('heading', { name: '重新授权 · 团队文档' })).toBeDefined()
@@ -116,25 +117,66 @@ it('keeps manual connection available after a first list failure and retries wit
     connectDesktopApplication: vi.fn(), completeDesktopMcpAuthorization: vi.fn(),
     cancelDesktopMcpAuthorization: vi.fn(), reauthorizeDesktopMcpApplication: vi.fn(), restart: vi.fn(),
   }
-  render(<DesktopMcpApps remote={remote} onBack={vi.fn()}/>)
+  render(<DesktopMcpApps t={taskFlowZh} remote={remote} onBack={vi.fn()}/>)
   expect(await screen.findByRole('heading', { name: '应用状态暂时无法读取' })).toBeTruthy()
   expect(screen.queryByRole('heading', { name: '还没有连接应用' })).toBeNull()
 
-  fireEvent.click(screen.getByRole('button', { name: '重试' }))
+  const retry = screen.getByRole('button', { name: '重试' })
+  retry.focus()
+  fireEvent.click(retry)
   expect(screen.getByRole('heading', { name: '应用状态暂时无法读取' })).toBeTruthy()
-  const retrying = screen.getByRole('button', { name: '正在重试…' })
+  const retrying = screen.getByRole('button', { name: '重试' })
+  expect(document.activeElement).toBe(retrying)
+  expect(retrying.getAttribute('aria-busy')).toBe('true')
   expect(retrying.getAttribute('aria-disabled')).toBe('true')
   fireEvent.click(retrying)
   expect(remote.desktopApplications).toHaveBeenCalledTimes(2)
   fireEvent.click(screen.getByRole('button', { name: '连接应用' }))
   fireEvent.click(screen.getByRole('button', { name: '添加自定义 MCP 服务器' }))
   const name = screen.getByLabelText<HTMLInputElement>('名称')
+  name.focus()
   fireEvent.change(name, { target: { value: '保留草稿' } })
   await act(async () => { reload.resolve({ ok: true, value: [] }) })
   expect(name.value).toBe('保留草稿')
+  expect(document.activeElement).toBe(name)
   expect(screen.getByRole<HTMLButtonElement>('button', { name: '连接并保存' }).disabled).toBe(true)
   fireEvent.click(screen.getByRole('button', { name: '取消' }))
   fireEvent.click(screen.getByRole('button', { name: '返回应用' }))
   expect(screen.getByRole('heading', { name: '还没有连接应用' })).toBeTruthy()
   expect(remote.connectDesktopApplication).not.toHaveBeenCalled()
+})
+
+it('hands focus to the recovered app controls when the retry buttons disappear', async () => {
+  const failed: DesktopMcpApplicationView = {
+    id: 'app', name: '团队资料', description: '查询文档', auth: 'none', status: 'failed',
+  }
+  const remote: DesktopMcpRemote = {
+    desktopApplications: vi.fn<DesktopMcpRemote['desktopApplications']>()
+      .mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ ok: true, value: [failed] })
+      .mockResolvedValue({ ok: true, value: [{ ...failed, status: 'connected' }] }),
+    connectDesktopApplication: vi.fn(), completeDesktopMcpAuthorization: vi.fn(),
+    cancelDesktopMcpAuthorization: vi.fn(), reauthorizeDesktopMcpApplication: vi.fn(),
+    restart: vi.fn<DesktopMcpRemote['restart']>().mockResolvedValue({ ok: true, value: undefined }),
+  }
+  render(<DesktopMcpApps t={taskFlowZh} remote={remote} onBack={vi.fn()}/>)
+  const listRetry = await screen.findByRole('button', { name: '重试' })
+  listRetry.focus()
+  fireEvent.click(listRetry)
+  const app = await screen.findByRole('button', { name: '查看应用 团队资料' })
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: '连接应用' }))
+  app.focus()
+  fireEvent.click(app)
+  const dialog = within(screen.getByRole('dialog', { name: '团队资料' }))
+  const restart = dialog.getByRole('button', { name: '重试连接' })
+  restart.focus()
+  fireEvent.click(restart)
+  await dialog.findByText('已连接', { selector: 'dd' })
+  const close = dialog.getByRole('button', { name: '关闭应用详情' })
+  await waitFor(() => expect(document.activeElement).toBe(close))
+  for (const shiftKey of [false, true]) {
+    expect(fireEvent.keyDown(close, { key: 'Tab', shiftKey })).toBe(false)
+    expect(document.activeElement).toBe(close)
+  }
+  fireEvent.keyDown(close, { key: 'Escape' })
+  expect(document.activeElement).toBe(app)
 })
