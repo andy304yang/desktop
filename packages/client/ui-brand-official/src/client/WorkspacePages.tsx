@@ -36,10 +36,13 @@ function WorkspaceStatus({ icon, heading, children, action, live }: {
 function ExternalSkills({ t }: { t: TaskFlowTranslate }) {
   const [scan, setScan] = useState<SkillScan>({ pending: true, failed: false })
   const [query, setQuery] = useState('')
+  const [source, setSource] = useState('')
   const [revision, reload] = useState(0)
   const statusRescan = useRef<HTMLButtonElement>(null)
   const toolbarRescan = useRef<HTMLButtonElement>(null)
   const search = useRef<HTMLInputElement>(null)
+  const sourceFilters = useRef<HTMLDivElement>(null)
+  const allSources = useRef<HTMLButtonElement>(null)
   const handoffFocus = useMarketFocusHandoff()
   useEffect(() => {
     let active = true
@@ -50,12 +53,21 @@ function ExternalSkills({ t }: { t: TaskFlowTranslate }) {
     }).then(
       (groups) => {
         if (!active) return
-        const canSearch = groups.some(group => group.names.length > 0)
+        const sources = new Set(groups.filter(group => group.names.length > 0).map(group => group.source))
+        const canSearch = sources.size > 0
         if (canSearch) handoffFocus(statusRescan.current, () => toolbarRescan.current)
         else {
           handoffFocus(toolbarRescan.current, () => statusRescan.current)
           handoffFocus(search.current, () => statusRescan.current)
         }
+        const focused = document.activeElement
+        if (focused instanceof HTMLButtonElement && sourceFilters.current?.contains(focused)) {
+          const focusedSource = focused.dataset.skillSource
+          if (!canSearch || (focusedSource !== undefined && !sources.has(focusedSource))) {
+            handoffFocus(focused, () => canSearch ? allSources.current : statusRescan.current)
+          }
+        }
+        setSource(current => sources.has(current) ? current : '')
         setScan({ groups, pending: false, failed: false })
       },
       () => { if (active) setScan(previous => ({ ...previous, pending: false, failed: true })) },
@@ -69,7 +81,7 @@ function ExternalSkills({ t }: { t: TaskFlowTranslate }) {
   const groups = scan.groups ?? []
   const total = groups.reduce((sum, group) => sum + group.names.length, 0)
   const term = query.trim().toLowerCase()
-  const visible = groups.map(group => ({
+  const visible = groups.filter(group => !source || group.source === source).map(group => ({
     ...group,
     names: group.source.toLowerCase().includes(term) ? group.names : group.names.filter(name => name.toLowerCase().includes(term)),
   })).filter(group => group.names.length > 0)
@@ -90,8 +102,14 @@ function ExternalSkills({ t }: { t: TaskFlowTranslate }) {
         <div className={styles.skillToolbar}>
           <Input ref={search} type="search" aria-label="搜索外部技能" placeholder="搜索技能或来源" maxLength={100}
             value={query} onChange={(event) => { setQuery(event.target.value) }} />
+          <div ref={sourceFilters} className={styles.skillSources} role="group" aria-label={t('skills.sourceFilter')}>
+            <Button ref={allSources} size="sm" aria-pressed={!source} onClick={() => { setSource('') }}>{t('skills.allSources')}</Button>
+            {groups.filter(group => group.names.length > 0).map(group => <Button key={group.source} size="sm"
+              data-skill-source={group.source} aria-pressed={source === group.source}
+              onClick={() => { setSource(group.source) }}>{group.source}</Button>)}
+          </div>
           <span className={styles.skillCount} role="status">
-            {scan.pending ? '正在重新扫描…' : term ? `找到 ${matches} 项` : `${total} 项技能`}
+            {scan.pending ? '正在重新扫描…' : term || source ? `找到 ${matches} 项` : `${total} 项技能`}
           </span>
         </div>
         {scan.failed && <p className={styles.staleNotice} role="alert">重新扫描失败，以下仍是上次读取的结果。</p>}
@@ -100,13 +118,14 @@ function ExternalSkills({ t }: { t: TaskFlowTranslate }) {
             action={<Button variant="outline" onClick={(event) => {
               handoffFocus(event.currentTarget, () => search.current)
               setQuery('')
+              setSource('')
             }}>清除搜索</Button>} />
           : visible.map(group => <section key={group.source} aria-label={group.source}>
             <header className={styles.skillGroupHeading}>
               <h2 className={css.groupLabel}>{group.source}</h2>
               <span className={styles.skillCount}>{group.names.length} 项</span>
             </header>
-            <ul className={`${styles.skillList} ${css.listDivider}`}>{group.names.map(name => <li key={name}>{name}</li>)}</ul>
+            <ul className={`${styles.skillList} ${css.listDivider}`}>{group.names.map(name => <li key={name}><code>{name}</code></li>)}</ul>
           </section>)}
       </div>}
   </>
@@ -114,10 +133,10 @@ function ExternalSkills({ t }: { t: TaskFlowTranslate }) {
 
 export const workspacePages = [
   { id: 'sprix-bots', label: '我的 Agent' },
+  { id: 'sprix-skills', label: '外部技能' },
+  { id: 'sprix-records', label: '任务记录' },
   { id: 'sprix-discovery', label: '发现 Agent' },
   { id: 'sprix-market', label: '任务大厅' },
-  { id: 'sprix-records', label: '任务记录' },
-  { id: 'sprix-skills', label: '外部技能' },
 ] as const
 
 type WorkspaceShortcut = 'sprix-bots' | 'sprix-records'
@@ -129,6 +148,7 @@ type WorkspacePageProps = {
   mcp?: DesktopMcpRemote | undefined
   skills?: DesktopSkillsRemote | undefined
   onNavigate?: ((destination: WorkspaceShortcut) => void) | undefined
+  onOpenChat?: (() => void) | undefined
 }
 
 /** Mount the shared native drag strip outside the business page's scroller. */
@@ -139,9 +159,9 @@ export function WorkspacePage(props: WorkspacePageProps) {
   </div>
 }
 
-function WorkspacePageContent({ page, rightWorkspace, mcp, skills, onNavigate, t }: WorkspacePageProps) {
-  if (page.id === 'sprix-records') return <TaskRecordsPage rightWorkspace={rightWorkspace} t={t} />
-  if (page.id === 'sprix-bots') return <MyBotsPage rightWorkspace={rightWorkspace} mcp={mcp} skills={skills} t={t} />
+function WorkspacePageContent({ page, rightWorkspace, mcp, skills, onNavigate, onOpenChat, t }: WorkspacePageProps) {
+  if (page.id === 'sprix-records') return <TaskRecordsPage rightWorkspace={rightWorkspace} onOpenChat={onOpenChat} t={t} />
+  if (page.id === 'sprix-bots') return <MyBotsPage rightWorkspace={rightWorkspace} mcp={mcp} skills={skills} onOpenChat={onOpenChat} t={t} />
   const discovery = page.id === 'sprix-discovery'
   return <div className={css.splitPage}>
     <main className={css.content}>

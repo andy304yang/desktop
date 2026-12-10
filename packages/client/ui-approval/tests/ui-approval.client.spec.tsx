@@ -9,7 +9,7 @@ import { ApprovalCard } from '../src/client/ApprovalCard.tsx'
 import { ApprovalWarning } from '../src/client/ApprovalWarning.tsx'
 import { Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { FactoryComponentPropsOf } from '@deepseek-ai/dsh-client-ui-slots'
-import { ApprovalPanel } from '../src/client/ApprovalPanel.tsx'
+import { ApprovalPanel, DesktopApprovalDock } from '../src/client/ApprovalPanel.tsx'
 import type { ApprovalCardInput, ApprovalComposerProps, ApprovalInjected } from '../src/client/contract/slots.ts'
 import { PendingApproval } from '../src/client/contract/slots.ts'
 import { apply, inject } from '../src/client/index.ts'
@@ -346,6 +346,27 @@ function panelProps(
 }
 
 describe('ApprovalPanel', () => {
+  it('shows a desktop request at the transcript tail and leaves the composer available', async () => {
+    const sessionId = id('s1')
+    const pending = new PendingApproval(sessionId, { toolName: 'read' })
+    const props = {
+      ...panelProps(pending), sessionId,
+      useSessionStatus: () => pending,
+    } as unknown as Parameters<typeof DesktopApprovalDock>[0]
+    const { container } = render(<div data-conversation-scroll="">
+      <div data-sprix-transcript-tail="" />
+      <div data-composer-seat=""><textarea aria-label="Draft" /><DesktopApprovalDock {...props} /></div>
+    </div>)
+
+    const allow = screen.getByRole('button', { name: 'Allow once' })
+    expect(allow.closest('[data-sprix-transcript-tail]')).toBe(container.querySelector('[data-sprix-transcript-tail]'))
+    const draft = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Draft' })
+    fireEvent.change(draft, { target: { value: 'Follow-up' } })
+    fireEvent.click(allow)
+    await expect(pending.result).resolves.toBe('allowed-once')
+    expect(draft.value).toBe('Follow-up')
+  })
+
   it('renders fallback copy without detail and returns rejection', async () => {
     const pending = new PendingApproval(id('s1'), { toolName: 'bash' })
     const props = panelProps(pending)

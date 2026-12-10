@@ -8,10 +8,11 @@ import css from './MarketPages.module.css'
 
 type Host = typeof hosts[number]
 
-export function ExternalBotConnectDialog({ close, initialHost = hosts[0].id, t }: {
+export function ExternalBotConnectDialog({ close, initialHost = hosts[0].id, chooseHost = true, t }: {
   t: TaskFlowTranslate
   close: () => void
   initialHost?: Host['id']
+  chooseHost?: boolean
 }) {
   const [host, setHost] = useState<Host>(() => hosts.find(item => item.id === initialHost) ?? hosts[0])
   const [instruction, setInstruction] = useState<string>()
@@ -79,9 +80,15 @@ export function ExternalBotConnectDialog({ close, initialHost = hosts[0].id, t }
 
   const copyLabel = t(copyStatus === 'copied' ? 'connect.copied' : 'connect.copy')
   const CopyIcon = copyStatus === 'copied' ? IconCheckOutlineRegular : IconCopyOutlineRegular
-  return <Modal open title={t('connect.title')} closeLabel={t('connect.close')} onClose={close}
+  const desktop = document.documentElement.hasAttribute('data-sprix-desktop')
+  const actions = instruction && <>
+    {desktop && <Button onClick={close}>{t('connect.cancel')}</Button>}
+    <Button ref={openButton} variant="primary" loading={opening} onClick={() => void open()}>{t('connect.openApp', { host: host.name })}</Button>
+  </>
+  return <Modal open title={chooseHost ? t('connect.title') : t('connect.hostTitle', { host: host.name })}
+    closeLabel={t('connect.close')} onClose={close} footer={desktop ? actions : undefined}
     className={css.connectModal ?? ''} contentClassName={css.connectDialogContent ?? ''}>
-    <fieldset aria-label={t('connect.chooseApp')} className={css.connectHosts}>
+    {chooseHost && <fieldset aria-label={t('connect.chooseApp')} className={css.connectHosts}>
       {hosts.map(option => <label key={option.id} className={css.connectHost}>
         <input type="radio" name="sprix-external-host" checked={option === host}
           data-modal-autofocus={option.id === initialHost ? '' : undefined}
@@ -89,7 +96,7 @@ export function ExternalBotConnectDialog({ close, initialHost = hosts[0].id, t }
         <img src={option.icon} alt="" width={22} height={22} draggable={false}/>
         {option.name}
       </label>)}
-    </fieldset>
+    </fieldset>}
     {loadError ? <div>
       {retrying ? <p role="status">{t('connect.loading')}</p> : <p role="alert" className={css.error}>{loadError}</p>}
       <Button ref={retryButton} variant="outline" loading={retrying} onClick={() => {
@@ -104,9 +111,7 @@ export function ExternalBotConnectDialog({ close, initialHost = hosts[0].id, t }
         {copyStatus === 'failed' && <p className={css.instructionError} role="status">{t('connect.copyFailed')}</p>}
       </section>
       <p className={css.connectNote} role="status">{openFeedback || t('connect.sendInstructions')}</p>
-      <div className={css.connectActions}>
-        <Button ref={openButton} variant="primary" loading={opening} onClick={() => void open()}>{t('connect.openApp', { host: host.name })}</Button>
-      </div>
+      {!desktop && <div className={css.connectActions}>{actions}</div>}
     </>}
   </Modal>
 }

@@ -6,9 +6,13 @@ import { DESKTOP_IPC } from './ipc.ts'
 /**
  * Sets `data-platform` (e.g. `darwin`) on `<html>`, deferring to DOMContentLoaded
  * when the preload runs before the document root exists.
+ * @param sprixDesktop - enable the product stylesheet in the main application window.
  */
-export function markDocumentPlatform(): void {
-  const mark = (): void => { document.documentElement.dataset.platform = process.platform }
+export function markDocumentPlatform(sprixDesktop = false): void {
+  const mark = (): void => {
+    document.documentElement.dataset.platform = process.platform
+    if (sprixDesktop) document.documentElement.dataset.sprixDesktop = ''
+  }
   // lib.dom types documentElement non-null, but a preload runs before the
   // document root exists.
   const root = document.documentElement as HTMLElement | null

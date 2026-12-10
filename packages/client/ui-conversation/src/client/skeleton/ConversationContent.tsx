@@ -148,6 +148,7 @@ export function ConversationContent(props: ConversationContentProps) {
   // one disabled textarea, never a second tree. The no-workspace state wins
   // when both hold — picking a workspace is the earlier prerequisite.
   const blocked = !inert && composerBlock !== undefined
+  const desktop = document.documentElement.hasAttribute('data-sprix-desktop')
   const inputBar = renderSlot('conversation.composer.bar', {
     variant: hero ? 'hero' : 'composer',
     occurrence: props.variant,
@@ -166,14 +167,21 @@ export function ConversationContent(props: ConversationContentProps) {
         : hero ? { placeholder: t('placeholder.hero') } : {}),
   })
 
+  const heroActions = hero && sessionId !== undefined && session !== undefined
+    ? renderSlot('conversation.hero.actions', { ...(hasProject && chipTitle ? { projectName: chipTitle } : {}) })
+    : undefined
+
   const composerBar = (
     <div className={clsx(css.composerStack, hero && css.composerHero)}>
-      {hero && <HeroShell t={t} renderSlot={renderSlot} actions={sessionId === undefined || session === undefined ? undefined : renderSlot('conversation.hero.actions', {
-        ...(hasProject && chipTitle ? { projectName: chipTitle } : {}),
-      })} />}
-      {hero && heroWorkspaceRow}
+      {hero && <HeroShell t={t} renderSlot={renderSlot} desktop={desktop} actions={desktop ? undefined : heroActions} />}
       {zone !== undefined && renderSlot('conversation.input.dock', zone)}
-      {inputBar}
+      {desktop
+        ? <div className={css.composerCapsule} data-sprix-hero-capsule={hero || undefined}>
+          {hero && heroWorkspaceRow}
+          {inputBar}
+        </div>
+        : <>{hero && heroWorkspaceRow}{inputBar}</>}
+      {desktop && heroActions && <div className={css.desktopHeroActions}>{heroActions}</div>}
     </div>
   )
 
@@ -207,6 +215,7 @@ export function ConversationContent(props: ConversationContentProps) {
         children: (
           <div className={css.scrollBody} data-conversation-scroll="">
             {sessionId === undefined ? null : <Views />}
+            {desktop && <div data-sprix-transcript-tail="" />}
             {composerSeat}
           </div>
         ),

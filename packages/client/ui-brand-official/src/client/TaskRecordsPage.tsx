@@ -775,16 +775,21 @@ function restoreRecordsView(accountId: string): RecordsView {
   return requestedRecord?.accountId === accountId ? showRequestedRecord(view, requestedRecord) : view
 }
 
-export function TaskRecordsPage({ rightWorkspace, t }: { rightWorkspace?: RightWorkspace | undefined; t: TaskFlowTranslate }) {
+export function TaskRecordsPage({ rightWorkspace, onOpenChat, t }: {
+  rightWorkspace?: RightWorkspace | undefined
+  onOpenChat?: (() => void) | undefined
+  t: TaskFlowTranslate
+}) {
   return <MarketAccountPage title="任务记录">
     {(accountId, recoveryFocusRef) => <TaskRecordsView key={accountId} accountId={accountId} rightWorkspace={rightWorkspace}
-      t={t} recoveryFocusRef={recoveryFocusRef} />}
+      t={t} recoveryFocusRef={recoveryFocusRef} onOpenChat={onOpenChat} />}
   </MarketAccountPage>
 }
 
-function TaskRecordsView({ accountId, rightWorkspace, t, recoveryFocusRef }: {
+function TaskRecordsView({ accountId, rightWorkspace, onOpenChat, t, recoveryFocusRef }: {
   accountId: string
   rightWorkspace?: RightWorkspace | undefined
+  onOpenChat?: (() => void) | undefined
   t: TaskFlowTranslate
   recoveryFocusRef: RefCallback<HTMLElement>
 }) {
@@ -976,7 +981,7 @@ function TaskRecordsView({ accountId, rightWorkspace, t, recoveryFocusRef }: {
 
   const inlineOnly = hasSinglePane && inlineDetail
   const detailPanel = hasTabs ? <aside id={detailId} className={css.detail} data-shell-workspace={rightTarget ? true : undefined} data-workbench-detail="" hidden={!expanded}
-    ref={inlineOnly ? recoveryFocusRef : undefined} tabIndex={inlineOnly ? -1 : undefined}
+    ref={inlineOnly ? recoveryFocusRef : undefined} tabIndex={-1}
     aria-label={visibleFilePath ? t('file.title') : detailName}>
     <MarketPanelHeader title={detailName} headingRef={detailHeading} back={back} onClose={selection ? closeDetail : undefined}>
       {openFiles.length > 0 ? <div className={css.detailTabStrip} ref={tabStrip} role="group" aria-label="已打开的任务与文件">
@@ -1059,11 +1064,12 @@ function TaskRecordsView({ accountId, rightWorkspace, t, recoveryFocusRef }: {
             }}/></li>)}</ul>
         </section>)}
       </div>}
-      {!loading && !error && !visibleRows.length && <section className={recordCss.notice}>
+      {!loading && !error && !visibleRows.length && <section className={css.workspaceEmpty}>
         <h2 className={css.sectionTitle}>{actorFilter && tab === 'accepted' ? '该 Bot 暂无接单记录' : '暂无' + tabLabels[tab]}</h2>
         {actorFilter && tab === 'accepted' && <Button variant="outline" size="sm" onClick={() => updateView({ actorFilter: '', selection: undefined })}>查看全部 Bot</Button>}
+        {tab === 'published' && onOpenChat && <Button variant="primary" onClick={onOpenChat}>{t('records.startTask')}</Button>}
       </section>}
     </main>
-    <MarketRightPanel target={rightTarget}>{detailPanel}</MarketRightPanel>
+    <MarketRightPanel target={rightTarget} obscuredList={inlineOnly ? route : undefined}>{detailPanel}</MarketRightPanel>
   </div>
 }

@@ -31,6 +31,16 @@ The normal hard window minimum is 520 × 600. Harness account onboarding can tem
 - Project and session context in an active conversation is separate from the generic breadcrumb in an empty one. Removing the latter must not discard the former or remove business entry points.
 - Review global tokens, public components, and business pages separately. A local change does not alter shared values by default. If it must, separate that work and compare affected real screens. Record design, native checks, and backend checks as separate evidence.
 
+<a id="desktop-v11"></a>
+
+## Sprix desktop v1.1
+
+The current desktop design uses [Page 24 for tokens and components](https://www.figma.com/design/5B5k7lYMFSInG4vm88IVHd?node-id=2372-2019) and [Page 25 for assembled screens](https://www.figma.com/design/5B5k7lYMFSInG4vm88IVHd?node-id=2372-2020). The [Sprix token sheet](../packages/client/ui-theme/src/styles/sprix-tokens.css) preserves the supplied WEB names, connects them to the live theme, and maps them to the existing Harness primitives. Desktop-specific rules apply in the native application renderer.
+
+The frame starts with a 248 px sidebar and collapses below 1080 px. macOS keeps a 52 px rail and places its toggle below the native window controls. Windows keeps its reopen control in the caption and collapses the sidebar to zero width. Global entries stay fixed while the workspace sessions scroll. At the 520 × 600 minimum, details open in the main workspace and return restores the list. The 40 px toolbar stays above scrolling page content and aligns with the inspector. The inspector starts at 360 px and resizes up to 440 px.
+
+Screen examples provide layout and hierarchy. The client uses live account, task, skill, and application states. Tool approval appears after the current view and above the editor in Chat and Trajectory. Enter on the approval card grants the existing one-time decision. Below, the Harness mapping records the inherited baseline.
+
 ## Single source for tokens and components
 
 Runtime theme code owns numeric values, not Figma or this page. Primitives are source colors or reusable scales; semantic variables point to primitives, and pages consume purposeful semantics. Define component tokens only for independent variants or sizing contracts. Semantic modes express light and dark without inventing a second color for the same purpose. Document native materials, computed CSS, and motion that Figma cannot reproduce faithfully as runtime rules, not separate design constants.

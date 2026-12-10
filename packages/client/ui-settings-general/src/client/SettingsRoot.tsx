@@ -57,7 +57,9 @@ type PanelProps = {
 function SettingsPanel({ rows, renderSlot, activeId, onSelect, onClose }: PanelProps) {
   // Entries can unmount underneath the requested id, so the render-time
   // projection falls back to the first row when the id is gone.
-  const active = rows.find(r => r.id === activeId)?.id ?? rows[0]?.id
+  const current = rows.find(r => r.id === activeId) ?? rows[0]
+  const active = current?.id
+  const sprixDesktop = document.documentElement.hasAttribute('data-sprix-desktop')
   const titleId = useId()
 
   const panel = useRef<HTMLDivElement>(null)
@@ -99,6 +101,7 @@ function SettingsPanel({ rows, renderSlot, activeId, onSelect, onClose }: PanelP
           </div>
         </nav>
         <div className={css.header}>
+          {sprixDesktop && current && <h2 className={css.sectionTitle}>{current.label}</h2>}
           <div className={css.actions}>{renderSlot('settings.action', {})}</div>
           <Button size="sm" icon={<IconCloseOutlineRegular size={14} aria-hidden="true" />} onClick={onClose}>
             <span className={css.hiddenLabel}>{renderSlot('settings.close', {})}</span>

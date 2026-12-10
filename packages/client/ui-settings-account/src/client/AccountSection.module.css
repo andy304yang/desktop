@@ -254,3 +254,18 @@
 .sprixNickname { width: min(100%, 220px); min-width: 0; }
 .sprixUserId { min-width: 0; user-select: text; }
 .sprixRowIcon.sprixRowIcon { flex: none; inline-size: 28px; padding: 0; color: var(--dsw-alias-label-secondary); }
+
+:global(html[data-sprix-desktop]) .sprixSection :is(.card, .balanceCard) {
+  padding-inline: 0;
+  border: 0;
+  border-radius: var(--radius-none);
+  background: transparent;
+}
+
+:global(html[data-sprix-desktop]) .sprixSection .card {
+  border-bottom: var(--dsh-hairline-width, .5px) solid var(--border-hairline);
+}
+
+:global(html[data-sprix-desktop]) .sprixSection .row {
+  min-height: var(--row-h-double);
+}

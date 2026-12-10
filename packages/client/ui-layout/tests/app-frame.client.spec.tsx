@@ -226,6 +226,24 @@ describe('AppFrame', () => {
     expect(tracks(frame)).toEqual([280, 0])
   })
 
+  it('keeps the Sprix rail at minimum width and restores the expanded sidebar after widening', () => {
+    document.documentElement.setAttribute('data-sprix-desktop', '')
+    try {
+      frameWidth = 1280
+      const { frame, sidebarOwner, rightOwner } = mountFrame(1280)
+      expect(tracks(frame)).toEqual([248, 0])
+      expect(rightOwner().width).toBe(360)
+      resize(520)
+      expect(tracks(frame)).toEqual([52, 0])
+      expect(sidebarOwner()).toEqual({ collapsed: true, width: 52, drawer: false })
+      expect(rightOwner().canShow).toBe(false)
+      resize(1280)
+      expect(tracks(frame)).toEqual([248, 0])
+    } finally {
+      document.documentElement.removeAttribute('data-sprix-desktop')
+    }
+  })
+
   it('renders both occupants before workspace baselines settle', () => {
     workspacesReady = false
     const { getByTestId } = mountFrame()
@@ -233,12 +251,16 @@ describe('AppFrame', () => {
     expect(getByTestId('rightbar-content')).toBeTruthy()
   })
 
-  it.each([1920, 390])('keeps Windows caption controls mounted at %ipx with a zero-width collapsed column', (width) => {
+  it.each([
+    { width: 1920, sprix: false }, { width: 390, sprix: false },
+    { width: 1280, sprix: true }, { width: 520, sprix: true },
+  ])('keeps Windows caption controls mounted at $width px with a zero-width collapsed column (Sprix: $sprix)', ({ width, sprix }) => {
     document.documentElement.setAttribute('data-windows-titlebar', '')
+    if (sprix) document.documentElement.setAttribute('data-sprix-desktop', '')
     try {
       const { frame, instance, sidebarOwner, getByTestId, queryByTestId } = mountFrame()
-      if (width < 1024) resize(width)
-      else act(() => { instance.actions.toggleSidebar() })
+      resize(width)
+      if (width >= 1080) act(() => { instance.actions.toggleSidebar() })
       expect(tracks(frame)[0]).toBe(0)
       expect(sidebarOwner()).toMatchObject({ collapsed: true, width: 0, drawer: false })
       expect(getByTestId('sidebar-content')).toBeTruthy()
@@ -248,6 +270,7 @@ describe('AppFrame', () => {
       expect(queryByTestId('shell.leading-content')).toBeNull()
     } finally {
       document.documentElement.removeAttribute('data-windows-titlebar')
+      document.documentElement.removeAttribute('data-sprix-desktop')
     }
   })
 

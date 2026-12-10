@@ -1,0 +1,236 @@
+/**
+ * Sprix Desktop Design System v1.1 — Obsidian Ink & Archival Paper Edition
+ * 1:1 synced with Figma Variables:
+ *   - Sprix DS v1 / Primitives
+ *   - Sprix DS v1 / Semantic (Light & Dark modes)
+ *   - Sprix DS v1 / Geometry (Desktop scale)
+ */
+
+@layer reset, tokens, base, layouts, components, utilities;
+
+@layer tokens {
+  html[data-sprix-desktop] {
+    /* ==========================================================================
+       1. PRIMITIVES (Archival Paper Neutrals, Obsidian Charcoal & Restrained Indigo)
+       ========================================================================== */
+    --sprix-prim-neutral-0: #ffffff;
+    --sprix-prim-neutral-25: #fafafb;
+    --sprix-prim-neutral-50: #f7f7f8;
+    --sprix-prim-neutral-75: #f3f4f6;
+    --sprix-prim-neutral-100: #eceef1;
+    --sprix-prim-neutral-200: #dcdfe5;
+    --sprix-prim-neutral-300: #b8bec9;
+    --sprix-prim-neutral-400: #8d939e;
+    --sprix-prim-neutral-500: #6b717c;
+    --sprix-prim-neutral-600: #525760;
+    --sprix-prim-neutral-700: #363a42;
+    --sprix-prim-neutral-800: #262930;
+    --sprix-prim-neutral-850: #1e2026;
+    --sprix-prim-neutral-900: #16171b;
+    --sprix-prim-neutral-925: #181a1f; /* Signature Obsidian Charcoal Primary & Send */
+    --sprix-prim-neutral-950: #111215;
+
+    /* Restrained Logo-Only Accent (Not used on large buttons or washes) */
+    --sprix-prim-brand-400: #7c89e0;
+    --sprix-prim-brand-500: #5b6ad0;
+    --sprix-prim-brand-600: #4a57b8;
+
+    /* Status Dot Primitives (Used as 6px dots, zero background pill boxes) */
+    --sprix-prim-green-400: #4ade80;
+    --sprix-prim-green-500: #16a34a;
+    --sprix-prim-amber-400: #fbbf24;
+    --sprix-prim-amber-600: #d97706;
+    --sprix-prim-red-400: #f87171;
+    --sprix-prim-red-600: #dc2626;
+
+    /* ==========================================================================
+       2. GEOMETRY, DESKTOP SHELL & SIZING SCALE
+       ========================================================================== */
+    --space-2: 2px;
+    --space-4: 4px;
+    --space-6: 6px;
+    --space-8: 8px;
+    --space-10: 10px;
+    --space-12: 12px;
+    --space-16: 16px;
+    --space-20: 20px;
+    --space-24: 24px;
+    --space-32: 32px;
+    --space-40: 40px;
+    --space-48: 48px;
+
+    --radius-none: 0px;
+    --radius-xs: 4px;
+    --radius-sm: 6px;
+    --radius-md: 8px;
+    --radius-lg: 12px;
+    --radius-xl: 16px;
+    --radius-pill: 999px;
+
+    --control-h-sm: 26px;
+    --control-h-icon: 28px;
+    --control-h-md: 32px;
+    --control-h-lg: 36px;
+    --row-h-single: 40px;
+    --row-h-double: 56px;
+
+    --shell-titlebar-h: 40px;
+    --shell-inset: 6px;
+    --shell-sidebar-w: 248px;
+    --shell-rail-w: 52px;
+    --shell-inspector-w: 360px;
+    --content-max-w: 760px;
+    --thread-max-w: 660px;
+
+    --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Segoe UI", sans-serif;
+    --font-mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+
+    --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
+    --duration-fast: 100ms;
+    --duration-normal: 160ms;
+  }
+
+  /* ==========================================================================
+     3. SEMANTIC TOKENS — LIGHT MODE (Archival White + Floating Selection)
+     ========================================================================== */
+  html[data-sprix-desktop] body {
+    --bg-app-shell: var(--sprix-prim-neutral-50);
+    --bg-canvas: var(--sprix-prim-neutral-0);
+    --bg-surface-subtle: var(--sprix-prim-neutral-25);
+    --bg-surface-muted: var(--sprix-prim-neutral-75);
+    --bg-surface-elevated: var(--sprix-prim-neutral-0);
+    --bg-overlay-scrim: rgba(15, 23, 42, 0.42);
+
+    /* Whisper Interactive & Floating Sidebar States */
+    --bg-interactive-hover: rgba(24, 26, 31, 0.024);
+    --bg-interactive-selected: rgba(24, 26, 31, 0.032);
+    --bg-sidebar-selected: var(--sprix-prim-neutral-0);
+    --bg-user-bubble: #f4f4f6;
+
+    /* Obsidian Charcoal Unified Primary & Send Action */
+    --action-primary-bg: var(--sprix-prim-neutral-925);
+    --action-primary-hover: var(--sprix-prim-neutral-800);
+    --action-send-bg: var(--sprix-prim-neutral-925);
+    --action-secondary-bg: var(--sprix-prim-neutral-0);
+    --action-disabled-bg: var(--sprix-prim-neutral-100);
+
+    --accent-brand-dot: var(--sprix-prim-brand-500);
+
+    --text-primary: var(--sprix-prim-neutral-925);
+    --text-secondary: var(--sprix-prim-neutral-600);
+    --text-tertiary: var(--sprix-prim-neutral-400);
+    --text-on-primary: var(--sprix-prim-neutral-0);
+    --text-warning: var(--sprix-prim-amber-600);
+    --text-danger: var(--sprix-prim-red-600);
+
+    --icon-primary: var(--sprix-prim-neutral-925);
+    --icon-secondary: var(--sprix-prim-neutral-600);
+    --icon-tertiary: var(--sprix-prim-neutral-400);
+    --icon-on-primary: var(--sprix-prim-neutral-0);
+    --icon-brand: var(--sprix-prim-brand-500);
+    --icon-success: var(--sprix-prim-green-500);
+    --icon-warning: var(--sprix-prim-amber-600);
+    --icon-danger: var(--sprix-prim-red-600);
+
+    --border-hairline: rgba(24, 26, 31, 0.065);
+    --border-selected-subtle: rgba(24, 26, 31, 0.065);
+    --border-control: rgba(24, 26, 31, 0.115);
+    --border-brand-focus: var(--sprix-prim-neutral-925);
+
+    --shadow-sidebar-selected: 0 1px 2px rgba(24, 26, 31, 0.035);
+    --shadow-popover: 0 1px 2px rgba(24, 26, 31, 0.04), 0 6px 16px -4px rgba(24, 26, 31, 0.07);
+    --shadow-modal: 0 4px 12px -2px rgba(24, 26, 31, 0.06), 0 24px 48px -12px rgba(24, 26, 31, 0.18);
+  }
+
+  /* ==========================================================================
+     4. SEMANTIC TOKENS — DARK MODE
+     ========================================================================== */
+  html[data-sprix-desktop] body[data-ds-dark-theme] {
+    --bg-app-shell: var(--sprix-prim-neutral-950);
+    --bg-canvas: var(--sprix-prim-neutral-900);
+    --bg-surface-subtle: var(--sprix-prim-neutral-850);
+    --bg-surface-muted: var(--sprix-prim-neutral-800);
+    --bg-surface-elevated: var(--sprix-prim-neutral-850);
+    --bg-overlay-scrim: rgba(0, 0, 0, 0.58);
+
+    --bg-interactive-hover: rgba(255, 255, 255, 0.04);
+    --bg-interactive-selected: rgba(255, 255, 255, 0.065);
+    --bg-sidebar-selected: var(--sprix-prim-neutral-800);
+    --bg-user-bubble: rgba(255, 255, 255, 0.07);
+
+    --action-primary-bg: var(--sprix-prim-neutral-100);
+    --action-primary-hover: var(--sprix-prim-neutral-0);
+    --action-send-bg: var(--sprix-prim-neutral-100);
+    --action-secondary-bg: var(--sprix-prim-neutral-850);
+    --action-disabled-bg: var(--sprix-prim-neutral-800);
+
+    --accent-brand-dot: var(--sprix-prim-brand-400);
+
+    --text-primary: var(--sprix-prim-neutral-100);
+    --text-secondary: var(--sprix-prim-neutral-300);
+    --text-tertiary: var(--sprix-prim-neutral-500);
+    --text-on-primary: var(--sprix-prim-neutral-950);
+    --text-warning: var(--sprix-prim-amber-400);
+    --text-danger: var(--sprix-prim-red-400);
+
+    --icon-primary: var(--sprix-prim-neutral-100);
+    --icon-secondary: var(--sprix-prim-neutral-300);
+    --icon-tertiary: var(--sprix-prim-neutral-500);
+    --icon-on-primary: var(--sprix-prim-neutral-950);
+    --icon-brand: var(--sprix-prim-brand-400);
+    --icon-success: var(--sprix-prim-green-400);
+    --icon-warning: var(--sprix-prim-amber-400);
+    --icon-danger: var(--sprix-prim-red-400);
+
+    --border-hairline: rgba(255, 255, 255, 0.08);
+    --border-selected-subtle: rgba(255, 255, 255, 0.08);
+    --border-control: rgba(255, 255, 255, 0.13);
+    --border-brand-focus: var(--sprix-prim-neutral-100);
+
+    --shadow-sidebar-selected: 0 1px 2px rgba(0, 0, 0, 0.25);
+    --shadow-popover: 0 2px 6px rgba(0, 0, 0, 0.28), 0 10px 24px -4px rgba(0, 0, 0, 0.42);
+    --shadow-modal: 0 8px 20px rgba(0, 0, 0, 0.36), 0 28px 60px -12px rgba(0, 0, 0, 0.64);
+  }
+}
+
+/* Adapt Page 24 roles to the existing Harness components in the desktop renderer. */
+html[data-sprix-desktop] body {
+  --dsw-alias-bg-base: var(--bg-canvas);
+  --dsw-alias-bg-layer-1: var(--bg-surface-elevated);
+  --dsw-alias-bg-layer-2: var(--bg-surface-subtle);
+  --dsw-alias-bg-module-platform: var(--bg-surface-subtle);
+  --dsw-alias-bg-mask-1: var(--bg-overlay-scrim);
+  --dsw-specific-sidebar-fill: var(--bg-app-shell);
+  --dsw-alias-label-primary: var(--text-primary);
+  --dsw-alias-label-secondary: var(--text-secondary);
+  --dsw-alias-label-primary-foreground: var(--text-on-primary);
+  --dsw-alias-label-tertiary: var(--sprix-prim-neutral-500);
+  --dsw-alias-interactive-bg-hover: var(--bg-interactive-hover);
+  --dsw-alias-interactive-bg-active: var(--bg-interactive-selected);
+  --dsw-alias-selection-bg: var(--bg-interactive-selected);
+  --dsw-alias-selection-indicator: var(--accent-brand-dot);
+  --dsw-focus-ring-color: var(--border-brand-focus);
+  --dsw-alias-border-l3: var(--border-hairline);
+  --dsw-alias-border-l4: var(--border-hairline);
+  --dsw-alias-button-primary-fill: var(--action-primary-bg);
+  --dsw-alias-button-primary-hover: var(--action-primary-hover);
+  --dsw-alias-state-success-primary: var(--icon-success);
+  --dsw-alias-state-warn-primary: var(--icon-warning);
+  --dsw-alias-state-error-primary: var(--text-danger);
+  --dsw-radius-xs: var(--radius-xs);
+  --dsw-radius-sm: var(--radius-sm);
+  --dsw-radius-md: var(--radius-md);
+  --dsw-radius-lg: var(--radius-lg);
+  --dsw-radius-xl: var(--radius-xl);
+  --dsw-radius-panel: var(--radius-xl);
+  --dsw-font-ui-hero: 600 20px/28px var(--dsw-font-family);
+  --dsw-font-ui-page: 600 20px/28px var(--dsw-font-family);
+  --sprix-font-ui: 400 13px/20px var(--dsw-font-family);
+  --sprix-font-ui-medium: 500 13px/20px var(--dsw-font-family);
+  --sprix-font-section: 600 15px/22px var(--dsw-font-family);
+  --sprix-font-meta: 400 12px/16px var(--dsw-font-family);
+}
+
+html[data-sprix-desktop] body[data-ds-dark-theme] {
+  --dsw-alias-label-tertiary: var(--sprix-prim-neutral-400);
+}

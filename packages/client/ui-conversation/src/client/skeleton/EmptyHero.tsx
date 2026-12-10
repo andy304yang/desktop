@@ -67,6 +67,8 @@ export interface HeroShellProps {
   t: HeroTranslate
   /** Authorized renderer for the hero brand-mark slot. */
   renderSlot: ConversationContentProps['renderSlot']
+  /** Use the desktop workbench heading. */
+  desktop?: boolean
   /** Product shortcuts rendered between the heading and the input. */
   actions?: ReactNode
   /** Overlay content after the stack (modals). */
@@ -131,8 +133,9 @@ function HeroFish({ hovering }: { hovering: boolean }) {
  * @param props - see {@link HeroShellProps}.
  * @returns the centered hero element tree.
  */
-export function HeroShell({ t, renderSlot, actions, children }: HeroShellProps) {
+export function HeroShell({ t, renderSlot, desktop, actions, children }: HeroShellProps) {
   const [hovering, setHovering] = useState(false)
+  if (desktop) return <div className={css.desktopHeading}><h1>{t('hero.desktopHeadline')}</h1></div>
   return (
     <div className={css.root}>
       <div className={css.stack}>

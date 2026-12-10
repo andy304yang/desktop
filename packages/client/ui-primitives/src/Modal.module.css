@@ -47,6 +47,11 @@
   animation: modalEnter var(--ds-transition-duration) var(--ds-ease-in-out);
 }
 
+:global(html[data-sprix-desktop]) .dialog {
+  background: var(--bg-surface-elevated);
+  box-shadow: var(--shadow-modal);
+}
+
 @keyframes modalEnter {
   from { opacity: 0; }
   to { opacity: 1; }

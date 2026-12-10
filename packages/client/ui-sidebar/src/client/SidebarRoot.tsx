@@ -309,6 +309,46 @@ export function SidebarRoot({
     </Tooltip>
   )
 
+  const sprixDesktop = document.documentElement.hasAttribute('data-sprix-desktop')
+  const panelNavigation = panels.length > 0 && (
+    <nav className={css.panelList} aria-label={t(sprixDesktop ? 'panels.sprix' : 'panels.label')}>
+      {sprixDesktop && wide && <div className={css.panelCaption} aria-hidden="true">{t('panels.sprix')}</div>}
+      {panels.filter(({ id }) => isFixedPanel(id) || !hasEntryActions || !unpinned.includes(id)).map(({ id, label }) => (
+        <PanelRow
+          key={id}
+          id={id}
+          label={label}
+          wide={wide}
+          unpinLabel={t('panels.unpin', { name: label })}
+          unpinTooltip={t('panels.unpinTooltip')}
+          canUnpin={hasEntryActions && !isFixedPanel(id)}
+          setPinned={setPinned}
+          usePanelInfo={usePanelInfo}
+          selectPanel={selectPanel}
+          trackEntryClick={trackEntryClick}
+          renderFactorySlot={renderFactorySlot}
+        />
+      ))}
+      {hasEntryActions && panels.some(({ id }) => !isFixedPanel(id)) && (
+        <PanelMoreMenu
+          wide={wide}
+          label={t('panels.more')}
+          entries={panels.filter(({ id }) => !isFixedPanel(id))
+            .map(({ id, label }) => ({ id, label, pinned: !unpinned.includes(id), active: id === activePanelId }))}
+          onOpen={(id) => {
+            const entry = officialEntry(id)
+            if (entry !== undefined) trackEntryClick({ menu_name: entry, position: 'sidebar_more' })
+            const panel = panels.find(candidate => candidate.id === id)
+            if (panel !== undefined) selectPanel(panel.id)
+          }}
+          onPinnedChange={setPinned}
+          trackEntryClick={trackEntryClick}
+          renderSlot={renderSlot}
+        />
+      )}
+    </nav>
+  )
+
   return (
     <div
       ref={column}
@@ -412,49 +452,14 @@ export function SidebarRoot({
         </div>
       )}
 
+      {sprixDesktop && panelNavigation}
       <div className={css.scrollRegion}>
         <div
           ref={scrollHandoff.bindViewportRef}
           className={css.scrollArea}
           data-sidebar-scrollport={wide ? '' : undefined}
         >
-          {panels.length > 0 && (
-            <nav className={css.panelList} aria-label={t('panels.label')}>
-              {panels.filter(({ id }) => isFixedPanel(id) || !hasEntryActions || !unpinned.includes(id)).map(({ id, label }) => (
-                <PanelRow
-                  key={id}
-                  id={id}
-                  label={label}
-                  wide={wide}
-                  unpinLabel={t('panels.unpin', { name: label })}
-                  unpinTooltip={t('panels.unpinTooltip')}
-                  canUnpin={hasEntryActions && !isFixedPanel(id)}
-                  setPinned={setPinned}
-                  usePanelInfo={usePanelInfo}
-                  selectPanel={selectPanel}
-                  trackEntryClick={trackEntryClick}
-                  renderFactorySlot={renderFactorySlot}
-                />
-              ))}
-              {hasEntryActions && panels.some(({ id }) => !isFixedPanel(id)) && (
-                <PanelMoreMenu
-                  wide={wide}
-                  label={t('panels.more')}
-                  entries={panels.filter(({ id }) => !isFixedPanel(id))
-                    .map(({ id, label }) => ({ id, label, pinned: !unpinned.includes(id), active: id === activePanelId }))}
-                  onOpen={(id) => {
-                    const entry = officialEntry(id)
-                    if (entry !== undefined) trackEntryClick({ menu_name: entry, position: 'sidebar_more' })
-                    const panel = panels.find(candidate => candidate.id === id)
-                    if (panel !== undefined) selectPanel(panel.id)
-                  }}
-                  onPinnedChange={setPinned}
-                  trackEntryClick={trackEntryClick}
-                  renderSlot={renderSlot}
-                />
-              )}
-            </nav>
-          )}
+          {!sprixDesktop && panelNavigation}
           <div className={css.regionArea}>
             {renderSlot('sidebar.workspaces', {
               wide,

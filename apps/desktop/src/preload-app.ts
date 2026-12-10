@@ -141,7 +141,7 @@ if (location.protocol === `${SCHEME}:` && location.hostname === 'app') {
   })
 }
 
-markDocumentPlatform()
+markDocumentPlatform(location.protocol === `${SCHEME}:` && location.hostname === 'app' && process.isMainFrame)
 syncWindowFullscreen()
 syncNativeTheme()
 // Main-process IPC also verifies the owning window and top frame.

@@ -1,5 +1,5 @@
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactNode, type Ref, type RefCallback } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactNode, type Ref, type RefCallback, type RefObject } from 'react'
 import { Button, IconChevronLeftOutlineRegular, IconCloseOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import { createPortal } from 'react-dom'
 import { callMarket, marketError, marketSessionChanged } from './MarketBridge.ts'
@@ -59,13 +59,22 @@ export function MarketPageHeader({ title, description, headingRef, children }: {
   headingRef?: Ref<HTMLHeadingElement> | undefined
   children?: ReactNode
 }) {
-  return <header className={css.pageHeading}>
-    <div className={css.headingText}>
-      <h1 ref={headingRef} tabIndex={headingRef ? -1 : undefined}>{title}</h1>
-      {description && <p>{description}</p>}
-    </div>
-    {children && <div className={css.actions}>{children}</div>}
-  </header>
+  const desktop = document.documentElement.hasAttribute('data-sprix-desktop')
+  const heading = <div className={css.headingText}>
+    <h1 ref={headingRef} tabIndex={headingRef ? -1 : undefined}>{title}</h1>
+    {description && <p>{description}</p>}
+  </div>
+  const actions = children && <div className={css.actions}>{children}</div>
+  return <>
+    {desktop && <div className={css.workspaceToolbar} data-window-drag>
+      <span className={css.toolbarTitle} aria-hidden="true">{title}</span>
+      {actions}
+    </div>}
+    <header className={css.pageHeading}>
+      {heading}
+      {!desktop && actions}
+    </header>
+  </>
 }
 
 /** A compact workspace action with an accessible name and a shared tooltip. */
@@ -80,7 +89,7 @@ export function MarketIconButton({ label, tooltip = label, buttonRef, ...props }
 }
 
 /** The same chrome row for docked and inline task, preview and Bot panels. */
-export function MarketPanelHeader({ title, context, headingRef, back, onClose, children, className }: {
+export function MarketPanelHeader({ title, context, headingRef, back, onClose, children, trailing, className }: {
   title: string
   context?: string | undefined
   headingRef?: Ref<HTMLHeadingElement> | undefined
@@ -88,6 +97,7 @@ export function MarketPanelHeader({ title, context, headingRef, back, onClose, c
   back?: { label: string; run: () => void; showLabel?: boolean } | undefined
   onClose?: (() => void) | undefined
   children?: ReactNode
+  trailing?: ReactNode
 }) {
   return <header className={className ? `${css.panelHeader} ${className}` : css.panelHeader} aria-label="右侧工作区" data-window-drag>
     {back && <Button size="sm" className={back.showLabel ? undefined : css.panelIcon} icon={<IconChevronLeftOutlineRegular aria-hidden="true" />}
@@ -96,6 +106,7 @@ export function MarketPanelHeader({ title, context, headingRef, back, onClose, c
       {context && <span aria-hidden="true">{context}</span>}
       <h2 ref={headingRef} tabIndex={headingRef ? -1 : undefined} aria-label={context ? context + ' / ' + title : undefined}>{title}</h2>
     </div>}
+    {trailing}
     {onClose && <Button size="sm" className={css.panelIcon} icon={<IconCloseOutlineRegular aria-hidden="true" />}
       aria-label="关闭详情" title="关闭详情" onClick={onClose} />}
   </header>
@@ -170,26 +181,39 @@ export function useMarketRightPanel(workspace: RightWorkspace | undefined, expan
 }
 
 /** Keep the workspace, including live dialogs and previews, mounted when its placement changes. */
-export function MarketRightPanel({ target, children }: { target: HTMLDivElement | undefined; children: ReactNode }) {
+export function MarketRightPanel({ target, obscuredList, children }: {
+  target: HTMLDivElement | undefined
+  obscuredList?: RefObject<HTMLElement> | undefined
+  children: ReactNode
+}) {
   const inline = useRef<HTMLDivElement>(null)
   const [seat] = useState(() => {
     const element = document.createElement('div')
     element.className = css.rightPanelSeat ?? ''
     return element
   })
+  // The commit can remove a focused header control or hide the list before the seat moves.
+  const focused = document.activeElement
+  const focusInDetail = focused instanceof HTMLElement && seat.contains(focused)
+  const focusInObscuredList = focused !== null && obscuredList?.current?.contains(focused)
   useLayoutEffect(() => {
     const destination = target ?? inline.current
     if (!destination || seat.parentElement === destination) return
     if (seat.isConnected && 'moveBefore' in destination && typeof destination.moveBefore === 'function') {
       destination.moveBefore(seat, null)
     } else {
-      const focused = document.activeElement
       destination.append(seat)
-      if (focused instanceof HTMLElement && seat.contains(focused) && document.activeElement !== focused) {
-        focused.focus({ preventScroll: true })
-      }
     }
-  }, [seat, target])
+    if (!focusInDetail && !focusInObscuredList) return
+    if (document.activeElement !== document.body && document.activeElement !== focused) return
+    if (focusInDetail && seat.contains(focused)) {
+      if (document.activeElement !== focused) focused.focus({ preventScroll: true })
+      if (document.activeElement === focused) return
+    }
+    restoreMarketFocus(() => focusInDetail && seat.contains(focused) && !focused.closest('[hidden], [inert]')
+      ? focused
+      : seat.querySelector<HTMLElement>('[data-workbench-detail]:not([hidden])'))
+  }, [seat, target, focused, focusInDetail, focusInObscuredList])
   useLayoutEffect(() => () => { seat.remove() }, [seat])
   return <>
     <div className={css.rightPanelSeat} data-market-right-seat ref={inline} />

@@ -50,3 +50,15 @@ span.recordStatus[data-tone='quiet'] { color: var(--dsw-alias-label-secondary); 
 span.recordStatus:is([data-tone='info'], [data-tone='warning'], [data-tone='danger']) {
   color: var(--dsw-alias-label-primary);
 }
+
+:global(html[data-sprix-desktop]) .scope {
+  width: fit-content;
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-muted);
+}
+
+:global(html[data-sprix-desktop]) .scope button[aria-pressed="true"]:not(:disabled) {
+  background: var(--bg-surface-elevated);
+  box-shadow: var(--shadow-sidebar-selected);
+}

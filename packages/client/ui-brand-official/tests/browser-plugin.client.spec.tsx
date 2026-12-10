@@ -2,6 +2,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { apply, inject } from '../src/client/index.ts'
 import { OfficialBrandMark } from '../src/client/Brand.tsx'
@@ -24,6 +25,7 @@ const HOLES = [
 
 const HERO_FRAME = 'conversation.hero.frame'
 const t: TaskFlowTranslate = key => zh[key]
+type MainProps = Pick<PropsRuntime<'main'>, 'useRemoteAccess'> & { t: TaskFlowTranslate }
 
 async function bench(declare = true) {
   const ctx = new Context()
@@ -52,11 +54,38 @@ describe('official browser-brand plugin', () => {
     // The aggregate remote proxy rejects undeclared namespace property reads.
     ctx.provide('remote', { get mcpManager() { throw new Error('undeclared remote namespace access') } } as never)
     await ctx.plugin({ inject, apply }).await()
-    const Main = slots.entries('main').find(entry => entry.options.key === 'sprix-bots')?.component as (props: { t: TaskFlowTranslate }) => React.JSX.Element
-    const view = render(<Main t={t} />)
+    const Main = slots.entries('main').find(entry => entry.options.key === 'sprix-bots')?.component as (props: MainProps) => React.JSX.Element
+    const view = render(<Main t={t} useRemoteAccess={() => true} />)
     fireEvent.click(await view.findByRole('button', { name: /闪电 AI/ }))
     expect(view.getByRole('heading', { name: '闪电 AI' })).toBeTruthy()
     expect(view.queryByRole('button', { name: '应用管理' })).toBeNull()
+  })
+
+  it.each([
+    { page: 'sprix-bots', label: zh['agent.startChat'] },
+    { page: 'sprix-records', label: zh['records.startTask'] },
+  ])('shows the $page chat entry only with session creation access', async ({ page, label }) => {
+    vi.stubGlobal('sprixTestMarket', { call: async (action: string) => action === 'accountProfile' ? { id: 'owner' } : [] })
+    const { ctx, slots } = await bench()
+    const startSession = vi.fn()
+    ctx.provide('uiWorkspace', { startSession } as never)
+    await ctx.plugin({ inject, apply }).await()
+    const Main = slots.entries('main').find(entry => entry.options.key === page)?.component as (props: MainProps) => React.JSX.Element
+    const access = vi.fn<MainProps['useRemoteAccess']>().mockReturnValue(false)
+    const view = render(<Main t={t} useRemoteAccess={access} />)
+
+    if (page === 'sprix-bots') {
+      fireEvent.click(await view.findByRole('button', { name: /^闪电 AI/ }))
+      await view.findByRole('heading', { name: '闪电 AI' })
+    } else {
+      await view.findByRole('heading', { name: '暂无发布记录' })
+    }
+    expect(access).toHaveBeenCalledWith('session/create')
+    expect(view.queryByRole('button', { name: label })).toBeNull()
+    access.mockReturnValue(true)
+    view.rerender(<Main t={t} useRemoteAccess={access} />)
+    fireEvent.click(view.getByRole('button', { name: label }))
+    expect(startSession).toHaveBeenCalledOnce()
   })
 
   function shortcuts(draft: string, attachments: string[] = []) {

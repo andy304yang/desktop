@@ -121,6 +121,53 @@
   outline: none;
 }
 
+:global(html[data-sprix-desktop]) .panel {
+  grid-template-columns: min(178px, 34%) minmax(0, 1fr);
+  width: 680px;
+  height: min(620px, calc(100vh - 2 * max(var(--dsw-inset-panel), var(--dsh-frame-overlay-top, 0px))));
+  background: var(--bg-canvas);
+  box-shadow: var(--shadow-modal);
+}
+
+:global(html[data-sprix-desktop]) .nav,
+:global(html[data-sprix-desktop]) .navTitle {
+  border-inline-end: var(--dsh-hairline-width, .5px) solid var(--border-hairline);
+  background: var(--bg-app-shell);
+}
+
+:global(html[data-sprix-desktop]) .navTitle {
+  padding: var(--space-20) var(--space-20) var(--space-8);
+  color: var(--dsw-alias-label-tertiary);
+  font: var(--sprix-font-meta);
+}
+
+:global(html[data-sprix-desktop]) .navCell {
+  height: var(--control-h-md);
+  padding: var(--space-6) var(--space-10);
+  font: var(--sprix-font-ui);
+}
+
+:global(html[data-sprix-desktop]) .navCell.active {
+  background: var(--bg-sidebar-selected);
+  box-shadow: inset 0 0 0 var(--dsh-hairline-width, .5px) var(--border-selected-subtle);
+}
+
+:global(html[data-sprix-desktop]) .header {
+  align-items: center;
+  height: var(--shell-titlebar-h);
+  padding: 0 var(--space-16) 0 var(--space-24);
+  border-bottom: var(--dsh-hairline-width, .5px) solid var(--border-hairline);
+}
+
+.sectionTitle {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--sprix-font-section);
+}
+
 /* Nav rail (figma .Setting-nav 501:29958): the 188px track's cells, pad
    (12,0), no own fill — the panel white shows through. */
 .nav {

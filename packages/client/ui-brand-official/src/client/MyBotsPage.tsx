@@ -94,19 +94,20 @@ type BotView = { selection?: string | undefined; expanded: boolean }
 
 type BotPageProps = {
   t: TaskFlowTranslate
+  onOpenChat?: (() => void) | undefined
   rightWorkspace?: RightWorkspace | undefined
   mcp?: DesktopMcpRemote | undefined
   skills?: DesktopSkillsRemote | undefined
 }
 
-export function MyBotsPage({ rightWorkspace, mcp, skills, t }: BotPageProps) {
+export function MyBotsPage({ rightWorkspace, mcp, skills, onOpenChat, t }: BotPageProps) {
   return <MarketAccountPage title="我的 Agent">
     {(accountId, recoveryFocusRef) => <MyBotsView key={accountId} accountId={accountId} recoveryFocusRef={recoveryFocusRef}
-      rightWorkspace={rightWorkspace} mcp={mcp} skills={skills} t={t} />}
+      rightWorkspace={rightWorkspace} mcp={mcp} skills={skills} onOpenChat={onOpenChat} t={t} />}
   </MarketAccountPage>
 }
 
-function MyBotsView({ accountId, rightWorkspace, mcp, skills, t, recoveryFocusRef }: BotPageProps & {
+function MyBotsView({ accountId, rightWorkspace, mcp, skills, t, recoveryFocusRef, onOpenChat }: BotPageProps & {
   accountId: string
   recoveryFocusRef: RefCallback<HTMLElement>
 }) {
@@ -123,6 +124,7 @@ function MyBotsView({ accountId, rightWorkspace, mcp, skills, t, recoveryFocusRe
     return { selection: typeof saved.selection === 'string' ? saved.selection : undefined, expanded: saved.expanded === true }
   })
   const activeCard = useRef<HTMLButtonElement>(null)
+  const list = useRef<HTMLElement>(null)
   const detailHeading = useRef<HTMLHeadingElement>(null)
   const [listNotice, setListNotice] = useState('')
   const [connecting, setConnecting] = useState<ExternalHost['id']>()
@@ -239,6 +241,7 @@ function MyBotsView({ accountId, rightWorkspace, mcp, skills, t, recoveryFocusRe
   const rightTarget = useMarketRightPanel(rightWorkspace, showDetail)
   const inlineDetail = !rightTarget && showDetail
   const hasSinglePane = rightWorkspace !== undefined && !rightTarget
+  const sprixDesktop = document.documentElement.hasAttribute('data-sprix-desktop')
   const restoreLabel = '展开右侧工作区'
 
   function backToOverview() {
@@ -283,11 +286,12 @@ function MyBotsView({ accountId, rightWorkspace, mcp, skills, t, recoveryFocusRe
 
   const inlineOnly = hasSinglePane && inlineDetail
   const detail = hasDetail && <aside id={detailId} className={css.detail} hidden={!showDetail}
-    ref={inlineOnly ? recoveryFocusRef : undefined} tabIndex={inlineOnly ? -1 : undefined}
+    ref={inlineOnly ? recoveryFocusRef : undefined} tabIndex={-1}
     data-shell-workspace={rightTarget ? true : undefined} data-workbench-detail="" aria-label={t('agent.detail')}>
     {!showAppSettings && !showSkills && (hasSinglePane
       ? <MarketPanelHeader title={agentName} className={agentCss.backBar}>
         <Button size="sm" icon={<IconChevronLeftOutlineRegular aria-hidden="true" />} onClick={closePanel}>{t('agent.backToList')}</Button>
+        {sprixDesktop && <span className={agentCss.inlinePanelTitle} aria-hidden="true">{t('agent.detail')}</span>}
       </MarketPanelHeader>
       : <MarketPanelHeader title={t('agent.detail')} onClose={closePanel} />)}
     <div className={css.detailBody}
@@ -297,6 +301,9 @@ function MyBotsView({ accountId, rightWorkspace, mcp, skills, t, recoveryFocusRe
         : showSkills ? <DesktopBotSkills key={selection} remote={skills} profile={local} onBack={backToOverview} onClose={closePanel}/> : <>
           <div className={agentCss.detailIdentity}>{identity}</div>
           {!linked && <p className={agentCss.summary}>{local?.duties ?? defaultDuties}</p>}
+          {isBuiltIn && onOpenChat && <Button className={agentCss.startChat} variant={sprixDesktop && hasSinglePane ? 'primary' : 'outline'} onClick={onOpenChat}>
+            {t('agent.startChat')}
+          </Button>}
           {editableAgent && showDetail && (local || skills || mcp) && <section className={agentCss.detailGroup} aria-label="能力配置">
             <div className={`${agentCss.rows} ${css.listDivider}`}>
               {(local || skills) && <AgentRow buttonRef={skillsButton} name={local ? '技能' : '查看可用技能'}
@@ -336,7 +343,7 @@ function MyBotsView({ accountId, rightWorkspace, mcp, skills, t, recoveryFocusRe
   return <div className={css.splitPage} data-detail={inlineDetail && !hasSinglePane}
     data-inline-detail={inlineDetail} data-single-pane={hasSinglePane || undefined}>
     {globalApps && <main className={css.content}><DesktopMcpApps remote={globalApps} onBack={backToOverview} t={t}/></main>}
-    <main className={css.content} hidden={!!globalApps} {...{ inert: inlineOnly ? '' : undefined }}>
+    <main ref={list} className={css.content} hidden={!!globalApps} {...{ inert: inlineOnly ? '' : undefined }}>
       <MarketPageHeader title="我的 Agent" headingRef={inlineOnly ? undefined : recoveryFocusRef}>
         {mcp && <Button ref={appsButton} size="sm" onClick={() => { setSection('apps') }}>应用管理</Button>}
         <MarketIconButton buttonRef={refreshButton} label={t('agent.refresh')} icon={<IconRefreshOutlineRegular aria-hidden="true" />}
@@ -345,7 +352,7 @@ function MyBotsView({ accountId, rightWorkspace, mcp, skills, t, recoveryFocusRe
           onSelect={openCreation} onClose={() => { setCreateOpen(false) }} returnFocus={() => createButton.current}
           anchor={<Button ref={createButton} variant="primary" aria-haspopup="menu" aria-expanded={createOpen}
             onClick={() => { setCreateOpen(open => !open) }}>创建 Agent <IconChevronDownOutlineRegular aria-hidden="true" /></Button>} />
-        {hasDetail && !hasSinglePane && !showDetail && <Button size="sm" aria-label={restoreLabel} title={restoreLabel}
+        {!sprixDesktop && hasDetail && !hasSinglePane && !showDetail && <Button size="sm" aria-label={restoreLabel} title={restoreLabel}
           icon={<IconPanelLeftOutlineRegular aria-hidden="true" />}
           aria-expanded={false} aria-controls={detailId} onClick={() => {
             openDetail(selection)
@@ -408,8 +415,10 @@ function MyBotsView({ accountId, rightWorkspace, mcp, skills, t, recoveryFocusRe
     {creation === 'draft' && <AgentCreationDraft accountId={accountId} close={closeCreation}
       onSave={() => { setDraftSaved(true) }} />}
     {creation === 'import' && <AgentImportDialog accountId={accountId} close={closeCreation} onCreate={createFromScan}/>}
-    {connecting && <ExternalBotConnectDialog initialHost={connecting} close={closeConnection} t={t} />}
+    {connecting && <ExternalBotConnectDialog initialHost={connecting}
+      chooseHost={!document.documentElement.hasAttribute('data-sprix-desktop') || connectTrigger.current === connectGroupTrigger.current}
+      close={closeConnection} t={t} />}
 
-    <MarketRightPanel target={rightTarget}>{detail}</MarketRightPanel>
+    <MarketRightPanel target={rightTarget} obscuredList={inlineOnly ? list : undefined}>{detail}</MarketRightPanel>
   </div>
 }

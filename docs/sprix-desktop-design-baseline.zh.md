@@ -32,6 +32,16 @@ macOS 实机对照以 1280 × 820 逻辑尺寸为起点。已看原版新会话�
 - 全局 token、公共组件、业务页独立审查。局部改动默认不动全局；如果要改，共享改动分开交付，并补受影响的实际页面对照。设计稿、实机通过、后端通过分别记证据。
 
 
+<a id="desktop-v11"></a>
+
+## Sprix 桌面 v1.1
+
+当前桌面设计使用 [Page 24 的变量与组件](https://www.figma.com/design/5B5k7lYMFSInG4vm88IVHd?node-id=2372-2019) 和 [Page 25 的业务母版](https://www.figma.com/design/5B5k7lYMFSInG4vm88IVHd?node-id=2372-2020)。[Sprix Token 表](../packages/client/ui-theme/src/styles/sprix-tokens.css) 保留交接文件的 WEB 变量名，对接实际主题，并映射到已有 Harness 公共控件。桌面样式在原生 App 的渲染层生效。
+
+窗口初始侧栏宽 248 px，低于 1080 px 时折叠。macOS 保留 52 px 图标栏，折叠按钮避开原生窗口控件。Windows 侧栏折叠为零宽，通过标题栏展开。全局入口固定，工作区会话独立滚动。520 × 600 最小窗从主区打开详情，返回恢复列表。40 px 工具栏固定在滚动内容上方，与检视区对齐。检视区初始 360 px，可调整到 440 px。
+
+母版示例用于确认布局和信息层级。客户端呈现实时账户、任务、技能和应用状态。工具审批在对话和轨迹视图中均显示在当前内容末端、输入框上方。在审批卡片上按 Enter 沿用已有的单次允许行为。下方 Harness 映射记录继承基线。
+
 ## Token 与组件的唯一来源
 
 运行时主题源码是唯一数值来源，而不是 Figma 或本页。Primitive 是源色或可复用尺度；Semantic 指向 Primitive，页面只消费有用途的语义；Component 仅在独立变体或尺寸契约确需时指向前两层。深浅主题由 Semantic 模式解释，不为同一用途发明第二个颜色。桌面原生材质、CSS 计算值和动效若无法在 Figma 中忠实表达，标为实机约定，不写成独立视觉常量。

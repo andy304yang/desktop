@@ -9,7 +9,7 @@ import type { TypertClientEventListener } from '@deepseek-ai/dsh-typert-protocol
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type { ShortcutCommandId } from '@deepseek-ai/dsh-client-shortcuts/client'
 import { ApprovalCard } from './ApprovalCard.tsx'
-import { ApprovalPanel } from './ApprovalPanel.tsx'
+import { ApprovalPanel, DesktopApprovalDock } from './ApprovalPanel.tsx'
 import { PendingApproval } from './contract/slots.ts'
 import { en, ja, es, fr, de, ru, pt, zh } from './locales.ts'
 
@@ -94,16 +94,23 @@ export function apply(ctx: ClientContext): void {
     name: 'conversation.approval.card', scope: 'session', locale: NS,
     children: { 'conversation.approval.detail': { kind: 'single', scope: 'session' } },
   }, ApprovalCard)
-  ctx.slots.inject('conversation.composer', () => ctx.slots.register({
-    name: 'conversation.composer',
-    priority: 1,
-    select: ({ pendingInteraction }: ComposerChainProps): PendingApproval | null =>
-      pendingInteraction instanceof PendingApproval ? pendingInteraction : null,
-    locale: NS,
-    inject: () => ({
-      resolveReason: (reason: NonNullable<PendingApproval['displayReason']>) => ctx.locale.resolveText(reason),
-    }),
-  }, ApprovalPanel))
+  const inject = () => ({
+    resolveReason: (reason: NonNullable<PendingApproval['displayReason']>) => ctx.locale.resolveText(reason),
+  })
+  if (typeof document !== 'undefined' && document.documentElement.hasAttribute('data-sprix-desktop')) {
+    ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+      name: 'conversation.input.dock', id: 'sprix-tool-approval', locale: NS, inject,
+    }, DesktopApprovalDock))
+  } else {
+    ctx.slots.inject('conversation.composer', () => ctx.slots.register({
+      name: 'conversation.composer',
+      priority: 1,
+      select: ({ pendingInteraction }: ComposerChainProps): PendingApproval | null =>
+        pendingInteraction instanceof PendingApproval ? pendingInteraction : null,
+      locale: NS,
+      inject,
+    }, ApprovalPanel))
+  }
   ctx.remote.$on('approval/request', function (request, next) {
     return answerApproval(ctx, this, request, next, registerPendingInteraction)
   })

@@ -278,7 +278,7 @@ export function SprixWallet({ close, accountId, onTaskOpened, t }: {
         select('withdrawals')
         retry(value => value + 1)
       }} /> : <>
-      <div className={css.tabs} aria-label="钱包分类">
+      <div className={`${css.tabs} ${css.walletCategories}`} aria-label="钱包分类">
         <Button size="sm" aria-pressed={tab === 'points'} onClick={() => select('points')}>积分</Button>
         <Button size="sm" aria-pressed={tab !== 'points'} onClick={() => select('earnings')}>收益</Button>
       </div>

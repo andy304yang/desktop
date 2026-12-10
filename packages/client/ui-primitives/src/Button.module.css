@@ -114,3 +114,15 @@
   align-items: center;
   justify-content: center;
 }
+
+:global(html[data-sprix-desktop]) .md {
+  height: var(--control-h-md);
+  padding-inline: var(--space-12);
+  font: var(--sprix-font-ui-medium);
+}
+
+:global(html[data-sprix-desktop]) .sm {
+  height: var(--control-h-sm);
+  padding-inline: var(--space-8);
+  font: var(--sprix-font-meta);
+}

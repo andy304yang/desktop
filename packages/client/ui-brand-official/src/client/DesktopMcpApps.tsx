@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { DesktopMcpApplicationView, DesktopMcpConnectRequest, DesktopMcpConnectResult } from '@deepseek-ai/dsh-api-remotes/client'
-import { Button, Checkbox, IconChevronRightOutlineRegular, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Checkbox, IconChevronRightOutlineRegular, Input, Modal, Tag, type TagTone } from '@deepseek-ai/dsh-client-ui-primitives'
 import { BotCapabilityHeader, BotCapabilityState } from './BotCapabilityPanel.tsx'
 import type { TaskFlowTranslate } from './locales.ts'
 import { restoreMarketFocus, useMarketFocusHandoff } from './MarketWorkspace.tsx'
@@ -21,8 +21,10 @@ const connectionErrors: Record<Extract<DesktopMcpConnectResult, { kind: 'rejecte
 function statusLabel(app: DesktopMcpApplicationView): string {
   if (app.status === 'connected') return app.toolCount === undefined ? '已连接' : `已连接 · ${app.toolCount} 个工具`
   if (app.status === 'disabled') return '已停用'
+  if (app.status === 'closed') return '未连接'
   if (app.status === 'waiting-credentials') return '需要重新授权'
   if (app.status === 'failed') return '连接失败'
+  if (app.status === 'reconnecting') return '正在重新连接'
   return '连接中'
 }
 
@@ -31,6 +33,11 @@ const authenticationLabels: Record<DesktopMcpApplicationView['auth'], string> = 
   oauth: 'OAuth',
   mixed: 'OAuth 或无需身份验证',
 }
+
+const statusTones = {
+  connected: 'success', disabled: 'quiet', closed: 'quiet', 'waiting-credentials': 'warning',
+  failed: 'danger', connecting: 'info', reconnecting: 'info',
+} satisfies Record<DesktopMcpApplicationView['status'], TagTone>
 
 export function DesktopMcpApps({ remote, agentName, onBack, onClose, t }: {
   t: TaskFlowTranslate
@@ -66,6 +73,8 @@ export function DesktopMcpApps({ remote, agentName, onBack, onClose, t }: {
   const searchTerm = search.trim().toLowerCase()
   const visible = apps?.filter(app =>
     app.name.toLowerCase().includes(searchTerm) || app.description.toLowerCase().includes(searchTerm))
+  const desktop = document.documentElement.hasAttribute('data-sprix-desktop')
+  const fullPage = desktop && agentName === undefined
 
   useEffect(() => { heading.current?.focus() }, [])
   useEffect(() => {
@@ -123,14 +132,17 @@ export function DesktopMcpApps({ remote, agentName, onBack, onClose, t }: {
     setShowConnection(true)
   }
 
-  return <section className={css.mcpConfig} aria-label={showConnection ? '连接应用' : '应用配置'}>
+  const connectAction = <Button ref={connectButton} variant="primary" onClick={connect}>连接应用</Button>
+  return <section className={css.mcpConfig} data-sprix-applications={fullPage || undefined} aria-label={showConnection ? '连接应用' : '应用配置'}>
     <BotCapabilityHeader headingRef={heading} context={agentName} onClose={onClose}
       title={showConnection ? '连接应用' : agentName ? '应用' : '应用管理'}
+      trailing={fullPage && !showConnection && !!apps?.length ? connectAction : undefined}
       backLabel={showConnection ? '返回应用' : '返回我的 Agent'} onBack={showConnection ? () => {
         setShowConnection(false)
         restoreMarketFocus(() => connectButton.current ?? heading.current)
       } : onBack}/>
     <div className={css.mcpListPane} hidden={showConnection}>
+      {fullPage && <h1 className={css.fullPageHeading}>应用管理</h1>}
       <p className={css.appSharingNote}>{t('apps.sharedConnections')}</p>
       {!!apps?.length && <div className={css.mcpToolbar}>
         <Input ref={searchInput} className={css.capabilitySearch ?? ''} type="search" aria-label="搜索应用" placeholder="搜索应用" value={search} maxLength={100}
@@ -138,7 +150,7 @@ export function DesktopMcpApps({ remote, agentName, onBack, onClose, t }: {
             setSearch(event.target.value)
             if (list.current) list.current.scrollTop = 0
           }}/>
-        <Button ref={connectButton} variant="primary" onClick={connect}>连接应用</Button>
+        {!fullPage && connectAction}
       </div>}
       {loadFailed && <BotCapabilityState title="应用状态暂时无法读取" live="assertive"
         action={<div className={css.actions}>
@@ -168,7 +180,8 @@ export function DesktopMcpApps({ remote, agentName, onBack, onClose, t }: {
           setExistingId(undefined)
           setSelectedId(app.id)
         }}>
-          <span><strong>{app.name}</strong><span>{app.description}</span><small>{statusLabel(app)}</small></span>
+          <span><strong>{app.name}</strong><span>{app.description}</span>{!desktop && <small>{statusLabel(app)}</small>}</span>
+          {desktop && <Tag className={css.mcpAppStatus} tone={statusTones[app.status]}>{statusLabel(app)}</Tag>}
           <IconChevronRightOutlineRegular aria-hidden="true"/>
         </Button>
       </li>)}</ul>}

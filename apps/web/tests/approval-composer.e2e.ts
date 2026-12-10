@@ -32,7 +32,7 @@ const PROMPT = `Write a file named notes.txt in the workspace containing exactly
 /** Draft used to measure the composer's own text cap: enough lines to pass it. */
 const CAP_PROBE = Array.from({ length: 40 }, (_, index) => `line ${index}`).join('\n')
 
-describe.each(MODE === 'record' ? ['button'] as const : ['button', 'keyboard'] as const)('web e2e: approval takeover through %s', (method) => {
+describe.each(MODE === 'record' ? ['button'] as const : ['button', 'keyboard', 'desktop'] as const)('web e2e: approval through %s', (method) => {
   let scaffold: WebScaffold
   let browser: Browser
   let page: Page
@@ -44,6 +44,13 @@ describe.each(MODE === 'record' ? ['button'] as const : ['button', 'keyboard'] a
     scaffold.ctx.on('session/event', (_session, event: SessionEvent) => { sessionEvents.push(event) })
     browser = await chromium.launch()
     page = await newEnglishPage(browser)
+    if (method === 'desktop') {
+      await page.addInitScript(() => {
+        const mark = () => { document.documentElement.setAttribute('data-sprix-desktop', '') }
+        if (document.documentElement) mark()
+        else document.addEventListener('DOMContentLoaded', mark, { once: true })
+      })
+    }
     tripwire = watchConsole(page)
     await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
     await page.waitForSelector('[class*="frame"]', { timeout: 30_000 })
@@ -122,9 +129,27 @@ describe.each(MODE === 'record' ? ['button'] as const : ['button', 'keyboard'] a
         }
       } finally { root.style.textAlign = before }
     })
-    expect(defaults).toEqual({ alignment: 'center', wrapping: 'nowrap' })
+    expect(defaults).toEqual({ alignment: 'center', wrapping: method === 'desktop' ? 'wrap' : 'nowrap' })
 
-    if (MODE !== 'record') {
+    if (method === 'desktop') {
+      await page.getByRole('tab', { name: 'Trajectory', exact: true }).click()
+      await page.locator('[data-conversation-composer-overlay]').waitFor()
+      await page.setViewportSize({ width: 520, height: 600 })
+      const allow = panel.getByRole('button', { name: 'Allow once' })
+      const composer = page.locator('[data-composer-seat]').first()
+      const heightBefore = await composer.evaluate(el => el.getBoundingClientRect().height)
+      await input.fill(CAP_PROBE)
+      await expect.poll(() => composer.evaluate(el => el.getBoundingClientRect().height)).toBeGreaterThan(heightBefore + 80)
+      await page.locator('[data-conversation-scroll]').first().evaluate((el) => { el.scrollTop = 0 })
+      await expect.poll(() => allow.evaluate((button) => {
+        const composer = button.closest('[data-conversation-scroll]')?.querySelector('[data-composer-seat]')
+        const bounds = button.getBoundingClientRect()
+        const hit = document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2)
+        return !!composer && bounds.bottom <= composer.getBoundingClientRect().top && button.contains(hit)
+      })).toBe(true)
+      await allow.click({ trial: true })
+      expect(await input.textContent()).toContain('line 39')
+    } else if (MODE !== 'record') {
       const snapshot = await captureStableAria(page, '[data-approval-key]', scaffold.workspaceCwd)
       await compareOrRefreshGolden(UI_EXPECTED, snapshot, MODE)
 
@@ -160,11 +185,10 @@ describe.each(MODE === 'record' ? ['button'] as const : ['button', 'keyboard'] a
       await page.setViewportSize(original)
     }
 
-    if (method === 'button') await panel.getByRole('button', { name: 'Allow once' }).click()
-    else {
+    if (method === 'keyboard') {
       await scroll.focus()
       await page.keyboard.press('Enter')
-    }
+    } else await panel.getByRole('button', { name: 'Allow once' }).click()
 
     const sessionId = await settled
     expect(passiveFrames).toHaveLength(1)
@@ -180,8 +204,10 @@ describe.each(MODE === 'record' ? ['button'] as const : ['button', 'keyboard'] a
     const written = await readFile(join(scaffold.workspaceCwd, 'workspace', 'notes.txt'), 'utf8')
     expect(written).toContain(TOKENS.slice(0, 64))
     await assertFinalWorkspaceSnapshot(SNAPSHOT_DIR, join(scaffold.workspaceCwd, 'workspace'))
+    if (method === 'desktop') await page.getByRole('tab', { name: 'Chat', exact: true }).click()
     await expect.poll(() => page.getByText('DONE', { exact: true }).count(), { timeout: 20_000 }).toBeGreaterThanOrEqual(1)
     expect(await page.locator('[data-approval-key]').count()).toBe(0)
+    if (method === 'desktop') expect(await input.textContent()).toContain('line 39')
     await expect.poll(() => page.locator('[data-composer-input]').first().isEnabled(), { timeout: 10_000 }).toBe(true)
     expect(tripwire.pageErrors).toEqual([])
     expect(tripwire.warnings).toEqual([])

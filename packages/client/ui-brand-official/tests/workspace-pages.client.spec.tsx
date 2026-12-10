@@ -5,6 +5,7 @@ import { WorkspacePage, workspacePages } from '../src/client/WorkspacePages.tsx'
 import { zh, type TaskFlowTranslate } from '../src/client/locales.ts'
 
 const t: TaskFlowTranslate = key => zh[key]
+const externalSkillsPage = workspacePages.find(page => page.id === 'sprix-skills')!
 
 afterEach(() => {
   cleanup()
@@ -12,11 +13,11 @@ afterEach(() => {
 })
 
 it.each([
-  { index: 1, title: '发现 Agent', unavailable: '目录暂未开放', label: '前往我的 Agent', destination: 'sprix-bots' },
-  { index: 2, title: '任务大厅', unavailable: '暂未开放', label: '查看任务记录', destination: 'sprix-records' },
-])('shows the real availability and working navigation for $title', ({ index, title, unavailable, label, destination }) => {
+  { id: 'sprix-discovery', title: '发现 Agent', unavailable: '目录暂未开放', label: '前往我的 Agent', destination: 'sprix-bots' },
+  { id: 'sprix-market', title: '任务大厅', unavailable: '暂未开放', label: '查看任务记录', destination: 'sprix-records' },
+])('shows the real availability and working navigation for $title', ({ id, title, unavailable, label, destination }) => {
   const navigate = vi.fn()
-  render(<WorkspacePage page={workspacePages[index]!} onNavigate={navigate} t={t}/>)
+  render(<WorkspacePage page={workspacePages.find(page => page.id === id)!} onNavigate={navigate} t={t}/>)
   expect(screen.getByRole('heading', { level: 1, name: title })).toBeTruthy()
   expect(screen.getByRole('heading', { name: unavailable })).toBeTruthy()
   expect(screen.queryByRole('searchbox')).toBeNull()
@@ -35,13 +36,33 @@ it.each(workspacePages)('keeps window dragging outside the scrollable content of
   expect(strip?.parentElement).toBe(content.parentElement?.parentElement)
 })
 
+it.each(workspacePages)('keeps the Sprix toolbar outside the heading of $label so it can stick while scrolling', (page) => {
+  document.documentElement.setAttribute('data-sprix-desktop', '')
+  try {
+    render(<WorkspacePage page={page} t={t}/>)
+    const main = screen.getByRole('main')
+    const toolbar = main.querySelector('[data-window-drag]')
+    expect(toolbar?.closest('header')).toBeNull()
+    const heading = screen.getByRole('heading', { level: 1, name: page.label }).closest('header')
+    expect(toolbar?.nextElementSibling).toBe(heading)
+  } finally {
+    document.documentElement.removeAttribute('data-sprix-desktop')
+  }
+})
+
 it('filters the real grouped scan by name or source and recovers from no matches', async () => {
   vi.stubGlobal('sprixSkills', { list: vi.fn().mockResolvedValue([
     { source: 'Codex', names: ['visual-review', 'release-check'] },
     { source: 'WorkBuddy', names: ['onboarding'] },
   ]) })
-  render(<WorkspacePage page={workspacePages[4]} t={t}/>)
+  render(<WorkspacePage page={externalSkillsPage} t={t}/>)
   const search = await screen.findByRole('searchbox', { name: '搜索外部技能' })
+  const workBuddy = screen.getByRole('button', { name: 'WorkBuddy' })
+  fireEvent.click(workBuddy)
+  expect(workBuddy.getAttribute('aria-pressed')).toBe('true')
+  expect(screen.getByText('onboarding')).toBeTruthy()
+  expect(screen.queryByText('visual-review')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: zh['skills.allSources'] }))
   fireEvent.change(search, { target: { value: 'CODEX' } })
   expect(within(screen.getByRole('list')).getAllByRole('listitem')).toHaveLength(2)
   expect(screen.queryByText('onboarding')).toBeNull()
@@ -62,7 +83,7 @@ it('keeps focus while rescanning an empty or failed result and transfers it when
   const list = vi.fn().mockRejectedValueOnce(new Error('scan failed')).mockReturnValueOnce(pending.promise)
     .mockResolvedValueOnce([{ source: 'Codex', names: ['review'] }]).mockResolvedValueOnce([])
   vi.stubGlobal('sprixSkills', { list })
-  render(<WorkspacePage page={workspacePages[4]} t={t}/>)
+  render(<WorkspacePage page={externalSkillsPage} t={t}/>)
   expect((await screen.findByRole('alert')).textContent).toBe('暂时无法读取技能')
   const rescan = screen.getByRole('button', { name: '重新扫描' })
   rescan.focus()
@@ -84,13 +105,34 @@ it('keeps focus while rescanning an empty or failed result and transfers it when
   expect(list).toHaveBeenCalledTimes(4)
 })
 
+it.each([
+  { remaining: ['WorkBuddy'], focused: 'Codex', nextFocus: zh['skills.allSources'] },
+  { remaining: ['WorkBuddy'], focused: 'WorkBuddy', nextFocus: 'WorkBuddy' },
+  { remaining: [], focused: zh['skills.allSources'], nextFocus: '重新扫描' },
+])('moves focus from $focused to $nextFocus when rescanning leaves $remaining', async ({ remaining, focused, nextFocus }) => {
+  const pending = Promise.withResolvers<{ source: string; names: string[] }[]>()
+  const list = vi.fn().mockResolvedValueOnce([
+    { source: 'Codex', names: ['review'] }, { source: 'WorkBuddy', names: ['onboarding'] },
+  ]).mockReturnValueOnce(pending.promise)
+  vi.stubGlobal('sprixSkills', { list })
+  render(<WorkspacePage page={externalSkillsPage} t={t}/>)
+
+  await screen.findByRole('searchbox', { name: '搜索外部技能' })
+  fireEvent.click(screen.getByRole('button', { name: '重新扫描' }))
+  const source = screen.getByRole('button', { name: focused })
+  source.focus()
+  await act(async () => { pending.resolve(remaining.map(source => ({ source, names: ['onboarding'] }))) })
+
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: nextFocus }))
+})
+
 it('keeps the previous groups and current search if a rescan fails, then replaces them on recovery', async () => {
   const list = vi.fn()
     .mockResolvedValueOnce([{ source: 'Codex', names: ['visual-review', 'release-check'] }])
     .mockRejectedValueOnce(new Error('scan failed'))
     .mockResolvedValueOnce([{ source: 'Codex', names: ['release-notes'] }])
   vi.stubGlobal('sprixSkills', { list })
-  render(<WorkspacePage page={workspacePages[4]} t={t}/>)
+  render(<WorkspacePage page={externalSkillsPage} t={t}/>)
   const search = await screen.findByRole('searchbox', { name: '搜索外部技能' })
   fireEvent.change(search, { target: { value: 'release' } })
   const rescan = screen.getByRole('button', { name: '重新扫描' })

@@ -39,12 +39,15 @@ export function apply(ctx: ClientContext): void {
   for (const [order, page] of workspacePages.entries()) {
     ctx.slots.inject('main', () => ctx.slots.register({
       name: 'main', key: page.id, locale: taskFlowNamespace,
-    }, ({ rightWorkspace, t }) => {
+    }, ({ rightWorkspace, t, useRemoteAccess }) => {
       // Read the optional namespace directly so profiles without MCP still render.
       const mcp = page.id === 'sprix-bots' ? ctx.get('remote.mcpManager') : undefined
       const skills = page.id === 'sprix-bots' && productDesktop() ? ctx.get('remote.skills') : undefined
       const layout = ctx.get('layout')
+      const navigation = ctx.get('uiWorkspace')
+      const canStartSession = useRemoteAccess('session/create')
       return createElement(WorkspacePage, { page, rightWorkspace, mcp, skills, t,
+        onOpenChat: navigation && canStartSession ? () => { navigation.startSession() } : undefined,
         onNavigate: layout ? destination => layout.selectPanel(destination as Parameters<typeof layout.selectPanel>[0]) : undefined,
       })
     }))

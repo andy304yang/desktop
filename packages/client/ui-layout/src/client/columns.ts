@@ -23,6 +23,15 @@ export const SIDEBAR_DRAWER_BREAKPOINT = 768
  * LG breakpoint); a manual toggle below it re-expands over the squeezed center
  * (stores.ts narrowExpanded). */
 export const SIDEBAR_AUTO_COLLAPSE = 1024
+
+/** Page 24 desktop geometry, in CSS pixels, for the numeric track solver. */
+export const SPRIX_DESKTOP_COLUMNS = {
+  sidebar: 248,
+  rail: 52,
+  collapseAt: 1080,
+  inspector: 360,
+  inspectorMax: 440,
+} as const
 /** Right column drag clamp floor. */
 export const RIGHTBAR_MIN = 300
 /** Maximum normal right panel width as a fraction of the frame. */
@@ -49,16 +58,19 @@ export function clampWidth(px: number, min: number, max: number): number {
  * @param collapsedWidth - track width of the closed sidebar; the default keeps
  *   the icon rail, 0 hides the column entirely (macOS desktop).
  * @param centeredSidebar - place an expanded sidebar's edge at the frame midpoint.
+ * @param sidebarMin - expanded sidebar minimum for the current desktop profile.
+ * @param rightbarMin - right panel floor for the current desktop profile.
  * @returns actual widths after shrinking or removing the right track; only
  *   without that track may the center fall below its minimum, down to zero.
  */
 export function computeColumns(
-  viewport: number, sidebar: number, rightbar: number, collapsedWidth = SIDEBAR_COLLAPSED, centeredSidebar = false,
+  viewport: number, sidebar: number, rightbar: number, collapsedWidth = SIDEBAR_COLLAPSED,
+  centeredSidebar = false, sidebarMin = SIDEBAR_MIN, rightbarMin = RIGHTBAR_MIN,
 ): Columns {
-  const s = sidebar === 0 ? collapsedWidth : centeredSidebar ? viewport / 2 : clampWidth(sidebar, SIDEBAR_MIN, SIDEBAR_MAX)
+  const s = sidebar === 0 ? collapsedWidth : centeredSidebar ? viewport / 2 : clampWidth(sidebar, sidebarMin, SIDEBAR_MAX)
   const available = viewport - s - CENTER_MIN
-  const r = rightbar === 0 || available < RIGHTBAR_MIN
+  const r = rightbar === 0 || available < rightbarMin
     ? 0
-    : Math.min(available, clampWidth(rightbar, RIGHTBAR_MIN, viewport * RIGHTBAR_MAX_RATIO))
+    : Math.min(available, clampWidth(rightbar, rightbarMin, viewport * RIGHTBAR_MAX_RATIO))
   return { sidebar: s, center: Math.max(0, viewport - s - r), rightbar: r }
 }

@@ -48,3 +48,27 @@
 .summary { margin: 0; white-space: pre-wrap; color: var(--market-text); font: var(--dsw-font-s-14); }
 .detailGroup + .detailGroup, .summary + .detailGroup { margin-block-start: var(--dsw-gap-section); }
 .detailGroup h3 + .summary { margin-block-start: var(--dsw-space-6); }
+
+:global(html[data-sprix-desktop]) .row.row[aria-expanded='true']:not(:disabled) {
+  box-shadow: inset 0 0 0 var(--sprix-workbench-rule) var(--border-selected-subtle);
+}
+
+:global(html[data-sprix-desktop]) .identity h2 {
+  font: var(--sprix-font-section);
+}
+
+:global(html[data-sprix-desktop]) .backBar.backBar {
+  padding-block-start: var(--space-4);
+}
+
+.startChat {
+  width: 100%;
+  margin-block: var(--dsw-space-16);
+}
+
+.inlinePanelTitle {
+  margin-inline-start: auto;
+  color: var(--text-primary);
+  font: var(--sprix-font-ui-medium);
+  white-space: nowrap;
+}

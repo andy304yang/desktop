@@ -23,6 +23,18 @@
   overflow: visible;
 }
 
+.desktopHeading {
+  align-self: center;
+  width: min(calc(100% - var(--space-32)), var(--dsh-composer-card-max-width));
+  margin-block-end: var(--space-12);
+  color: var(--text-primary);
+}
+
+.desktopHeading h1 {
+  margin: 0;
+  font: var(--dsw-font-ui-hero);
+}
+
 /* figma 34:10411: fish + title, gap 10, centered; 26/32 wt500. The preview
    badge is a product addition outside that source: a mono superscript pill
    riding the title's top-right. */

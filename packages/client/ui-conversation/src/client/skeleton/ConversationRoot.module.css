@@ -435,14 +435,6 @@
   display: flex;
   flex: none;
   flex-direction: column;
-  /* One cap for every scrolling text region a composer seat can hold: the
-     InputBar draft (figma Input 75:8208 max 14 lines × 24px line) and the
-     takeover panels' bodies top out at the same height, so electing a
-     takeover never grows the footer past the card it replaces. Declared on
-     the seat because it is the chain's only shared ancestor — fallback and
-     elected overlay are siblings — and custom properties inherit down to
-     whichever entry is mounted. */
-  --dsh-composer-text-max-height: 336px;
 }
 
 /* Active phase: header is ordinary column chrome above the scrollport (not
@@ -487,6 +479,9 @@
 }
 
 .scrollBody {
+  /* The draft, composer takeover, and transcript approval share the text cap. */
+  --dsh-composer-text-limit: 336px;
+  --dsh-composer-text-max-height: var(--dsh-composer-text-limit);
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -513,6 +508,14 @@
 .embeddedBody[data-content-phase='active'] .viewArea {
   flex: 1 0 auto;
   min-height: auto;
+}
+
+.scrollBody:has(> [data-sprix-transcript-tail]:not(:empty)) .viewArea {
+  flex-grow: 0;
+}
+
+.scrollBody > [data-sprix-transcript-tail]:not(:empty) + .composerSeat {
+  --dsh-composer-text-max-height: min(var(--dsh-composer-text-limit), calc(var(--dsh-conversation-viewport-height, 100dvh) / 2));
 }
 
 .root[data-phase='active'] .composerSeat,
@@ -592,6 +595,13 @@
   left: 0;
 }
 
+/* Reserve space for the editor while approval controls sit below the view. */
+.scrollBody:has([data-conversation-composer-overlay]) > [data-sprix-transcript-tail]:not(:empty) + .composerSeat {
+  position: sticky;
+  right: auto;
+  margin-inline-end: var(--dsh-scrollbar-width);
+}
+
 /* Hero phase: the composer stack (hero chrome + workspace row + card) is
    flex-centered in the column; composer phase docks it at the bottom. Flex,
    NOT absolute+transform: a transform would make this box the containing
@@ -648,4 +658,38 @@
 .root[data-phase='settling'] .composerSeat,
 .embeddedBody[data-content-phase='settling'] .composerSeat {
   visibility: hidden;
+}
+
+:global(html[data-sprix-desktop]) .header:where(:not(:has(.tabs))) {
+  align-items: center;
+  min-height: var(--shell-titlebar-h);
+  padding: 0 var(--space-20);
+  border-bottom: var(--dsh-hairline-width, .5px) solid var(--border-hairline);
+}
+
+:global(html[data-sprix-desktop]) .body:not(.embeddedBody) {
+  --dsh-chat-content-width: var(--dsh-chat-user-width, var(--thread-max-w));
+  --dsh-composer-card-max-width: var(--dsh-chat-content-width);
+}
+
+.composerCapsule:not([data-sprix-hero-capsule]) { display: contents; }
+
+.composerCapsule[data-sprix-hero-capsule] {
+  align-self: center;
+  box-sizing: border-box;
+  width: min(calc(100% - var(--space-32)), var(--dsh-composer-card-max-width));
+  border-radius: var(--radius-lg);
+  background: var(--bg-canvas);
+  box-shadow: inset 0 0 0 var(--dsh-hairline-width, .5px) var(--border-control), var(--shadow-popover);
+}
+
+.composerCapsule .heroWorkspaceRow {
+  flex-wrap: wrap;
+  padding-inline: var(--space-16);
+}
+
+.desktopHeroActions {
+  align-self: center;
+  width: min(calc(100% - var(--space-32)), var(--dsh-composer-card-max-width));
+  margin-block-start: var(--space-12);
 }

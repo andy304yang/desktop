@@ -383,3 +383,48 @@
 .overlayLayer > * {
   pointer-events: auto;
 }
+
+:global(html[data-sprix-desktop][data-platform='darwin']) {
+  --dsh-frame-top-clearance: var(--shell-titlebar-h);
+}
+
+:global(html[data-sprix-desktop]) .frame,
+:global(html[data-sprix-desktop][data-platform='darwin']) .frame[data-sidebar-collapsed] {
+  --dsh-frame-leading-clearance: 0px;
+  background: var(--bg-app-shell);
+}
+
+:global(html[data-sprix-desktop]) .frame .sidebarCol {
+  background: var(--bg-app-shell);
+  border: none;
+}
+
+:global(html[data-sprix-desktop]) .frame .centerCol {
+  margin: var(--shell-inset) var(--shell-inset) var(--shell-inset) 0;
+  border: var(--dsh-hairline-width, .5px) solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+}
+
+:global(html[data-sprix-desktop]) .frame:has(.globalRightWorkspace:not([hidden])) .centerCol {
+  margin-inline-end: 0;
+  border-inline-end: none;
+  border-start-end-radius: var(--radius-none);
+  border-end-end-radius: var(--radius-none);
+}
+
+:global(html[data-sprix-desktop]) .frame .rightbarCol {
+  background: transparent;
+}
+
+:global(html[data-sprix-desktop]) .globalRightWorkspace:not([hidden]) {
+  box-sizing: border-box;
+  height: calc(100% - var(--shell-inset) * 2);
+  margin: var(--shell-inset) var(--shell-inset) var(--shell-inset) 0;
+  overflow: clip;
+  border: var(--dsh-hairline-width, .5px) solid var(--border-hairline);
+  border-inline-start: none;
+  border-start-end-radius: var(--radius-md);
+  border-end-end-radius: var(--radius-md);
+  background: var(--bg-canvas);
+}

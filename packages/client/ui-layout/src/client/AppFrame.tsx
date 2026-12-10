@@ -19,7 +19,7 @@ import type { ReactNode } from 'react'
 import type {
   HostObservable, InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime, PropsStore,
 } from '@deepseek-ai/dsh-client-ui-slots'
-import { CENTER_MIN, clampWidth, computeColumns, RIGHTBAR_DEFAULT_RATIO, RIGHTBAR_MAX_RATIO, RIGHTBAR_MIN, SIDEBAR_AUTO_COLLAPSE, SIDEBAR_COLLAPSED, SIDEBAR_DEFAULT, SIDEBAR_DRAWER_BREAKPOINT } from './columns.ts'
+import { CENTER_MIN, clampWidth, computeColumns, RIGHTBAR_DEFAULT_RATIO, RIGHTBAR_MAX_RATIO, RIGHTBAR_MIN, SIDEBAR_AUTO_COLLAPSE, SIDEBAR_COLLAPSED, SIDEBAR_DEFAULT, SIDEBAR_DRAWER_BREAKPOINT, SPRIX_DESKTOP_COLUMNS } from './columns.ts'
 import type { MainPanelOwnerProps } from './index.ts'
 import { DocumentTitle } from './DocumentTitle.tsx'
 import type { createLayoutStore } from './stores.ts'
@@ -180,11 +180,12 @@ export function AppFrame({
     }
   }, [actions])
 
-  const narrow = viewport < SIDEBAR_AUTO_COLLAPSE
+  const sprix = document.documentElement.hasAttribute('data-sprix-desktop')
+  const narrow = viewport < (sprix ? SPRIX_DESKTOP_COLUMNS.collapseAt : SIDEBAR_AUTO_COLLAPSE)
   const windowsTitlebar = document.documentElement.hasAttribute('data-windows-titlebar')
-  const drawer = viewport < SIDEBAR_DRAWER_BREAKPOINT && !windowsTitlebar
-  const centeredSidebar = foldedLandscape && viewport >= SIDEBAR_DRAWER_BREAKPOINT
   const sidebarCollapsed = narrow ? !layoutInfo.narrowExpanded : layoutInfo.sidebar === 0
+  const drawer = viewport < SIDEBAR_DRAWER_BREAKPOINT && !windowsTitlebar && (!sprix || !sidebarCollapsed)
+  const centeredSidebar = !sprix && foldedLandscape && viewport >= SIDEBAR_DRAWER_BREAKPOINT
   const drawerOpen = drawer && !sidebarCollapsed
   // Entering drawer mode from a collapsed rail hides the backing immediately.
   const [sidebarTransition, setSidebarTransition] = useState({ drawer, collapsed: sidebarCollapsed, instant: true })
@@ -193,19 +194,24 @@ export function AppFrame({
   }
   const sidebarPreference = sidebarCollapsed
     ? 0
-    : layoutInfo.sidebar === 0 ? SIDEBAR_DEFAULT : layoutInfo.sidebar
-  const rightbarPreference = layoutInfo.rightbar ?? viewport * RIGHTBAR_DEFAULT_RATIO
-  // Desktop reopen controls occupy the frame's shell.leading seat (macOS) or
-  // the Windows caption row; neither platform keeps an icon rail.
+    : layoutInfo.sidebar === 0 ? (sprix ? SPRIX_DESKTOP_COLUMNS.sidebar : SIDEBAR_DEFAULT) : layoutInfo.sidebar
+  const rightbarPreference = layoutInfo.rightbar
+    ?? (sprix ? SPRIX_DESKTOP_COLUMNS.inspector : viewport * RIGHTBAR_DEFAULT_RATIO)
+  // Windows keeps reopen controls in the caption, with no collapsed column.
   const darwin = document.documentElement.dataset.platform === 'darwin'
-  const collapsedWidth = drawer || darwin || windowsTitlebar ? 0 : SIDEBAR_COLLAPSED
+  const collapsedWidth = windowsTitlebar ? 0 : sprix ? SPRIX_DESKTOP_COLUMNS.rail
+    : drawer || darwin ? 0 : SIDEBAR_COLLAPSED
+  const sidebarMin = sprix ? SPRIX_DESKTOP_COLUMNS.sidebar : undefined
+  const rightbarMin = sprix ? SPRIX_DESKTOP_COLUMNS.inspector : RIGHTBAR_MIN
   // Opening on a narrow frame collapses the left sidebar. Eligibility must
   // include that space before the occupant's first shown report arrives.
   const normal = computeColumns(
-    viewport, (panelId === null ? !rightbarShown && narrow : drawer) ? 0 : sidebarPreference, rightbarPreference, collapsedWidth, centeredSidebar,
+    viewport, (panelId === null ? !rightbarShown && narrow : drawer) ? 0 : sidebarPreference,
+    rightbarPreference, collapsedWidth, centeredSidebar, sidebarMin, rightbarMin,
   )
   const cols = computeColumns(
-    viewport, drawer ? 0 : sidebarPreference, rightbarTrack ? rightbarPreference : 0, collapsedWidth, centeredSidebar,
+    viewport, drawer ? 0 : sidebarPreference, rightbarTrack ? rightbarPreference : 0,
+    collapsedWidth, centeredSidebar, sidebarMin, rightbarMin,
   )
   const colsRef = useRef(cols)
   colsRef.current = cols
@@ -279,7 +285,7 @@ export function AppFrame({
   // it priced the squeeze itself, the centre column absorbed each width change
   // whole and was corrected two frames later — visible jitter. cols keeps only
   // the discrete decisions (track present, collapse state) and the drag base.
-  const rightbarMax = cols.rightbar === 0 ? 0 : clampWidth(rightbarPreference, RIGHTBAR_MIN, viewport * RIGHTBAR_MAX_RATIO)
+  const rightbarMax = cols.rightbar === 0 ? 0 : clampWidth(rightbarPreference, rightbarMin, viewport * RIGHTBAR_MAX_RATIO)
   const sidebarWidth = drawer
     ? Math.min(layoutInfo.sidebar || SIDEBAR_DEFAULT, Math.max(0, viewport - 48))
     : cols.sidebar
@@ -304,7 +310,7 @@ export function AppFrame({
   // Windows native captions keep their controls in the caption row instead.
   // AppFrame.module.css reserves clearance for the seat's rendered controls.
   const leading = useMemo(() => renderSlot('shell.leading', {}), [renderSlot])
-  const leadingMounted = drawer || darwin && sidebarCollapsed
+  const leadingMounted = !sprix && (drawer || darwin && sidebarCollapsed)
 
   return (
     <div

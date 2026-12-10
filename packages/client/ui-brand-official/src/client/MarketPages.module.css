@@ -383,3 +383,126 @@ pre.deliveryText { white-space: pre-wrap; }
 .fileList .agentImportCandidate { display: grid; overflow-wrap: anywhere; }
 .agentAnalysisModal { max-height: 100%; }
 .agentAnalysisContent { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+
+:global(html[data-sprix-desktop]) .splitPage {
+  container-type: inline-size;
+  --sprix-workbench-content-max: var(--content-max-w);
+  --sprix-workbench-row-min: var(--row-h-double);
+  --sprix-workbench-row-compact: var(--row-h-single);
+  --market-line: var(--border-hairline);
+  --market-surface: var(--bg-canvas);
+  font: var(--sprix-font-ui);
+}
+
+:global(html[data-sprix-desktop]) .content {
+  --sprix-workbench-gutter: var(--space-32);
+}
+
+:global(html[data-sprix-desktop]) .content:has(.workspaceToolbar) {
+  --sprix-workbench-inline-padding: max(var(--sprix-workbench-gutter), calc((100cqi - var(--sprix-workbench-content-max)) / 2));
+  padding-block-start: 0;
+  padding-inline: var(--sprix-workbench-inline-padding);
+}
+
+.content:has(> .mcpConfig[data-sprix-applications]) {
+  padding: 0;
+}
+
+.content > .mcpConfig[data-sprix-applications] > .panelHeader {
+  padding-inline: var(--space-20);
+}
+
+.content > .mcpConfig[data-sprix-applications] :is(.mcpListPane, .capabilityBody) {
+  padding-inline: max(var(--sprix-workbench-gutter), calc((100% - var(--sprix-workbench-content-max)) / 2));
+}
+
+.mcpConfig[data-sprix-applications] .capabilitySearch {
+  max-inline-size: 320px;
+}
+
+.mcpConfig[data-sprix-applications] .capabilityState {
+  padding-inline: 0;
+  background: transparent;
+}
+
+.fullPageHeading {
+  margin: 0;
+  font: var(--dsw-font-ui-page);
+}
+
+:global(html[data-sprix-desktop]) .mcpAppRow.mcpAppRow {
+  height: auto;
+}
+
+.mcpAppRow > .mcpAppStatus {
+  display: inline-flex;
+  flex: 0 1 auto;
+  margin-inline-start: auto;
+}
+
+.workspaceToolbar {
+  box-sizing: border-box;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: var(--shell-titlebar-h);
+  margin: 0 calc(-1 * var(--sprix-workbench-inline-padding)) var(--space-24);
+  padding: 0 var(--space-20);
+  gap: var(--space-8);
+  border-bottom: var(--sprix-workbench-rule) solid var(--border-hairline);
+  background: var(--bg-canvas);
+}
+
+.toolbarTitle {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font: var(--sprix-font-ui-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:global(html[data-sprix-desktop]) .panelHeader {
+  box-sizing: border-box;
+  min-height: var(--shell-titlebar-h);
+  padding-block: var(--space-4);
+  border-bottom-color: var(--border-hairline);
+}
+
+:global(html[data-sprix-desktop]) .panelTitle h2 {
+  font: var(--sprix-font-ui-medium);
+}
+
+:global(html[data-sprix-desktop]) .panelIcon.panelIcon {
+  block-size: var(--control-h-icon);
+  inline-size: var(--control-h-icon);
+}
+
+:global(html[data-sprix-desktop]) .connectModal.connectModal {
+  width: min(460px, 100%);
+}
+
+.workspaceEmpty {
+  display: grid;
+  justify-items: center;
+  gap: var(--dsw-space-12);
+  max-width: 360px;
+  min-block-size: 44vh;
+  align-content: center;
+  margin: 0 auto var(--dsw-space-32);
+  text-align: center;
+}
+
+@media (max-width: 767px) {
+  :global(html[data-sprix-desktop]) .content {
+    --sprix-workbench-gutter: var(--space-20);
+  }
+
+  .workspaceToolbar {
+    padding-inline: var(--space-16);
+    margin-block-end: var(--space-16);
+  }
+}

@@ -2,7 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import {
-  Button, IconAgentPresetOutlineRegular, IconBrowseOutlineRegular, IconChecklistOutlineRegular,
+  Button, IconAgentPresetOutlineRegular, IconBrowseOutlineRegular, IconChecklistOutlineRegular, IconChevronRightOutlineRegular,
   IconListPenOutlineRegular, IconSendOutlineRegular, IconSparkleRegular, Modal, Tag,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import css from './HomeWorkspace.module.css'
@@ -132,6 +132,7 @@ Pick<PropsRuntime<'conversation.hero.actions'>, 'inputActions' | 'useInput'> & {
   const enabled = participation === undefined ? undefined : participation !== 'disabled'
   const input = useInput(state => state)
   const blocked = input.phase !== 'plain'
+  const desktopRows = !compact && document.documentElement.hasAttribute('data-sprix-desktop')
   const [replace, setReplace] = useState<{ input: typeof input; enabled: typeof enabled }>()
   const receivingLabel = enabled === undefined ? '查询接单状态' : enabled ? '关闭接单' : '开启接单'
   const receivingPrompt = enabled === undefined ? '帮我查询自动接单' : enabled ? '帮我关闭自动接单' : '帮我开启自动接单'
@@ -159,13 +160,15 @@ Pick<PropsRuntime<'conversation.hero.actions'>, 'inputActions' | 'useInput'> & {
   return <>
     <div className={compact ? css.quickActions : css.heroActions} data-sprix-hero-actions={!compact || undefined}
       role="group" aria-label="对话快捷操作">
-      <Button variant={compact ? 'ghost' : 'outline'} size="sm" disabled={blocked}
+      <Button variant={compact || desktopRows ? 'ghost' : 'outline'} size="sm" disabled={blocked}
         aria-label={t('delegation.action')} title={t('delegation.hint')} icon={<IconSendOutlineRegular />} onClick={prefillDelegation}>
         <span>{t('delegation.action')}</span>
+        {desktopRows && <IconChevronRightOutlineRegular aria-hidden="true" />}
       </Button>
-      <Button variant={compact ? 'ghost' : 'outline'} size="sm" disabled={blocked}
+      <Button variant={compact || desktopRows ? 'ghost' : 'outline'} size="sm" disabled={blocked}
         aria-label={receivingLabel} icon={<IconSparkleRegular />} onClick={prefillReceiving}>
         <span>{receivingLabel}</span>
+        {desktopRows && <IconChevronRightOutlineRegular aria-hidden="true" />}
       </Button>
     </div>
     {replace && <Modal open title="替换当前草稿？" closeLabel="关闭草稿提示" onClose={() => setReplace(undefined)}
@@ -185,7 +188,8 @@ Pick<PropsRuntime<'conversation.hero.actions'>, 'inputActions' | 'useInput'> & {
 
 export function WorkspaceHeroActions(props: PropsRuntime<'conversation.hero.actions'> & { t: TaskFlowTranslate }) {
   return <>
-    <h1 className={css.projectHeadline} data-sprix-project-headline="">{props.t('home.heading')}</h1>
+    {!document.documentElement.hasAttribute('data-sprix-desktop') &&
+      <h1 className={css.projectHeadline} data-sprix-project-headline="">{props.t('home.heading')}</h1>}
     <WorkspaceActions {...props} compact={false} />
   </>
 }

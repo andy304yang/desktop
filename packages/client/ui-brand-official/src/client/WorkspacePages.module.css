@@ -128,3 +128,59 @@
 .agree a { color: var(--dsw-alias-link); text-underline-offset: 2px; }
 .submit { width: 100%; }
 .loginActions { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--dsw-space-8); }
+
+:global(html[data-sprix-desktop]) .workspaceFrame .workspaceDragStrip {
+  display: none;
+}
+
+:global(html[data-sprix-desktop]) .workspaceStatus {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-12);
+  max-width: 360px;
+  min-block-size: 44vh;
+  align-content: center;
+  margin: 0 auto var(--space-32);
+  text-align: center;
+}
+
+.skillSources {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--dsw-space-2);
+  padding: var(--dsw-space-2);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--bg-surface-muted, var(--dsw-alias-bg-module-platform));
+}
+
+.skillSources > button[aria-pressed='true'] {
+  background: var(--bg-surface-elevated, var(--dsw-alias-bg-layer-1));
+  box-shadow: var(--shadow-sidebar-selected);
+}
+
+.skillList code {
+  font-family: var(--font-mono, var(--ds-font-family-code));
+  font-size: inherit;
+}
+
+:global(html[data-sprix-desktop]) .login {
+  background: var(--bg-app-shell);
+}
+
+:global(html[data-sprix-desktop]) .loginHeader {
+  justify-content: flex-end;
+  min-height: var(--shell-titlebar-h);
+}
+
+:global(html[data-sprix-desktop]) .loginHeader > :not(small) {
+  display: none;
+}
+
+:global(html[data-sprix-desktop]) .login form {
+  width: min(calc(100% - var(--space-48)), 380px);
+  padding: var(--space-32);
+}
+
+:global(html[data-sprix-desktop]) .login .submit {
+  height: var(--control-h-lg);
+}

@@ -209,6 +209,38 @@ it('opens a single Bot detail pane when the shell has no right track and returns
   await waitFor(() => { expect(document.activeElement).toBe(opener) })
 })
 
+it('keeps focus with the Agent detail as the shell moves it between wide and narrow layouts', async () => {
+  vi.stubGlobal('sprixTestMarket', { call: async (action: string) => action === 'accountProfile' ? { id: 'resize-focus' } : [] })
+  const target = document.body.appendChild(document.createElement('div'))
+  const setOpen = vi.fn()
+  const page = (canShow: boolean) => <>
+    <button>Other control</button>
+    <MyBotsPage t={taskFlowZh} rightWorkspace={{ target, canShow, setOpen }} />
+  </>
+  try {
+    const view = render(page(true))
+    const row = await screen.findByRole('button', { name: /^闪电 AI/ })
+    row.focus()
+    fireEvent.click(row)
+    const detail = within(target).getByRole('complementary', { name: 'Agent 详情' })
+    view.rerender(page(false))
+    await waitFor(() => expect(document.activeElement).toBe(detail))
+
+    within(detail).getByRole('button', { name: '返回我的 Agent' }).focus()
+    view.rerender(page(true))
+    await waitFor(() => expect(document.activeElement).toBe(detail))
+    expect(target.contains(detail)).toBe(true)
+
+    const other = screen.getByRole('button', { name: 'Other control' })
+    other.focus()
+    view.rerender(page(false))
+    expect(document.activeElement).toBe(other)
+  } finally {
+    cleanup()
+    target.remove()
+  }
+})
+
 it.each(['complete', 'cancel'])('keeps an application authorization across both layout changes, then can %s', async (outcome) => {
   vi.stubGlobal('sprixTestMarket', { call: async (action: string) =>
     action === 'accountProfile' ? { id: 'resize-auth-user' } : [] })

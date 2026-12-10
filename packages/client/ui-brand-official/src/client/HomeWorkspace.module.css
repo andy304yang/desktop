@@ -6,6 +6,23 @@
   text-wrap: balance;
 }
 .heroActions { display: flex; flex-wrap: wrap; gap: var(--dsw-space-8); margin-block: var(--dsw-space-4) var(--dsw-space-4); }
+
+:global(html[data-sprix-desktop]) .heroActions {
+  display: grid;
+  gap: var(--space-4);
+  margin: 0;
+}
+
+:global(html[data-sprix-desktop]) .heroActions button {
+  justify-content: flex-start;
+  min-height: var(--control-h-md);
+  font: var(--sprix-font-ui);
+}
+
+:global(html[data-sprix-desktop]) .heroActions button > svg:last-child {
+  margin-inline-start: auto;
+  color: var(--dsw-alias-label-tertiary);
+}
 .quickActions { display: flex; align-items: center; gap: var(--dsw-space-4); }
 .draftActions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--dsw-space-8); }
 
