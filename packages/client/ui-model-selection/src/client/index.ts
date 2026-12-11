@@ -29,6 +29,7 @@ import type { ModelSelectInjected } from './slots.ts'
 import { ModelSelect } from './ModelSelect.tsx'
 import { en, ja, es, fr, de, ru, pt, zh, type ModelKey } from './locales.ts'
 import { orderModelProviders } from './provider-order.ts'
+import { localCodexSetup } from './local-codex.ts'
 
 export { ModelDirectory } from './directory.ts'
 export type { ModelDirectoryState } from './directory.ts'
@@ -57,7 +58,8 @@ function optionsOf(directory: ModelDirectoryState, t: TranslateNS<'model'>): Sel
       rows.push({
         id: rowId(group.id, model.id),
         label: model.name,
-        group: { name: group.id, label: name },
+        group: model.id.startsWith('local-workbuddy-')
+          ? { name: `${group.id}/local-workbuddy`, label: '本机 WorkBuddy' } : { name: group.id, label: name },
         ...(directory.current !== null
           && directory.current.provider === group.id
           && directory.current.model === model.id
@@ -154,6 +156,11 @@ export function apply(ctx: ClientContext): void {
           const selection = selectionOf(directory.store.getSnapshot(), option.id)
           if (selection === undefined) {
             throw new Error('this provider\'s catalog failed to load — pick a model from a loaded group')
+          }
+          const setup = localCodexSetup(selection.model)
+          if (setup !== undefined) {
+            const connection = await setup.connect()
+            if (!connection.ok) throw new Error(connection.message)
           }
           const result = await directory.select(selection)
           if (!result.ok) {

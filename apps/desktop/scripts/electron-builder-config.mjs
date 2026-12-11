@@ -142,6 +142,7 @@ export function createElectronBuilderConfig(
     files: [
       'lib/main.js',
       'lib/operation-report-worker.js',
+      'lib/workbuddy-worker.js',
       'lib/welcome/design-platform.css',
       'lib/preload-app.cjs',
       'lib/preload-mandatory.cjs',

@@ -1,6 +1,8 @@
+import { watchFile, unwatchFile } from 'node:fs'
+import { workBuddyModels, workBuddyPrefix, workBuddyText } from './sprix-workbuddy.mjs'
 import { execFile, spawn } from 'node:child_process'
 import { createHash, randomInt, randomUUID } from 'node:crypto'
-import { lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { access, lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative } from 'node:path'
@@ -9,9 +11,39 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { LlmAdapter } from '@deepseek-ai/dsh-llm'
 
 const defaultModel = 'deepseek-v4-1-flash-261017'
-const models = new Set([defaultModel, 'gpt-6.2-sol', 'gpt-5.6-luna'])
-const imageTypes = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
+const localCodexPrefix = 'local-codex-'
+const codexModels = new Map([
+  ['gpt-6.2-sol', { name: '本机 Codex · GPT-6.2 Sol', contextWindow: 500_000 }],
+  ['gpt-5.6-luna', { name: '本机 Codex · GPT-5.6 Luna', contextWindow: 272_000 }],
+])
+const imageExtensions = new Map([['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/webp', 'webp'], ['image/gif', 'gif']])
 export const inject = ['llm']
+
+async function executable() {
+  const windows = process.platform === 'win32'
+  const candidates = windows ? [] : [join(homedir(), '.local/bin/codex'), join(homedir(), '.npm-global/bin/codex')]
+  if (windows && process.env.APPDATA && isAbsolute(process.env.APPDATA)) {
+    const modules = join(process.env.APPDATA, 'npm', 'node_modules')
+    const arch = process.arch === 'arm64' ? 'arm64' : 'x64'
+    const target = arch === 'arm64' ? 'aarch64' : 'x86_64'
+    const native = join('@openai', 'codex-win32-' + arch, 'vendor', target + '-pc-windows-msvc', 'bin', 'codex.exe')
+    candidates.push(join(modules, '@openai', 'codex', 'node_modules', native), join(modules, native))
+  }
+  if (process.platform === 'darwin') {
+    candidates.unshift('/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex')
+    candidates.push('/opt/homebrew/bin/codex')
+  }
+  if (!windows) candidates.push('/usr/local/bin/codex')
+  if (windows && process.env.USERPROFILE && isAbsolute(process.env.USERPROFILE)) {
+    candidates.unshift(join(process.env.USERPROFILE, '.local', 'bin', 'codex.exe'))
+  }
+  const managed = process.env.SPRIX_DESKTOP_CODEX_BINARY
+  if (managed && isAbsolute(managed)) candidates.unshift(managed)
+  for (const path of candidates) {
+    try { await access(path, constants.X_OK); return path } catch { /* Try the next CLI installation. */ }
+  }
+  return windows ? 'codex.exe' : 'codex'
+}
 
 const legacyDirectory = process.env.SPRIX_LEGACY_CLIENT_DIR || join(homedir(), 'Documents/ChatGPT/agent-new/sprix_ai_server-local-mcp/client')
 const assessmentDirectory = process.env.SPRIX_ASSESSMENT_CLIENT_DIR || join(homedir(), '.sprix-ai/codex-marketplace/plugins/sprix/scripts')
@@ -1838,6 +1870,98 @@ async function publishDraft(path, signal, draft, { account, sessionId, resolveSo
   }
 }
 
+function localCodexFailure(error, stderr, model) {
+  if (error.code === 'ENOENT') return '请在聊天框的模型菜单重新选择本机 Codex，完成安装后重试'
+  if (/model_not_found|unsupported_model|model.{0,90}(?:not supported|not available|does not exist|do not have access)/i.test(stderr)) {
+    return '当前 Codex 订阅无法使用 ' + model + '。请检查模型权限或手动选择其他可用模型'
+  }
+  if (/too many requests|rate limit|usage limit|\b429\b/i.test(stderr)) return '订阅请求受限，请稍后再试'
+  if (/not logged in|please log in|forced_login_method|\b401\b|unauthorized/i.test(stderr)) {
+    return '请在本机 Codex 使用 ChatGPT 账号登录后重试'
+  }
+  if (error.killed) return '等待模型响应超时，请重试'
+  return '请检查 Codex 登录状态和网络连接'
+}
+
+const agentResponseSchema = {
+  type: 'object',
+  properties: {
+    kind: { type: 'string', enum: ['answer', 'tool'] },
+    text: { type: 'string' },
+    tool: { type: 'string' },
+    arguments: { type: 'string' },
+  },
+  required: ['kind', 'text', 'tool', 'arguments'],
+  additionalProperties: false,
+}
+
+async function localText(history, system, signal, model, images = [], attachments, tools = []) {
+  signal?.throwIfAborted()
+  if (images.length > 20) throw new Error('当前对话引用了太多图片，请减少图片后重试。')
+  const cwd = await mkdtemp(join(tmpdir(), 'sprix-codex-'))
+  try {
+    const paths = []
+    for (const [index, ref] of images.entries()) {
+      if (!attachments) throw new Error('桌面附件服务暂不可用，请重试图片对话。')
+      signal?.throwIfAborted()
+      const image = await attachments.readImageRequest(ref, { width: ref.width, height: ref.height, maxBytes: ref.bytes }, signal)
+      const extension = imageExtensions.get(image.mediaType)
+      if (!extension) throw new Error('无法读取这张图片的格式。')
+      const path = join(cwd, `image-${index + 1}.${extension}`)
+      await writeFile(path, image.data, { mode: 0o600 })
+      paths.push(path)
+    }
+    const schemaPath = join(cwd, 'agent-response.json')
+    if (tools.length) await writeFile(schemaPath, JSON.stringify(agentResponseSchema), { mode: 0o600 })
+    const bin = await executable()
+    const args = ['exec', '--ignore-user-config', '--ignore-rules', '--ephemeral', '--skip-git-repo-check', '--sandbox', 'read-only',
+      '--disable', 'shell_tool', '--disable', 'unified_exec', '--disable', 'apps', '--disable', 'plugins',
+      '--disable', 'multi_agent', '-c', 'web_search="disabled"', '-c', 'forced_login_method="chatgpt"', '-m', model,
+      ...(paths.length ? [`--image=${paths.join(',')}`] : []),
+      ...(tools.length ? ['--output-schema', schemaPath] : []), '-']
+    // Let Codex own credentials and prevent inherited API keys or endpoint overrides.
+    const env = { ...process.env }
+    for (const name of Object.keys(env)) {
+      if (['OPENAI_API_KEY', 'CODEX_API_KEY', 'OPENAI_BASE_URL', 'CODEX_ACCESS_TOKEN'].includes(name.toUpperCase())) delete env[name]
+    }
+    const processOptions = { cwd, env, signal, windowsHide: true }
+    await new Promise((resolve, reject) => {
+      execFile(bin, ['login', 'status'], { ...processOptions, timeout: 10000 }, (error, stdout, stderr) => {
+        if (signal?.aborted) return reject(signal.reason)
+        if (error?.code === 'ENOENT') return reject(new Error(localCodexFailure(error, stderr, model)))
+        if (error || !/^Logged in using ChatGPT\b/m.test(stdout + '\n' + stderr)) {
+          return reject(new Error('请在聊天框的模型菜单重新选择本机 Codex，并在浏览器中完成 ChatGPT 登录。'))
+        }
+        resolve()
+      })
+    })
+    return await new Promise((resolve, reject) => {
+      const child = execFile(bin, args, { ...processOptions, timeout: 120000, maxBuffer: 4 * 1024 * 1024 },
+        (error, stdout, stderr) => {
+          if (error) {
+            reject(signal?.aborted ? signal.reason : new Error('本机 Codex 调用失败：' + localCodexFailure(error, stderr, model)))
+          } else if (!stdout.trim()) reject(new Error('本机 Codex 返回了空回复'))
+          else resolve(stdout.trim())
+        })
+      child.stdin?.on('error', () => {}) // Process failures are reported by the completion callback.
+      child.stdin?.end(JSON.stringify({
+        instruction: '按对话上下文回答最新的真实用户消息。附带的图片按对话中的序号对应。' +
+          '普通文件只提供引用，请勿声称读过未提供内容的文件。' +
+          '可以解释历史业务回执，不能把历史回执写成刚执行的结果，也不能编造报价、发布、接单或交付状态。' +
+          (tools.length
+            ? '只可以调用 tools 中列出的工具。用户明确指定或任务明确匹配关联技能时，先请求调用 skill，再依据返回的技能说明处理。' +
+              '如果需要工具，每次只返回一个 kind=tool，tool 填工具名，arguments 填 JSON 对象的字符串，text 留空。' +
+              '桌面会实际执行并提供 tool 角色的结果。不要重复已完成的调用，不要假定调用成功。' +
+              '已经获得所需结果或无需调用时，返回 kind=answer、填写 text，tool 和 arguments 留空。'
+            : '本轮没有可以调用的工具。'),
+        system,
+        history,
+        ...(tools.length ? { tools } : {}),
+      }))
+    })
+  } finally { await rm(cwd, { recursive: true, force: true }) }
+}
+
 async function arkText(history, system, signal, completeModel, images = [], attachments, tools = []) {
   const toolInstructions = tools.length ? [
     '用户指定或任务明确匹配关联技能时，先请求调用 skill，再按工具返回的说明处理。',
@@ -1866,7 +1990,7 @@ async function arkText(history, system, signal, completeModel, images = [], atta
     for (const ref of images) {
       signal?.throwIfAborted()
       const image = await attachments.readImageRequest(ref, { width: ref.width, height: ref.height, maxBytes: ref.bytes }, signal)
-      if (!imageTypes.has(image.mediaType)) throw new Error('无法读取这张图片的格式。')
+      if (!imageExtensions.has(image.mediaType)) throw new Error('无法读取这张图片的格式。')
       content.push({ type: 'image_url', image_url: { url: 'data:' + image.mediaType + ';base64,' + Buffer.from(image.data).toString('base64') } })
     }
     messages.push({ role: 'user', content })
@@ -1953,7 +2077,7 @@ function agentResponse(output) {
 
 export class SprixCodex extends LlmAdapter {
   constructor(resolveAttachments = () => undefined, resolveSourceWorkspace = () => undefined, onPublication, prepareClaim,
-    mayUseConversation, resolveAgentSkills, resolveDesktopApps = () => [], completeModel = unavailableModel) {
+    mayUseConversation, resolveAgentSkills, resolveDesktopApps = () => [], completeModel = unavailableModel, useLocalCodex = false) {
     super()
     this.resolveAttachments = resolveAttachments
     this.resolveSourceWorkspace = resolveSourceWorkspace
@@ -1963,22 +2087,59 @@ export class SprixCodex extends LlmAdapter {
     this.resolveAgentSkills = resolveAgentSkills
     this.resolveDesktopApps = resolveDesktopApps
     this.completeModel = completeModel
+    this.useLocalCodex = useLocalCodex
   }
 
   providerInfo(id) { return { id, name: '火山方舟' } }
   async listModels(provider) {
-    return [await this.resolveModel(provider, defaultModel)]
+    const ids = [defaultModel]
+    if (this.useLocalCodex) {
+      for (const model of codexModels.keys()) {
+        ids.push(this.useLocalCodex === 'packaged' ? localCodexPrefix + model : model)
+      }
+    }
+    const models = await Promise.all(ids.map(id => this.resolveModel(provider, id)))
+    return [...models, ...(await workBuddyModels()).map(({ id, name }) => ({
+      provider, id: workBuddyPrefix + id, name: '本机 WorkBuddy · ' + name, inputModalities: ['text'], context: { contextWindow: 32_768 },
+    }))]
+  }
+  localModel(model) {
+    if (this.useLocalCodex === 'packaged') {
+      if (!model.startsWith(localCodexPrefix)) return undefined
+      const id = model.slice(localCodexPrefix.length)
+      return codexModels.has(id) ? id : undefined
+    }
+    return this.useLocalCodex && codexModels.has(model) ? model : undefined
   }
   async resolveModel(provider, model) {
-    if (!models.has(model)) throw new Error('此接入支持 ' + defaultModel)
+    if (model.startsWith(workBuddyPrefix)) {
+      const found = (await workBuddyModels()).find(entry => workBuddyPrefix + entry.id === model)
+      if (!found) throw new Error('WorkBuddy 模型不可用，请在设置中重新连接。')
+      return { provider, id: model, name: '本机 WorkBuddy · ' + found.name, inputModalities: ['text'], context: { contextWindow: 32_768 } }
+    }
+    const local = codexModels.get(this.localModel(model))
+    if (!local && model !== defaultModel && !codexModels.has(model)) throw new Error('找不到所选的桌面模型。')
     return {
-      provider, id: model, name: 'DeepSeek V4.1 Flash',
+      provider, id: model, name: local?.name ?? 'DeepSeek V4.1 Flash',
       inputModalities: this.resolveAttachments() ? ['text', 'image'] : ['text'],
-      context: { contextWindow: 262_144 },
+      context: { contextWindow: local?.contextWindow ?? 262_144 },
     }
   }
   async *stream(options) {
-    if (!models.has(options.model)) throw new Error('此接入支持 ' + defaultModel)
+    if (options.model.startsWith(workBuddyPrefix)) {
+      await this.resolveModel(options.provider, options.model)
+      if (options.purpose) throw new Error('WorkBuddy 适用于当前用户的本机聊天。')
+      const text = await workBuddyText(options.messages, options.model.slice(workBuddyPrefix.length), options.signal)
+      yield { type: 'block-start', index: 0, blockType: 'text' }
+      yield { type: 'text-delta', index: 0, text }
+      yield { type: 'block-end', index: 0, block: { type: 'text', text } }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+      return
+    }
+    const localModel = this.localModel(options.model)
+    if (!localModel && options.model !== defaultModel && !codexModels.has(options.model)) {
+      throw new Error('找不到所选的桌面模型。')
+    }
     // Context reminders can appear after the composer message. Only a current human turn can mutate market state.
     const lastTurn = options.messages.findLast(message => message.role === 'assistant' || message.role === 'tool' ||
       (message.role === 'user' && message.source?.kind === 'user'))
@@ -2106,8 +2267,11 @@ export class SprixCodex extends LlmAdapter {
       return [{ role, ...result, text }]
     }).filter(message => message.text || message.role === 'tool')
     const system = localAgentSystem(options.system, localAgent, this.resolveAgentSkills ? skills : localAgent?.skills)
-    const output = await arkText(history, system, options.signal, this.completeModel,
-      [...images.values()].map(image => image.ref), this.resolveAttachments(), tools)
+    const references = [...images.values()].map(image => image.ref)
+    const attachments = this.resolveAttachments()
+    const output = localModel
+      ? await localText(history, system, options.signal, localModel, references, attachments, tools)
+      : await arkText(history, system, options.signal, this.completeModel, references, attachments, tools)
     const response = tools.length ? agentResponse(output) : { kind: 'answer', text: output }
     if (response.kind === 'tool') {
       const tool = tools.find(tool => tool.name === response.tool)
@@ -2167,7 +2331,14 @@ export function apply(ctx) {
     (options, profile) => localAgentSkills(ctx, options, profile),
     () => ctx.get('mcpManager')?.desktopApplications() ?? [],
     (request, signal) => (ctx.get('sprixDesktopModel')?.complete ?? unavailableModel)(request, signal),
+    process.env.SPRIX_DESKTOP_LOCAL_CODEX === 'packaged' ? 'packaged' : process.env.SPRIX_DESKTOP_LOCAL_CODEX === 'development',
   ))
+  if (process.env.SPRIX_WORKBUDDY_HOME) ctx.effect(() => {
+    const path = join(process.env.SPRIX_WORKBUDDY_HOME, 'models.json')
+    const refresh = () => ctx.emit('llm/models-updated', 'sprix-codex')
+    watchFile(path, { interval: 500, persistent: false }, refresh)
+    return () => unwatchFile(path, refresh)
+  }, 'WorkBuddy model catalog')
   ctx.provide('sprixReceivingActivity', {
     settleForExit: settleReceivingForExit,
     snapshot() {

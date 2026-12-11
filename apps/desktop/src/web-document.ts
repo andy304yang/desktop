@@ -7,6 +7,7 @@ const MIME: Readonly<Record<string, string>> = {
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json',
   '.woff2': 'font/woff2', '.png': 'image/png', '.ico': 'image/x-icon',
 }
+const BOOT_PLACEHOLDER = '<p role="status" data-desktop-startup style="position:fixed;inset:0;display:grid;place-items:center;margin:0;color:#6b7280;font:15px -apple-system,BlinkMacSystemFont,sans-serif">正在启动闪电 AI…</p>'
 const BOOT = '<script>globalThis.__DSH_BOOT_READY__ = Promise.withResolvers()</script>'
 
 /**
@@ -29,7 +30,8 @@ export async function serveWebDocument(request: Request, root: string): Promise<
     throw error
   }
   const content = pathname === '/' || pathname === '/index.html'
-    ? body.toString().replace('<head>', '<head>' + BOOT) : new Uint8Array(body)
+    ? body.toString().replace('<head>', '<head>' + BOOT)
+      .replace('<div id="root"></div>', '<div id="root">' + BOOT_PLACEHOLDER + '</div>') : new Uint8Array(body)
   return new Response(request.method === 'HEAD' ? null : content, {
     headers: { 'content-type': MIME[extname(target)] ?? 'application/octet-stream' },
   })

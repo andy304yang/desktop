@@ -130,7 +130,20 @@ if (location.protocol === `${SCHEME}:` && location.hostname === 'app') {
       return () => { ipcRenderer.off('sprix:session-expired', handle) }
     },
   })
+  contextBridge.exposeInMainWorld('sprixLocalCodex', {
+    connect: (provider: 'codex' | 'workbuddy' = 'codex') => ipcRenderer.invoke('sprix:connect-local-codex', provider),
+    status: (provider: 'codex' | 'workbuddy') => ipcRenderer.invoke('sprix:local-cli-status', provider),
+    onProgress(listener: (phase: 'checking' | 'installing' | 'signing-in') => void) {
+      const handle = (_event: unknown, phase: unknown) => {
+        if (phase === 'checking' || phase === 'installing' || phase === 'signing-in') listener(phase)
+      }
+      ipcRenderer.on('sprix:local-codex-progress', handle)
+      return () => ipcRenderer.off('sprix:local-codex-progress', handle)
+    },
+    cancel: (provider: 'codex' | 'workbuddy' = 'codex') => ipcRenderer.invoke('sprix:cancel-local-codex', provider),
+  })
   contextBridge.exposeInMainWorld('dshDesktopBoot', {
+    mounted: () => ipcRenderer.invoke(DESKTOP_IPC.bootMounted) as Promise<void>,
     ready: () => ipcRenderer.invoke(DESKTOP_IPC.boot) as Promise<unknown>,
     failed: (message: string) => ipcRenderer.invoke(DESKTOP_IPC.bootFailed, message) as Promise<void>,
   })

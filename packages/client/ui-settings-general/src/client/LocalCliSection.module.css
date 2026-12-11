@@ -1,0 +1,8 @@
+.section { display: grid; align-content: start; gap: 20px; }
+.description { margin: 0; line-height: 1.6; opacity: 0.76; }
+.providers { display: flex; flex-wrap: wrap; gap: 12px 24px; border: 0; padding: 0; margin: 0; }
+.providers legend { padding: 0; margin-bottom: 10px; font-weight: 600; }
+.providers label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.details { display: grid; gap: 10px; padding-block: 16px; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.actions a { text-underline-offset: 3px; }

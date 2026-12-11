@@ -155,6 +155,36 @@ describe('ModelSelect label slot', () => {
   })
 })
 
+it('connects a local Codex model before switching and lets the user retry', async () => {
+  const name = '本机 Codex · GPT-6.2 Sol'
+  const model = 'local-codex-gpt-6.2-sol'
+  const group = state().groups[0]!
+  const directory = createSnapshotStore(state({ groups: [{ ...group, models: [...group.models, { id: model, name }] }] }))
+  const result = Promise.withResolvers<{ ok: false; message: string }>()
+  const connect = vi.fn().mockImplementationOnce(() => result.promise).mockResolvedValueOnce({ ok: true })
+  let progress: ((phase: 'installing' | 'signing-in') => void) | undefined
+  const onProgress = vi.fn((listener: typeof progress) => { progress = listener; return () => { progress = undefined } })
+  vi.stubGlobal('sprixLocalCodex', { connect, onProgress, cancel: vi.fn() })
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  const select = vi.fn(async () => ({ ok: true as const, value: undefined }))
+  render(<ModelSelect renderSlot={renderLabel} locked={false} available directory={directory} load={vi.fn()}
+    resolveText={resolveText} select={select} t={t} />)
+  fireEvent.click(screen.getByRole('button', { name: /^选择模型/ }))
+  fireEvent.click(screen.getByRole('menuitem', { name: /^模型/ }))
+  const codex = screen.getByRole('menuitemradio', { name })
+  fireEvent.click(codex)
+  expect(screen.getByRole('status').textContent).toContain('正在检查本机 Codex CLI')
+  act(() => { progress?.('installing') })
+  expect(screen.getByRole('status').textContent).toContain('未找到 Codex CLI')
+  act(() => { progress?.('signing-in') })
+  expect(screen.getByRole('status').textContent).toContain('请在打开的浏览器里登录')
+  expect(select).not.toHaveBeenCalled()
+  result.resolve({ ok: false, message: '请重试连接' })
+  expect((await screen.findByRole('alert')).textContent).toBe('请重试连接')
+  fireEvent.click(codex)
+  await waitFor(() => { expect(select).toHaveBeenCalledWith({ provider: group.id, model }) })
+})
+
 describe('ModelSelect catalog badges', () => {
   const BADGE = { text: { en: 'New', zh: '新' }, tone: 'info' } as const
   const badged = () => state({

@@ -43,9 +43,16 @@ import type { PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/d
 import type { ModelLabelOwner, ModelSelectInjected } from './slots.ts'
 import css from './ModelSelect.module.css'
 import { orderModelProviders } from './provider-order.ts'
+import { desktopCodexBridge, localCodexSetup, type LocalCodexPhase } from './local-codex.ts'
 
 /** Which pane the dropdown shows: the two-row root or one drilled-in list. */
 type Pane = 'root' | 'model' | 'effort'
+
+const codexProgress: Record<LocalCodexPhase, string> = {
+  checking: '正在检查本机 Codex CLI 和登录状态…',
+  installing: '这台 Mac 上未找到 Codex CLI，闪电 AI 正在下载安装。你可以在这里等待。',
+  'signing-in': 'Codex CLI 已就绪。请在打开的浏览器里登录自己的 ChatGPT 账号，完成后会自动切换模型。',
+}
 
 /** One dynamic effort row; undefined means preserve the provider default. */
 interface EffortChoice {
@@ -69,6 +76,10 @@ export function ModelSelect(
     fn => directory.subscribe(fn),
     () => directory.getSnapshot(),
   )
+  const [codexPhase, setCodexPhase] = useState<LocalCodexPhase | null>(null)
+  const connectingCodex = codexPhase !== null
+  const [codexError, setCodexError] = useState<string | null>(null)
+  const cancelCodex = useRef(false)
   const [open, setOpen] = useState(false)
   const [pane, setPane] = useState<Pane>('root')
   const [query, setQuery] = useState('')
@@ -93,13 +104,19 @@ export function ModelSelect(
   }
 
   const accountProviderName = t('provider.account')
-  const groups = useMemo(() => orderModelProviders(state.groups).map(group => ({
-    ...group,
-    provider: {
-      id: group.id,
-      name: group.id === 'deepseek-account' ? accountProviderName : group.name,
-    },
-  })), [state.groups, accountProviderName])
+  const groups = useMemo(() => orderModelProviders(state.groups).flatMap((group) => {
+    const provider = { id: group.id, name: group.id === 'deepseek-account' ? accountProviderName : group.name }
+    const workBuddyModels = group.models.filter(model => model.id.startsWith('local-workbuddy-'))
+    const models = group.models.filter(model => localCodexSetup(model.id) === undefined && !model.id.startsWith('local-workbuddy-'))
+    const localModels = group.models.filter(model => localCodexSetup(model.id) !== undefined)
+    return [
+      ...(models.length > 0 ? [{ ...group, key: group.id, local: false, provider, models }] : []),
+      ...(workBuddyModels.length > 0 ? [{ ...group, key: `${group.id}/local-workbuddy`, local: false,
+        provider: { id: group.id, name: '本机 WorkBuddy' }, models: workBuddyModels }] : []),
+      ...(localModels.length > 0 ? [{ ...group, key: `${group.id}/local-codex`, local: true,
+        provider: { id: group.id, name: '本机 Codex' }, models: localModels }] : []),
+    ]
+  }), [state.groups, accountProviderName])
   const choices = useMemo(() => groups.flatMap(group =>
     group.models.map(model => ({
       group,
@@ -148,7 +165,7 @@ export function ModelSelect(
       })),
     ], [reasoning, t])
   const { pending } = state
-  const busy = pending !== null
+  const busy = pending !== null || connectingCodex
 
   const reload = (): void => {
     lastActionRef.current = 'load'
@@ -156,7 +173,7 @@ export function ModelSelect(
   }
 
   useEffect(() => {
-    if (!open) return
+    if (!open || connectingCodex) return
     const closeOutside = (event: MouseEvent): void => {
       // The portaled card is outside the trigger subtree; check both.
       if (rootRef.current?.contains(event.target as Node) === true) return
@@ -165,7 +182,7 @@ export function ModelSelect(
     }
     document.addEventListener('mousedown', closeOutside)
     return () => { document.removeEventListener('mousedown', closeOutside) }
-  }, [open])
+  }, [open, connectingCodex])
 
   useLayoutEffect(() => {
     if (!showSearch) {
@@ -272,7 +289,7 @@ export function ModelSelect(
   }
 
   const onRootKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
-    if (event.nativeEvent.isComposing) return
+    if (connectingCodex || event.nativeEvent.isComposing) return
     if (event.key === 'Escape' && open) {
       event.preventDefault()
       // Escape backs out of a drilled pane first, then closes.
@@ -295,7 +312,7 @@ export function ModelSelect(
       if (event.key === 'Tab' && visibleModels.length === 0) return
       event.preventDefault()
       const highlighted = visibleModels[activeModelIndex]
-      if (!busy && highlighted !== undefined) choose(highlighted)
+      if (!busy && highlighted !== undefined) void choose(highlighted)
       return
     }
     // Tab settles like Enter and Shift+Tab leaves like Escape, so the menu's
@@ -339,6 +356,7 @@ export function ModelSelect(
   }
 
   const onBlur = (event: FocusEvent<HTMLDivElement>): void => {
+    if (connectingCodex) return
     if (event.relatedTarget instanceof Node && (
       rootRef.current?.contains(event.relatedTarget) === true
       || menuRef.current?.contains(event.relatedTarget) === true
@@ -370,7 +388,29 @@ export function ModelSelect(
     void select(selection).then(settleSelection)
   }
 
-  const choose = (selection: ModelSelection): void => {
+  const choose = async (selection: ModelSelection): Promise<void> => {
+    if (busy) return
+    setCodexError(null)
+    const setup = localCodexSetup(selection.model)
+    if (setup !== undefined) {
+      cancelCodex.current = false
+      setCodexPhase('checking')
+      const stopProgress = setup.onProgress(setCodexPhase)
+      try {
+        const result = await setup.connect()
+        if (cancelCodex.current) return
+        if (!result.ok) {
+          setCodexError(result.message)
+          return
+        }
+      } catch {
+        if (!cancelCodex.current) setCodexError('连接 Codex 失败，请重试。')
+        return
+      } finally {
+        stopProgress()
+        setCodexPhase(null)
+      }
+    }
     if (state.current?.provider === selection.provider && state.current.model === selection.model) {
       closeAfterSelection()
       return
@@ -454,7 +494,7 @@ export function ModelSelect(
         aria-busy={busy}
         data-selection-focus={selectionFocus ? '' : undefined}
         onBlur={() => { setSelectionFocus(false) }}
-        disabled={locked}
+        disabled={locked || connectingCodex}
         onClick={() => {
           if (open) {
             close(true)
@@ -515,6 +555,14 @@ export function ModelSelect(
 
           {pane === 'model' && (
             <>
+              {codexPhase !== null && <div className={css.warning} role="status">
+                <span>{codexProgress[codexPhase]}</span>
+                <button type="button" className={css.retry} onClick={() => {
+                  cancelCodex.current = true
+                  void desktopCodexBridge()?.cancel().catch(() => {})
+                }}>取消</button>
+              </div>}
+              {codexError && <div className={css.error} role="alert">{codexError}</div>}
               {showSearch && <div className={css.searchRow}>
                 <Input
                   ref={searchRef}
@@ -569,7 +617,10 @@ export function ModelSelect(
               >
                 {filteredGroups.map((group) => {
                   return (
-                    <MenuGroup key={group.id} label={group.provider.name}>
+                    <MenuGroup key={group.key} label={group.provider.name}>
+                      {group.local && !connectingCodex && <div className={css.status}>
+                        首次选择时，闪电 AI 会检查 Codex CLI。Mac 缺少时会自动安装，未登录时会打开浏览器。
+                      </div>}
                       {group.models.map((model) => {
                         const index = modelIndex++
                         const selected = state.current?.provider === group.id && state.current.model === model.id
@@ -593,7 +644,7 @@ export function ModelSelect(
                             key={model.id}
                             title={model.name}
                             disabled={busy}
-                            onClick={() => { choose({ provider: group.id, model: model.id }) }}
+                            onClick={() => { void choose({ provider: group.id, model: model.id }) }}
                           >
                             <span className={css.optionCopy}>
                               <span className={css.modelName}>{renderModelLabel(group.provider, model, 'option', selected)}</span>

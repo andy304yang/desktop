@@ -345,6 +345,10 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
     return addition ? String(Number(addition[1]) + Number(addition[2])) : '方舟普通聊天'
   }
   const childProcesses = new Set()
+  let localWorkBuddyCall
+  let localCodexCall
+  let localCodexFailure
+  let localCodexLogin = 'Logged in using ChatGPT'
   const processMock = mock.module('node:child_process', { namedExports: {
     spawn(...args) {
       const child = spawn(...args)
@@ -352,7 +356,27 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
       child.on('close', () => childProcesses.delete(child))
       return child
     },
-    execFile() { throw new Error('Ordinary chat and model probes must not start a subprocess') },
+    execFile(_bin, args, options, callback) {
+      if (args[0] === 'login' && args[1] === 'status') {
+        queueMicrotask(() => callback(null, '', localCodexLogin))
+        return {}
+      }
+      if (args[1] === 'chat') return { stdin: {
+        on() {},
+        end(input) {
+          localWorkBuddyCall = JSON.parse(input)
+          queueMicrotask(() => callback(null, 'SPRIX_WORKBUDDY {"text":"105"}\n', ''))
+        },
+      } }
+      if (args[0] !== 'exec') throw new Error('Unexpected subprocess')
+      return { stdin: {
+        on() {},
+        end(input) {
+          localCodexCall = { args, input: JSON.parse(input), hasApiKey: 'OPENAI_API_KEY' in options.env }
+          queueMicrotask(() => callback(localCodexFailure, '本机订阅回复', localCodexFailure ? '401 unauthorized' : ''))
+        },
+      } }
+    },
   } })
   const timerMock = mock.module('node:timers/promises', { namedExports: {
     async setTimeout(_ms, _value, options) {
@@ -396,6 +420,80 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
         assert.equal(probes - before, 1)
         assert.equal(modelInput.model, models[0].id)
       } finally { modelFailure = undefined }
+    })
+
+    await suite.test('developer model selection uses the installed Codex subscription without sending to the gateway', async () => {
+      const developer = new SprixCodex(undefined, undefined, undefined, undefined, undefined,
+        undefined, undefined, completeModel, true)
+      const models = await developer.listModels('sprix-codex')
+      assert.deepEqual(models.map(model => model.id), ['deepseek-v4-1-flash-261017', 'gpt-6.2-sol', 'gpt-5.6-luna'])
+      assert.match(models[1].name, /本机 Codex/)
+      const before = probes
+      const options = { model: models[1].id, messages: [message('本机模型验收')] }
+      const chunks = await Array.fromAsync(developer.stream(options))
+      assert.equal(chunks.find(chunk => chunk.type === 'block-end').block.text, '本机订阅回复')
+      assert.equal(localCodexCall.args[localCodexCall.args.indexOf('-m') + 1], 'gpt-6.2-sol')
+      assert.ok(localCodexCall.args.includes('forced_login_method="chatgpt"'))
+      assert.equal(localCodexCall.input.history.at(-1).text, '本机模型验收')
+      assert.equal(probes, before)
+      localCodexFailure = new Error('Codex failed')
+      try {
+        await assert.rejects(Array.fromAsync(developer.stream(options)), /使用 ChatGPT 账号登录/)
+        assert.equal(probes, before)
+      } finally {
+        localCodexFailure = undefined
+      }
+    })
+
+    await suite.test('packaged desktop exposes explicit subscription models and rejects API-key logins', async () => {
+      const packaged = new SprixCodex(undefined, undefined, undefined, undefined, undefined,
+        undefined, undefined, completeModel, 'packaged')
+      const models = await packaged.listModels('sprix-codex')
+      assert.deepEqual(models.map(model => model.id), ['deepseek-v4-1-flash-261017', 'local-codex-gpt-6.2-sol', 'local-codex-gpt-5.6-luna'])
+      const options = { model: 'local-codex-gpt-6.2-sol', messages: [message('订阅联调')] }
+      const before = probes
+      const previousKey = process.env.OPENAI_API_KEY
+      process.env.OPENAI_API_KEY = 'unused-fixture'
+      try {
+        const chunks = await Array.fromAsync(packaged.stream(options))
+        assert.equal(chunks.find(chunk => chunk.type === 'block-end').block.text, '本机订阅回复')
+        assert.equal(localCodexCall.args[localCodexCall.args.indexOf('-m') + 1], 'gpt-6.2-sol')
+        assert.equal(localCodexCall.hasApiKey, false)
+        assert.equal(probes, before)
+        const previousCall = localCodexCall
+        localCodexLogin = 'Logged in using an API key'
+        await assert.rejects(Array.fromAsync(packaged.stream(options)), /聊天框的模型菜单.*ChatGPT 登录/)
+        assert.equal(localCodexCall, previousCall)
+        const legacy = await Array.fromAsync(packaged.stream({ ...options, model: 'gpt-6.2-sol' }))
+        assert.equal(legacy.find(chunk => chunk.type === 'block-end').block.text, '方舟普通聊天')
+        assert.equal(probes, before + 1)
+      } finally {
+        if (previousKey === undefined) delete process.env.OPENAI_API_KEY
+        else process.env.OPENAI_API_KEY = previousKey
+        localCodexLogin = 'Logged in using ChatGPT'
+      }
+    })
+
+    await suite.test('routes the selected WorkBuddy model without falling back to the platform', async () => {
+      const directory = await mkdtemp(join(tmpdir(), 'sprix-workbuddy-test-'))
+      try {
+        process.env.SPRIX_WORKBUDDY_HOME = directory
+        process.env.SPRIX_WORKBUDDY_WORKER = join(directory, 'worker.js')
+        await writeFile(join(directory, 'models.json'), JSON.stringify([{ id: 'hy3', name: 'Hy3' }]))
+        const models = await adapter.listModels('sprix-codex')
+        assert.ok(models.some(model => model.id === 'local-workbuddy-hy3' && model.name === '本机 WorkBuddy · Hy3'))
+        const before = probes
+        const answer = await completion([message('37 加 68')], 'fixture-session', undefined, 'local-workbuddy-hy3')
+        assert.equal(answer, '105')
+        assert.equal(localWorkBuddyCall.model, 'hy3')
+        assert.match(localWorkBuddyCall.prompt, /37 加 68/)
+        assert.equal(probes, before)
+        await assert.rejects(completion([message('hello')], 'fixture-session', undefined, 'local-workbuddy-unknown'), /模型不可用/)
+      } finally {
+        delete process.env.SPRIX_WORKBUDDY_HOME
+        delete process.env.SPRIX_WORKBUDDY_WORKER
+        await rm(directory, { recursive: true, force: true })
+      }
     })
 
     await suite.test('routes the current @ Agent to the account workspace and includes its role in the model request', async () => {

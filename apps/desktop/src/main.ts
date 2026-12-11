@@ -35,6 +35,8 @@ import { DesktopHostFatalError, DesktopHostProcess, DesktopHostUncleanExitError 
 import { DesktopPlatformView, PLATFORM_IPC, platformBounds } from './platform-view.ts'
 import { installDesktopFileDrag } from './file-drag.ts'
 import { installDesktopDirectoryPicker } from './directory-picker.ts'
+import { DesktopLocalCodex } from './local-codex.ts'
+import { DesktopLocalWorkBuddy } from './local-workbuddy.ts'
 import { DesktopBackendController } from './backend-controller.ts'
 import { listExternalSkills, resolveExternalSkillRoots } from './external-skills.ts'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
@@ -527,6 +529,10 @@ async function main(): Promise<void> {
     messages: () => currentDesktopLocale().messages,
     show: ordinaryMessageBox,
   })
+  const localCodex = new DesktopLocalCodex(join(app.getPath('userData'), 'local-codex'), () => loginShell)
+  const workBuddy = new DesktopLocalWorkBuddy(join(app.getPath('userData'), 'local-workbuddy'),
+    fileURLToPath(new URL('./workbuddy-worker.js', import.meta.url)), resources, () => loginShell, url => shell.openExternal(url))
+  app.on('will-quit', () => { localCodex.cancel(); workBuddy.cancel() })
   const appPreload = fileURLToPath(new URL('./preload-app.cjs', import.meta.url))
   const applicationUrl = `${SCHEME}://app/`
   let hostUrl: string | undefined
@@ -552,12 +558,20 @@ async function main(): Promise<void> {
     }
     return mainWindow
   }
+  let bootDeadline: ReturnType<typeof setTimeout> | undefined
   let navigation: { window: BrowserWindow; url: string; promise: Promise<void> } | undefined
   const navigateMain = (url: string): Promise<void> => {
     const window = mainWindow
     if (quitting || window === undefined || window.isDestroyed()) return Promise.resolve()
     if (navigation?.window === window && navigation.url === url) return navigation.promise
     const next = { window, url, promise: Promise.resolve() }
+    clearTimeout(bootDeadline)
+    bootDeadline = setTimeout(() => {
+      if (navigation === next && !isQuitting() && !window.isDestroyed() && !recovery.active) {
+        reportFatal(new Error('启动工作区超时，请重启闪电 AI 后重试'), 'web-boot')
+      }
+    }, 90_000)
+    bootDeadline.unref()
     next.promise = window.loadURL(url).catch((error: unknown) => {
       if (quitting || shuttingDown || window.isDestroyed() || navigation !== next
         || (error instanceof Error && 'code' in error && error.code === 'ERR_ABORTED')) return
@@ -581,6 +595,10 @@ async function main(): Promise<void> {
       SPRIX_DESKTOP_PERMISSION_EPOCH: permissions?.epoch,
       SPRIX_DESKTOP_RESET_PERMISSION_DEFAULT: permissions?.resetDefault ? '1' : undefined,
       DSH_DESKTOP_USER_DATA_DIR: app.getPath('userData'),
+      SPRIX_WORKBUDDY_HOME: workBuddy.directory,
+      SPRIX_WORKBUDDY_WORKER: workBuddy.worker,
+      SPRIX_DESKTOP_CODEX_BINARY: localCodex.binary,
+      SPRIX_DESKTOP_LOCAL_CODEX: development ? 'development' : 'packaged',
       SPRIX_EXTERNAL_SKILL_ROOTS: JSON.stringify(resolveExternalSkillRoots(hostEnvironment).map(root => root.directory)),
       DSH_CLIENT_VERSION: desktopClientVersion(),
     }
@@ -730,6 +748,11 @@ async function main(): Promise<void> {
   const reconcileBackend = (): Promise<void> => {
     startup ??= (async () => {
       await navigateMain(applicationUrl)
+      if (isQuitting() || recovery.active) return
+      const workspaceAccount = await marketClient.verifiedWorkspaceAccount().catch(() => undefined)
+      workspaceHome = await workspaceHomes.forAccount(workspaceAccount)
+      workspaceAccountId = workspaceAccount
+      if (isQuitting() || recovery.active) return
       await backend.start(async () => {
         await Promise.all([manager.applyRelease(), prepareHostEnvironment()])
       })
@@ -860,6 +883,33 @@ async function main(): Promise<void> {
       return forwardWebRequest(request, hostUrl, hostCookie)
     }
     return Promise.resolve(new Response(null, { status: 404 }))
+  })
+
+  ipcMain.handle('sprix:local-cli-status', async (event, provider: unknown) => {
+    assertProductSender(event)
+    if (provider === 'codex') return localCodex.status()
+    if (provider === 'workbuddy') return workBuddy.status()
+    throw new Error('无法识别此 CLI。')
+  })
+
+  ipcMain.handle('sprix:connect-local-codex', async (event, provider: unknown) => {
+    assertProductSender(event)
+    if (provider !== 'codex' && provider !== 'workbuddy') throw new Error('无法识别此 CLI。')
+    const cli = provider === 'workbuddy' ? workBuddy : localCodex
+    try {
+      await cli.connect((phase) => {
+        if (event.senderFrame !== null && !event.senderFrame.detached) event.senderFrame.send('sprix:local-codex-progress', phase)
+      })
+      return { ok: true as const }
+    } catch (error) {
+      return { ok: false as const, message: error instanceof Error && error.name !== 'AbortError'
+        ? error.message : '已取消连接。' }
+    }
+  })
+  ipcMain.handle('sprix:cancel-local-codex', (event, provider: unknown) => {
+    assertProductSender(event)
+    if (provider === 'workbuddy') workBuddy.cancel()
+    else if (provider === 'codex') localCodex.cancel()
   })
 
   installDesktopDirectoryPicker(() => mainWindow)
@@ -1060,6 +1110,11 @@ async function main(): Promise<void> {
     const injections = await host.collectBootInjections()
     if (backend.host !== host) throw new Error('Desktop Host changed while preparing the document')
     return { injections, streamBaseUrl }
+  })
+
+  ipcMain.handle(DESKTOP_IPC.bootMounted, (event) => {
+    assertProductSender(event)
+    clearTimeout(bootDeadline)
   })
 
   ipcMain.handle(DESKTOP_IPC.bootFailed, (event, message: unknown) => {
@@ -1596,7 +1651,11 @@ async function main(): Promise<void> {
       window.on('focus', () => { sessionEnding = false })
       window.on('show', () => { sessionEnding = false })
     }
-    window.on('closed', () => { if (mainWindow === window) mainWindow = undefined })
+    window.on('closed', () => {
+      if (mainWindow !== window) return
+      clearTimeout(bootDeadline)
+      mainWindow = undefined
+    })
     window.webContents.on('console-message', (details) => {
       if (details.level !== 'error') return
       rendererConsole.push(`${details.sourceId}:${String(details.lineNumber)} ${details.message}`)
@@ -1675,6 +1734,9 @@ async function main(): Promise<void> {
   })
   if (process.platform !== 'win32') powerMonitor.on('shutdown', () => { sessionEnding = true })
   const finishQuit = (): void => {
+    clearTimeout(bootDeadline)
+    localCodex.cancel()
+    workBuddy.cancel()
     quitting = true
     shuttingDown = true
     const host = backend.host
@@ -1771,9 +1833,6 @@ async function main(): Promise<void> {
     }).catch((error: unknown) => { console.error(error) })
   }
   automaticCheck()
-  const workspaceAccount = await marketClient.verifiedWorkspaceAccount().catch(() => undefined)
-  workspaceHome = await workspaceHomes.forAccount(workspaceAccount)
-  workspaceAccountId = workspaceAccount
   await reconcileBackend().catch(() => undefined)
   // Window lifecycle callbacks run while backend startup is pending.
   if (isQuitting()) return
