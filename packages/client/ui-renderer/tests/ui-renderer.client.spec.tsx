@@ -20,7 +20,7 @@ const stabilize = async (fn: () => void | Promise<void>): Promise<void> => {
   await act(async () => { await fn() })
 }
 
-async function bench() {
+async function bench(withSession = true) {
   const ctx = new Context()
   const fiber = ctx.plugin({ inject: [...UiRenderer.inject], apply: UiRenderer.apply })
   await fiber.await()
@@ -39,8 +39,8 @@ async function bench() {
     current,
     bindingSource: () => current,
   }
-  slots.installScope('session', adapter)
-  return { ctx, slots, fiber }
+  if (withSession) slots.installScope('session', adapter)
+  return { ctx, slots, fiber, adapter }
 }
 
 function container(): HTMLElement {
@@ -106,6 +106,34 @@ describe('UI renderer plugin', () => {
     await stabilize(() => { slots.register({ name: 'root' }, () => <div data-testid="new-layout" />) })
     expect(el.querySelector('[data-testid="new-layout"]')).toBeTruthy()
     expect(el.querySelector('[aria-busy="true"]')).toBeNull()
+  })
+
+  it('waits for the session adapter when the replacement layout arrives first', async () => {
+    const { ctx, slots, adapter } = await bench(false)
+    slots.register({ name: 'root' }, () => <button>Workspace</button>)
+    const el = container()
+    act(() => { mounted.push(ctx.get('uiRenderer')!.mount(el)) })
+    const language = document.documentElement.lang
+    const progress = el.querySelector('progress')
+    try {
+      for (const [lang, label] of [['zh-CN', '正在加载工作区…'], ['en-US', 'Loading workspace…']] as const) {
+        await stabilize(() => { document.documentElement.lang = lang })
+        expect(progress?.getAttribute('aria-label')).toBe(label)
+      }
+    } finally {
+      await stabilize(() => { document.documentElement.lang = language })
+    }
+    await stabilize(() => { slots.installScope('session', adapter) })
+    expect(el.querySelector('button')?.textContent).toBe('Workspace')
+  })
+
+  it('discards a waiting mount when its renderer is replaced again', async () => {
+    const { ctx, slots } = await bench()
+    const el = container()
+    const renderer = ctx.get('uiRenderer')!
+    act(() => { renderer.mount(el)() })
+    await stabilize(() => { slots.register({ name: 'root' }, () => <button>Workspace</button>) })
+    expect(el.childElementCount).toBe(0)
   })
 
   it('retracts the service and renderer with its fiber', async () => {

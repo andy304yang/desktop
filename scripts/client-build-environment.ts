@@ -35,6 +35,7 @@ const CLIENT_BUILD_RECORD_FORMAT = 1
 const CLIENT_ARTIFACT_PATTERNS = [
   'apps/web/dist/**/*',
   'packages/*/*/lib/client.js',
+  'packages/*/*/lib/*.js.publication.json',
   'packages/*/*/lib/client.js.map',
   'packages/*/*/lib/client.*.js',
   'packages/*/*/lib/client.*.js.map',
@@ -345,12 +346,17 @@ export function readClientBuildRecord(
   return record
 }
 
-/** Return the deterministic digest of every artifact affected by the public client environment. */
-function clientArtifactDigest(root: string): ClientArtifactDigest {
-  const paths = globSync([...CLIENT_ARTIFACT_PATTERNS], { cwd: root })
+/** Workspace-relative files covered by the client build record and restored after watcher tests. */
+export function clientArtifactPaths(root: string): string[] {
+  return globSync([...CLIENT_ARTIFACT_PATTERNS], { cwd: root })
     .map(path => path.replaceAll('\\', '/'))
     .filter(path => !/\/lib\/client\.node(?:\.|$)/.test(path) && statSync(resolve(root, path)).isFile())
     .sort()
+}
+
+/** Return the deterministic digest of every artifact affected by the public client environment. */
+function clientArtifactDigest(root: string): ClientArtifactDigest {
+  const paths = clientArtifactPaths(root)
   if (paths.length === 0) throw new Error('complete client build produced no Vite or dynamic client artifacts')
 
   const digest = createHash('sha256')

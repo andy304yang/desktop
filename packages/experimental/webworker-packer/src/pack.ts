@@ -22,7 +22,7 @@ import { gzipSync } from 'node:zlib'
 
 import {
   lowerModuleSource, MemoryVfs, packTar, WorkerModuleLoader,
-  DEFAULT_ROOT, IMAGE_EMPTY_DIRECTORIES, IMAGE_HOME_DIRECTORY, IMAGE_LAZY_DIRECTORY, IMAGE_MANIFEST_PATH,
+  DEFAULT_CONDITIONS, DEFAULT_ROOT, IMAGE_EMPTY_DIRECTORIES, IMAGE_HOME_DIRECTORY, IMAGE_LAZY_DIRECTORY, IMAGE_MANIFEST_PATH,
   IMAGE_OVERLAY_DIRECTORIES,
   MODULE_PROXIES, MODULE_PROXY_PREFIXES, REPLACED_EXTERNAL_PACKAGES,
   type ImageLazyArchive, type ImageManifest,
@@ -366,13 +366,13 @@ function debuggerNamer(workspaces: ReadonlyMap<string, string>, resolveFrom: str
   }
 }
 
-/** Declaration-only condition trees add no runtime roots; explicit imports still resolve normally. */
-function isDeclarationOnlyExport(value: unknown): boolean {
-  if (typeof value !== 'object' || value === null) return false
-  if (Array.isArray(value)) return value.length > 0 && value.every(isDeclarationOnlyExport)
-  const conditions = Object.entries(value)
-  return conditions.length > 0 && conditions.every(([condition, target]) =>
-    condition === 'types' || condition.startsWith('types@') || isDeclarationOnlyExport(target))
+const workerConditions: ReadonlySet<string> = new Set(DEFAULT_CONDITIONS)
+
+/** Seed only export branches the Worker loader can select. Imports and explicit image entries still resolve normally. */
+function hasWorkerExport(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(hasWorkerExport)
+  if (value === null || typeof value !== 'object') return typeof value === 'string'
+  return Object.entries(value).some(([condition, target]) => workerConditions.has(condition) && hasWorkerExport(target))
 }
 
 function sweepImage(
@@ -414,7 +414,7 @@ function sweepImage(
     const subpaths = manifest.exports === undefined
       ? ['.']
       : Object.entries(manifest.exports)
-        .filter(([key, target]) => key.startsWith('.') && !key.includes('*') && !isDeclarationOnlyExport(target))
+        .filter(([key, target]) => key.startsWith('.') && !key.includes('*') && hasWorkerExport(target))
         .map(([key]) => key)
     for (const subpath of subpaths) {
       queue.push({ specifier: subpath === '.' ? name : `${name}/${subpath.slice(2)}`, from: root, importer: `workspace face ${name}` })

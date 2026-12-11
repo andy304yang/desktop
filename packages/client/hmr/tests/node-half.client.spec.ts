@@ -44,7 +44,10 @@ function fakeClientModuleHost(rows: Map<string, string>, options: FakeHostOption
   const graphListeners = new Set<(change: ClientGraphChange) => void>()
   const rebuiltCalls: string[] = []
   const baselines = new Map([...rows].map(([id, path]) => [id, artifactBaseline(path)]))
-  const fake: Pick<FakeHost, 'graph' | 'artifactBaseline' | 'rebuilt' | 'onRebuilt' | 'onGraphChanged' | 'rebuiltCalls' | 'fireGraphChanged'> = {
+  const fake: Pick<FakeHost,
+    'graph' | 'clientPath' | 'artifactBaseline' | 'rebuilt' | 'onRebuilt' | 'retainPageChunks'
+    | 'retainDocumentGraph' | 'onGraphChanged' | 'rebuiltCalls' | 'fireGraphChanged'
+  > = {
     rebuiltCalls,
     fireGraphChanged: (change = 'plugin-change') => { for (const l of graphListeners) l(change) },
     graph: (): WebBootGraph => {
@@ -55,6 +58,7 @@ function fakeClientModuleHost(rows: Map<string, string>, options: FakeHostOption
         batches: [],
       }
     },
+    clientPath: id => rows.get(id),
     artifactBaseline: (id) => {
       const path = rows.get(id)
       if (path === undefined) return undefined
@@ -69,6 +73,8 @@ function fakeClientModuleHost(rows: Map<string, string>, options: FakeHostOption
       rebuiltCalls.push(id)
       return options.rebuilt?.(id) ?? 'r2'
     },
+    retainPageChunks: () => () => {},
+    retainDocumentGraph: () => 'offer',
     onRebuilt: () => () => {},
     onGraphChanged: (listener) => {
       graphListeners.add(listener)
@@ -98,7 +104,7 @@ async function mount(clientModuleHost: FakeHost, webServer: WebServer, config: C
   ctx.provide('webServer', webServer)
   const fiber = ctx.plugin(
     { inject: [...inject], Config, apply },
-    { pollIntervalMs: POLL_MS, ...config },
+    { pollIntervalMs: config.pollIntervalMs ?? POLL_MS, reloadOpenPagesOnRebuild: config.reloadOpenPagesOnRebuild ?? true },
   )
   await fiber.await()
   return fiber
@@ -127,7 +133,7 @@ describe('hmr node half', () => {
     try {
       const open = await connect()
       expect(open[1]).toContain('original')
-      expect(rebuiltSubscription).not.toHaveBeenCalled()
+      expect(rebuiltSubscription).toHaveBeenCalledWith(expect.any(Function), 'current')
       revision = 'rebuilt-on-disk'
       host.fireGraphChanged('bundle-rebuild')
       expect(open).toHaveLength(2)
@@ -138,6 +144,26 @@ describe('hmr node half', () => {
       host.fireGraphChanged()
       expect(open[2]).toContain('enabled-plugin')
       expect(reopened[2]).toBe(open[2])
+    } finally {
+      await fiber.dispose()
+    }
+  })
+
+  it('ends the document connection when the event stream closes without a pagehide request', async () => {
+    const host = fakeClientModuleHost(new Map())
+    const offered = vi.spyOn(host, 'retainDocumentGraph')
+    const routes: WebRoute[] = []
+    const fiber = await mount(host, fakeHttpServer(routes))
+    try {
+      const response = Object.assign(new EventEmitter(), { writeHead: vi.fn(), write: vi.fn(), destroy: vi.fn() })
+      const page = 'a'.repeat(32)
+      const request = { method: 'GET', url: EVENTS_ENDPOINT + '?page=' + page } as IncomingMessage
+      await routes[0]!.handler(request, response as unknown as ServerResponse)
+      const [documentId, signal] = offered.mock.calls[0]!
+      expect(documentId).toBe(page)
+      expect(signal?.aborted).toBe(false)
+      response.emit('close')
+      expect(signal?.aborted).toBe(true)
     } finally {
       await fiber.dispose()
     }

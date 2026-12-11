@@ -12,6 +12,17 @@ import type {
   ClientModuleSystemOptions,
 } from './manifest.ts'
 
+interface ChunkArrival {
+  done: Promise<void>
+  ambiguous: boolean
+}
+
+interface Replacement {
+  id: string
+  url: string
+  factory?: ClientBundleRegistration['factory']
+}
+
 /** Default bundle-load hook: same-origin external classic script. */
 const defaultLoadBundle = (url: string): Promise<void> => new Promise((resolve, reject) => {
   const el = document.createElement('script')
@@ -98,11 +109,15 @@ export class ClientModuleSystem implements ClientModuleLoader {
   readonly entries: ClientEntries
   readonly loadCache = new Map<string, ClientModuleRecord>()
 
+  // Entry operations are serialized. Only the incoming main factory is staged.
+  private replacement: Replacement | undefined
   private readonly seed: Map<string, unknown>
   private readonly factories = new Map<string, { factory: ClientBundleRegistration['factory']; rev: string | undefined }>()
   private readonly bootstrapIds = new Set<string>()
   /** In-flight script transport per URL; every row in one batch shares it. */
   private readonly pendingArrival = new Map<string, Promise<void>>()
+  // Untagged transports (such as eval) need the set of candidate requests for this exact file.
+  private readonly chunkArrivals = new Map<string, Map<string, ChunkArrival>>()
   /** Owner generation captured by in-flight chunk requests and advanced on invalidation. */
   private readonly generations = new Map<string, number>()
   /** Single-resource combo URL selected by HMR after invalidating one row. */
@@ -110,7 +125,8 @@ export class ClientModuleSystem implements ClientModuleLoader {
   /** Materialization re-entrancy guard: factory-form CJS cannot deliver partial exports, so a cycle is fatal. */
   private readonly materializing = new Set<string>()
   private readonly graphRows = new Map<string, BootModuleRow>()
-  private readonly loadBundle: (url: string) => Promise<void>
+  private executingChunk: { id: string; revision: string } | undefined
+  private readonly loadBundle: NonNullable<ClientModuleSystemOptions['loadBundle']>
   private readonly resolveAsset: (reference: string) => string
   /** Last import or prefetch failure per graph row, cleared by a later success or invalidation. */
   private readonly importErrors = new Map<string, Error>()
@@ -127,10 +143,7 @@ export class ClientModuleSystem implements ClientModuleLoader {
     this.manifest = options.manifest
     this.entries = new ClientEntries(this, {
       update: (manifest, managed) => { this.updateManifest(manifest, managed) },
-      invalidateForReplacement: (id, rev) => {
-        if (this.bootstrapIds.has(id)) throw new Error(`client-modules: replacing bootstrap module ${id} requires a page reload`)
-        this.invalidate(id, rev)
-      },
+      prepareReplacement: (id, rev) => this.prepareReplacement(id, rev),
       prune: (roots) => { this.prune(roots) },
     })
     this.seed = new Map(Object.entries(options.staticModules))
@@ -169,9 +182,32 @@ export class ClientModuleSystem implements ClientModuleLoader {
       throw new Error(`client-modules: invalid package-local chunk ${JSON.stringify(registration.chunk)}`)
     }
     const id = registration.chunk === undefined ? ownerId : chunkId(ownerId, registration.chunk)
-    if (this.bootstrapIds.has(id) || this.factories.has(id)) {
+    if (registration.chunk !== undefined) {
+      const script = typeof document === 'undefined' ? null : document.currentScript
+      const source = script?.getAttribute('data-module-url') ?? script?.getAttribute('src')
+      const request = this.executingChunk
+      let revision = (request?.id === id ? request.revision : undefined) ?? registration.revision
+        ?? (source ? new URL(source, document.baseURI).searchParams.get('rev') : undefined)
+      if (revision == null) {
+        const candidates = this.chunkArrivals.get(id)
+        if (candidates && candidates.size > 1) {
+          // Neither a URL nor an execution scope identified the producer. Keep the
+          // legacy retry path; completion order cannot prove which factory ran.
+          for (const arrival of candidates.values()) arrival.ambiguous = true
+          return
+        }
+        revision = candidates?.keys().next().value
+      }
+      if (revision != null && revision !== (this.ownerRevision(ownerId) ?? this.graphRows.get(ownerId)?.rev)) return
+    }
+    const incoming = this.replacement?.id === id ? this.replacement : undefined
+    if (this.bootstrapIds.has(id) || (incoming ? incoming.factory !== undefined : this.factories.has(id))) {
       const registrationName = registration.chunk === undefined ? registration.id : id
       throw new Error(`client-modules: duplicate factory registration for "${registrationName}" (bundle executed twice without invalidate?)`)
+    }
+    if (incoming) {
+      incoming.factory = registration.factory
+      return
     }
     this.factories.set(id, {
       factory: registration.factory,
@@ -183,7 +219,7 @@ export class ClientModuleSystem implements ClientModuleLoader {
   private loadShared(url: string): Promise<void> {
     let transport = this.pendingArrival.get(url)
     if (transport === undefined) {
-      transport = this.loadBundle(url)
+      transport = this.loadBundle(url, (script) => { script() })
         .then(() => { this.executedBundleUrls.add(url) })
         .finally(() => { this.pendingArrival.delete(url) })
       this.pendingArrival.set(url, transport)
@@ -206,12 +242,12 @@ export class ClientModuleSystem implements ClientModuleLoader {
    * failed batch costs at most three requests per missing row and never fails
    * the rows that were registered.
    */
-  private async arrive(row: BootModuleRow): Promise<void> {
+  private async arrive(row: BootModuleRow, incoming?: Replacement): Promise<void> {
     const { id } = row
-    if (this.loadCache.has(id) || this.factories.has(id)) return
+    if (!incoming && (this.loadCache.has(id) || this.factories.has(id))) return
     const reload = this.reloadTargets.get(id)
-    const preferred = reload?.url ?? row.initialUrl
-    const fallback = reload === undefined && row.url !== preferred ? row.url : undefined
+    const preferred = incoming?.url ?? reload?.url ?? row.initialUrl
+    const fallback = !incoming && reload === undefined && row.url !== preferred ? row.url : undefined
     const failures: string[] = []
     const attempt = async (url: string): Promise<'registered' | 'transport-failed' | 'not-registered'> => {
       try {
@@ -220,7 +256,7 @@ export class ClientModuleSystem implements ClientModuleLoader {
         failures.push(`${url}: ${describeError(error)}`)
         return 'transport-failed'
       }
-      if (this.factories.has(id)) return 'registered'
+      if (incoming || this.factories.has(id)) return 'registered'
       failures.push(`${url}: loaded without registering "${id}" via __ModuleLoader__.load`)
       return 'not-registered'
     }
@@ -245,7 +281,7 @@ export class ClientModuleSystem implements ClientModuleLoader {
     if (outcome !== 'registered') {
       throw new Error(`client-modules: could not load "${id}": ${failures.join('; ')}`)
     }
-    if (reload !== undefined && this.reloadTargets.get(id) === reload) {
+    if (!incoming && reload !== undefined && this.reloadTargets.get(id) === reload) {
       this.reloadTargets.delete(id)
     }
   }
@@ -255,6 +291,7 @@ export class ClientModuleSystem implements ClientModuleLoader {
     row: BootModuleRow,
     open: readonly string[] = [],
     visited = new Set<string>(),
+    incoming?: Replacement,
   ): Promise<void> {
     const cycleStart = open.indexOf(row.id)
     if (cycleStart !== -1) {
@@ -276,7 +313,7 @@ export class ClientModuleSystem implements ClientModuleLoader {
       const dependency = this.graphRows.get(packageName)
       if (dependency !== undefined) await this.arriveDependency(row.id, dependency, [], visited)
     }
-    await this.arrive(row)
+    await this.arrive(row, incoming)
   }
 
   /** Arrive one dependency, naming the consumer it failed for so a cascade reads as a chain, not as 44 unrelated failures. */
@@ -350,6 +387,10 @@ export class ClientModuleSystem implements ClientModuleLoader {
     return require
   }
 
+  private ownerRevision(id: string): string | undefined {
+    return this.factories.get(id)?.rev ?? this.reloadTargets.get(id)?.rev
+  }
+
   /** Load, register, and materialize one package-local dynamic chunk. */
   private async importChunk(ownerId: string, fileName: string): Promise<unknown> {
     const id = chunkId(ownerId, fileName)
@@ -359,20 +400,35 @@ export class ClientModuleSystem implements ClientModuleLoader {
       const generation = this.generations.get(ownerId) ?? 0
       const row = this.graphRows.get(ownerId)
       if (row === undefined) throw new Error(`client-modules: chunk owner "${ownerId}" is not a boot graph entry`)
-      /* v8 ignore next -- the final fallback needs an impossible graph-owned factory with no recorded revision. */
-      const revision = this.factories.get(ownerId)?.rev ?? this.reloadTargets.get(ownerId)?.rev ?? row.rev
+      const revision = this.ownerRevision(ownerId) ?? row.rev
       const url = chunkUrl(row, fileName, revision)
-      let transport = this.pendingArrival.get(url)
-      if (transport === undefined) {
-        transport = this.loadBundle(url).finally(() => { this.pendingArrival.delete(url) })
-        this.pendingArrival.set(url, transport)
+      const arrivals = this.chunkArrivals.get(id) ?? new Map<string, ChunkArrival>()
+      let arrival = arrivals.get(revision)
+      if (!arrival) {
+        this.chunkArrivals.set(id, arrivals)
+        const transport = Promise.withResolvers<void>()
+        arrival = { done: transport.promise.finally(() => {
+          arrivals.delete(revision)
+          if (!arrivals.size) this.chunkArrivals.delete(id)
+        }), ambiguous: false }
+        arrivals.set(revision, arrival)
+        const execute = (script: () => void): void => {
+          const previous = this.executingChunk
+          this.executingChunk = { id, revision }
+          try { script() } finally { this.executingChunk = previous }
+        }
+        try { transport.resolve(this.loadBundle(url, execute)) } catch (error) { transport.reject(error) }
       }
-      await transport
-      if ((this.generations.get(ownerId) ?? 0) !== generation) {
-        this.factories.delete(id)
-        this.loadCache.delete(id)
-        return await this.importChunk(ownerId, fileName)
+      try {
+        await arrival.done
+      } catch (error) {
+        if ((this.generations.get(ownerId) ?? 0) === generation) throw error
       }
+      if (arrival.ambiguous && !this.factories.has(id)) {
+        await Promise.allSettled(Array.from(arrivals.values(), other => other.done))
+        return this.importChunk(ownerId, fileName)
+      }
+      if ((this.generations.get(ownerId) ?? 0) !== generation) return this.importChunk(ownerId, fileName)
       if (!this.factories.has(id)) {
         throw new Error(`client-modules: bundle ${url} loaded without registering "${id}" via __ModuleLoader__.load`)
       }
@@ -466,6 +522,28 @@ export class ClientModuleSystem implements ClientModuleLoader {
       this.graphRows.delete(id)
       this.invalidate(id)
       removeOwnedStyles(id)
+    }
+  }
+
+  /** Download the next main factory without disturbing imports or chunks of the live fiber. */
+  private async prepareReplacement(id: string, rev: string): Promise<() => void> {
+    if (this.bootstrapIds.has(id)) throw new Error(`client-modules: replacing bootstrap module ${id} requires a page reload`)
+    const row = this.graphRows.get(id)
+    if (!row) throw new Error(`client-modules: cannot replace missing module ${id}`)
+    const incoming: Replacement = { id, url: atRevision(row.url, rev) }
+    this.replacement = incoming
+    try {
+      const factory = await this.recordingImportError(id, async () => {
+        await this.arriveGraphRow(row, [], new Set(), incoming)
+        if (!incoming.factory) throw new Error(`client-modules: ${incoming.url} loaded without registering "${id}"`)
+        return incoming.factory
+      })
+      return () => {
+        this.invalidate(id, rev)
+        this.factories.set(id, { factory, rev })
+      }
+    } finally {
+      this.replacement = undefined
     }
   }
 

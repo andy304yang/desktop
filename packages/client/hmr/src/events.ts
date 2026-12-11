@@ -9,12 +9,12 @@ import type { WebBootGraph } from '@deepseek-ai/dsh-client-modules'
 
 /** One SSE frame: the settled graph on connection or change, or one rebuilt bundle notice. */
 export type PluginsEventFrame =
-  | { type: 'graph'; graph: WebBootGraph }
+  | { type: 'graph'; graph: WebBootGraph; offer?: string }
   | { type: 'rebuilt'; id: string; rev: string }
 
 /** Browser wire-parse result: known frame, forward-compatible unknown type, or malformed payload. */
 export type PluginsEventParseResult =
-  | { kind: 'frame'; frame: { type: 'graph'; graph: unknown } | Extract<PluginsEventFrame, { type: 'rebuilt' }> }
+  | { kind: 'frame'; frame: { type: 'graph'; graph: unknown; offer?: string } | Extract<PluginsEventFrame, { type: 'rebuilt' }> }
   | { kind: 'unknown' }
   | { kind: 'invalid' }
 
@@ -33,7 +33,7 @@ export function parsePluginsEventFrame(value: unknown): PluginsEventParseResult 
         : { kind: 'invalid' }
     case 'graph':
       return typeof record.graph === 'object' && record.graph !== null
-        ? { kind: 'frame', frame: { type: 'graph', graph: record.graph } }
+        ? { kind: 'frame', frame: { type: 'graph', graph: record.graph, ...(typeof record.offer === 'string' ? { offer: record.offer } : {}) } }
         : { kind: 'invalid' }
     default:
       return typeof record.type === 'string' ? { kind: 'unknown' } : { kind: 'invalid' }

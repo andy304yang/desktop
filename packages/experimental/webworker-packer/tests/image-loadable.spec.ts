@@ -223,6 +223,36 @@ const archive = async (): Promise<Uint8Array> =>
     expect(loader.usage().modules).toBeGreaterThan(0)
   })
 
+  it('composes and serves the bootstrap graph from a Worker image without publication files', async () => {
+    const id = '@deepseek-ai/dsh-client-modules'
+    const result = packVfsImage({ profile: 'bootstrap-check', roster: [id], workspaces, resolveFrom: repoRoot, entries: [] })
+    const vfs = loadVfsImage(await inflateImage(result.image, 'the packed bootstrap'), DEFAULT_ROOT)
+    const entry = `${DEFAULT_ROOT}/node_modules/${id}/lib/client.js`
+    expect(vfs.existsSync(entry)).toBe(true)
+    expect(vfs.existsSync(entry + '.publication.json')).toBe(false)
+    const loader = new WorkerModuleLoader({
+      vfs, root: DEFAULT_ROOT, staticModules: createNodeBuiltins(), staticModulePrefixes: REPLACED_PREFIXES,
+    })
+    setActiveVfs(vfs)
+    setActiveModuleLoader(loader)
+    const require = loader.requireFrom(`${DEFAULT_ROOT}/workspace`)
+    const { Context } = require('@deepseek-ai/cordis') as typeof import('@deepseek-ai/cordis')
+    const { ClientModuleRegistry } = require(id) as typeof import('../../../client/modules/src/index.ts')
+    const ctx = new Context()
+    ctx.baseUrl = `file://${DEFAULT_ROOT}/workspace/`
+    ctx.provide('loader', { entries: () => [{ options: { name: id }, fiber: {}, parent: { tree: { ctx } } }] })
+    try {
+      const registry = new ClientModuleRegistry(ctx)
+      const graph = registry.graph()
+      expect(graph.entries.map(row => row.id)).toEqual([id])
+      const response = await registry.fetchBundle(new Request(new URL(graph.entries[0]!.url, 'http://worker/')))
+      expect(response.status).toBe(200)
+      expect(await response.text()).toContain('__ModuleLoader__')
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('keeps third-party runtime JavaScript published under src', async () => {
     const result = packedWebServer()
     expect(result.missing).toEqual([])

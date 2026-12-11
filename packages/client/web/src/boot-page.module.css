@@ -102,3 +102,14 @@
   color: var(--dsw-alias-label-secondary, var(--dsh-boot-label-secondary));
   white-space: pre-wrap;
 }
+
+.recovery .card {
+  max-inline-size: min(32rem, 90%);
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+/* The renderer keeps its mount point and can restore it as soon as its slots return. */
+.recovery + * {
+  display: none;
+}

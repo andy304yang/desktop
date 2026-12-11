@@ -81,6 +81,19 @@ function visible(id: string, effects: { mounted: number; disposed: number; hits:
 }
 
 describe('client manifest entries', () => {
+  it('reports an optional activation failure at startup and clears it after a successful retry', async () => {
+    let available = false
+    const b = await bench(graph(row('optional')), {
+      optional: () => ({ apply() { if (!available) throw new Error('optional service offline') } }),
+    })
+    expect(b.modules.entries.state.getSnapshot().failures).toEqual([
+      { id: 'optional', message: expect.stringContaining('optional service offline') },
+    ])
+    available = true
+    await b.modules.entries.retry()
+    expect(b.modules.entries.state.getSnapshot().failures).toEqual([])
+  })
+
   it('adds, drains removal and re-enables one instance with styles; unrelated entries survive', async () => {
     const effects = { mounted: 0, disposed: 0, hits: 0 }
     const cleanup = deferred()
@@ -332,6 +345,105 @@ it('keeps unrelated page failures visible when a rebuilt download fails', async 
   b.arrival(async () => { throw new Error('a download') })
   await expect(b.modules.entries.reload('a', 'r1')).rejects.toThrow('a download')
   expect(b.modules.entries.state.getSnapshot().failures.map(failure => failure.id)).toEqual(['bad', 'a'])
+  const oldFailures = b.modules.entries.state.getSnapshot().failures
+  const started = deferred()
+  const release = deferred()
+  b.arrival(async () => { started.resolve(); await release.promise })
+  const reloading = b.modules.entries.reload('a', 'r1')
+  await started.promise
+  expect(b.modules.entries.state.getSnapshot()).toEqual({ syncing: true, failures: oldFailures })
+  release.resolve()
+  await reloading
+  expect(b.modules.entries.state.getSnapshot()).toEqual({ syncing: false, failures: [oldFailures[0]] })
+})
+
+it('clears dependent activation errors after a provider rebuild and preserves a failed download on an active fiber', async () => {
+  const started = deferred()
+  const finish = deferred()
+  let broken = true
+  const b = await bench(graph(row('provider'), row('consumer'), row('healthy')), {
+    provider: () => ({ apply(ctx: Context) {
+      if (broken) throw new Error('provider unavailable')
+      ctx.provide('fixtureService', {})
+    } }),
+    consumer: () => ({ inject: ['fixtureService'], async apply() { started.resolve(); await finish.promise } }),
+    healthy: () => ({ apply() {} }),
+  })
+  const entries = b.modules.entries
+  await entries.retry()
+  expect(entries.state.getSnapshot().failures.map(failure => failure.id)).toContain('consumer')
+  b.arrival(async (url) => { if (url.includes('healthy/client.js')) throw new Error('download offline') })
+  await expect(entries.reload('healthy', 'r1')).rejects.toThrow('download offline')
+  broken = false
+  const rebuilding = entries.reload('provider', 'r1')
+  try {
+    await started.promise
+  } finally {
+    finish.resolve()
+  }
+  await rebuilding
+  await b.ctx.loader.await()
+  expect(entries.state.getSnapshot().failures).toEqual([{ id: 'healthy', message: expect.stringContaining('download offline') }])
+})
+
+it('reports a dependent that fails after a successful provider rebuild, then retries the same code', async () => {
+  let fail = false
+  const started = deferred()
+  const finish = deferred()
+  const b = await bench(graph(row('provider'), row('dependent')), {
+    provider: () => ({ apply(ctx: Context) { ctx.provide('fixtureProvider', {}) } }),
+    dependent: () => ({ inject: ['fixtureProvider'], async apply() {
+      if (!fail) return
+      started.resolve()
+      await finish.promise
+      throw new Error('dependent could not reactivate')
+    } }),
+  })
+  fail = true
+  const replacement = b.modules.entries.reload('provider', 'r1')
+  try {
+    await started.promise
+    await replacement
+    expect(b.modules.entries.state.getSnapshot().syncing).toBe(false)
+  } finally {
+    finish.resolve()
+  }
+  await vi.waitFor(() => expect(b.modules.entries.state.getSnapshot()).toEqual({
+    syncing: false, failures: [{ id: 'dependent', message: 'Error: dependent could not reactivate' }],
+  }))
+  fail = false
+  await b.modules.entries.retry()
+  expect(b.modules.entries.state.getSnapshot().failures).toEqual([])
+})
+
+it('withdraws only the abandoned update error when the target returns to the running revision', async () => {
+  const effects = { mounted: 0, disposed: 0, hits: 0 }
+  const b = await bench(graph(row('a'), row('b')), { a: visible('a', effects), b: () => ({ apply() {} }) })
+  const exports = await b.modules.import('a')
+  b.arrival(async () => { throw new Error('offline') })
+  for (const id of ['a', 'b']) await expect(b.modules.entries.reload(id, 'r1')).rejects.toThrow('offline')
+  const downloads = b.fetched.length
+  await b.modules.entries.reload('a', 'r0')
+  expect(b.modules.entries.state.getSnapshot().failures.map(failure => failure.id)).toEqual(['b'])
+  expect(await b.modules.import('a')).toBe(exports)
+  expect(b.fetched).toHaveLength(downloads)
+  expect(effects).toEqual({ mounted: 1, disposed: 0, hits: 0 })
+})
+
+it('reinstalls the previous revision on rollback if a failed replacement already tore it down', async () => {
+  const effects = { mounted: 0, disposed: 0, hits: 0 }
+  let broken = false
+  const restored = visible('a', effects)
+  const b = await bench(graph(row('a')), { a: () => broken
+    ? { apply() { throw new Error('bad replacement') } }
+    : restored() })
+  broken = true
+  await expect(b.modules.entries.reload('a', 'r1')).rejects.toThrow('bad replacement')
+  expect(effects.disposed).toBe(1)
+  broken = false
+  await b.modules.entries.reload('a', 'r0')
+  expect(b.modules.entries.state.getSnapshot().failures).toEqual([])
+  expect(effects.mounted).toBe(2)
 })
 
 it('retains a rejected Loader entry for retry instead of creating an orphan sibling', async () => {

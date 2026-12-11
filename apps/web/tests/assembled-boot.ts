@@ -315,10 +315,10 @@ export function mountAssembledApp(options: AssembledBootOptions = {}): Assembled
   ;(0, eval)(bootstrap)
   act(() => {
     const entry = new AppWebEntry(root, {
-      loadBundle: async (url) => {
+      loadBundle: async (url, execute) => {
         const code = bundles.get(url)
         if (code === undefined) throw new Error(`missing built bundle ${url}`)
-        ;(0, eval)(code)
+        execute(() => { (0, eval)(code) })
       },
     })
     void entry.run()

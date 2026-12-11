@@ -859,6 +859,7 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   WorkspaceUnpinSessionRequest: 'workspace.md',
   WorkspaceValue: 'workspace.md',
   ClientArtifactBaseline: 'client-modules.md',
+  ClientGraphChange: 'client-modules.md',
   WebBootGraph: 'client-modules.md',
   SessionTelemetryRecord: 'session-telemetry.md',
   WorkflowRunInfo: 'workflow.md',

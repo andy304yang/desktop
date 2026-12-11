@@ -125,3 +125,44 @@ it('stays silent when disposal aborts a page-transport request in flight', async
   await Promise.resolve()
   expect(errors).not.toHaveBeenCalled()
 })
+
+it.each(['503', 'offline'])('retries a %s confirmation even when an older request finishes late', async (failure) => {
+  const ctx = new Context()
+  vi.stubGlobal('document', {})
+  vi.stubGlobal('window', new EventTarget())
+  vi.stubGlobal('__DSH_HMR_DOCUMENT__', 'fixture')
+  const entries = {
+    state: { subscribe: () => () => {} },
+    appliedGraphRevision: 'old',
+    sync: (graph: { rev: string }) => { entries.appliedGraphRevision = graph.rev },
+  }
+  ctx.provide('modules', { entries } as unknown as ClientModuleLoader)
+  const old = Promise.withResolvers<Response>()
+  const requests: string[] = []
+  vi.stubGlobal('fetch', (url: string) => {
+    const offer = new URL(url, 'http://test/').searchParams.get('applied')!
+    requests.push(offer)
+    if (offer === 'old') return old.promise
+    if (requests.length === 2 && failure === 'offline') return Promise.reject(new TypeError('Failed to fetch'))
+    return Promise.resolve(new Response(null, { status: requests.length === 2 ? 503 : 204 }))
+  })
+  let receive!: (event: { data: string }) => void
+  vi.stubGlobal('EventSource', class {
+    close() {}
+    addEventListener(_name: string, listener: typeof receive) { receive = listener }
+  })
+  const fiber = ctx.plugin({ apply, inject })
+  const send = (rev: string) => { receive({ data: JSON.stringify({ type: 'graph', graph: { rev }, offer: rev }) }) }
+  try {
+    await fiber.await()
+    send('old')
+    await vi.waitFor(() => { expect(requests).toEqual(['old']) })
+    send('new')
+    await vi.waitFor(() => { expect(requests).toEqual(['old', 'new']) })
+    old.resolve(new Response(null, { status: 204 }))
+    await vi.waitFor(() => { expect(requests).toEqual(['old', 'new', 'new']) })
+  } finally {
+    await fiber.dispose()
+    await ctx.fiber.dispose()
+  }
+})

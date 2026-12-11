@@ -1,5 +1,5 @@
 /** Page-owned Loader entries; transport-independent reconciliation, retries and code replacement. */
-import type { FiberState } from '@deepseek-ai/cordis'
+import type { Fiber, FiberState } from '@deepseek-ai/cordis'
 import type { Entry, Loader } from '@deepseek-ai/cordis-plugin-loader'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import { parseBootManifest, readRelease } from './manifest.ts'
@@ -12,18 +12,19 @@ import { removeOwnedStyles, tearDownEntryFiber } from './entry-lifecycle.ts'
 export interface ClientEntryState {
   /** True while a snapshot, retry or code replacement is being applied. */
   readonly syncing: boolean
-  /** Package ids and errors from the latest reconciliation. */
+  /** Unresolved page failures, retained while the next synchronization is in progress. */
   readonly failures: readonly { readonly id: string; readonly message: string }[]
 }
 
 /** Module-table capabilities used within serialized entry operations. */
 interface ModuleIndex {
   update(manifest: BootManifest, managed: Iterable<string>): void
-  invalidateForReplacement(id: string, rev: string): void
+  prepareReplacement(id: string, rev: string): Promise<() => void>
   prune(roots: Iterable<string>): void
 }
 
 /** Numeric values mirror Cordis's const enum, which bundle loaders cannot import as a runtime object. */
+const PENDING = 0 as FiberState.PENDING
 const ACTIVE = 2 as FiberState.ACTIVE
 const FAILED = 3 as FiberState.FAILED
 
@@ -44,6 +45,10 @@ export class ClientEntries {
   }
   // The modules bootstrap factory cannot request platform libraries before the shell supplies its seed.
   private snapshot: ClientEntryState = { syncing: false, failures: [] }
+  // Activation diagnostics follow the fiber. Transport and replacement errors
+  // must survive even when an older revision of that entry is still active.
+  private readonly activationFailures = new WeakMap<Fiber, string>()
+  private operationFailures = new Map<string, string>()
   private readonly listeners = new Set<() => void>()
   /** Admits only Host graphs of the page's boot release. */
   private readonly release: ReleaseChangeGate
@@ -54,6 +59,7 @@ export class ClientEntries {
   private desired: BootManifest
   private generation = 0
   private stopped = false
+  private workspaceRendered = true
 
   /**
    * Construct the page controller before Cordis boot.
@@ -68,6 +74,23 @@ export class ClientEntries {
   /** Host release change to announce; undefined while the Host serves the page's boot release or a dismissed one. */
   get releaseChange(): ObservableSnapshot<ClientReleaseChange | undefined> {
     return this.release.change
+  }
+
+  /**
+   * Report whether the web shell has committed a usable workspace for graph confirmation.
+   * @param rendered - whether the current workspace has rendered successfully.
+   */
+  setWorkspaceRendered(rendered: boolean): void {
+    if (this.workspaceRendered === rendered) return
+    this.workspaceRendered = rendered
+    notifySubscribers(this.listeners, 'workspace commit')
+  }
+
+  /** Fully reconciled graph whose old executable chunks the Host may release. */
+  get appliedGraphRevision(): string | undefined {
+    if (!this.workspaceRendered || !this.release.matches || this.stopped) return undefined
+    if (this.snapshot.syncing || this.snapshot.failures.length) return undefined
+    return this.desired.modules.every(row => this.revisions.get(row.id) === row.rev) ? this.desired.rev : undefined
   }
 
   /** Stop announcing the connected Host's release; updates stay paused until the Host returns to the boot release or the page reloads. */
@@ -94,9 +117,31 @@ export class ClientEntries {
     }, 'client-modules: entry reconciliation')
     return this.enqueue(async () => {
       await Promise.all(this.desired.plugins.map(async ({ id }) => {
-        await this.create(loader, id).catch((error: unknown) => { loader.ctx.logger.error(error) })
+        await this.create(loader, id).catch((error: unknown) => {
+          this.operationFailures.set(id, String(error))
+          loader.ctx.logger.error(error)
+        })
       }))
       await loader.await()
+      loader.ctx.on('internal/status', (fiber, previous) => {
+        const id = fiber.entry?.options.name
+        if (!id) return
+        const owner = this.managed.get(id)?.fiber
+        if (!owner || owner.uid !== fiber.uid) return
+        if (fiber.state === FAILED) {
+          // Cordis exposes the activation exception through the settled fiber.
+          void fiber.await().catch((error: unknown) => {
+            if (this.stopped || fiber.state !== FAILED || this.managed.get(id)?.fiber?.uid !== fiber.uid) return
+            this.activationFailures.set(owner, String(error))
+            if (!this.snapshot.syncing) this.publish(false)
+          })
+        } else {
+          const cleared = fiber.state === ACTIVE && this.activationFailures.delete(owner)
+          if (!this.snapshot.syncing && (cleared || fiber.state === PENDING || previous === PENDING)) this.publish(false)
+        }
+      })
+      await this.collectActivationFailures(this.operationFailures)
+      this.publish(false)
       for (const row of this.modules.manifest.modules) this.revisions.set(row.id, row.rev)
     })
   }
@@ -150,15 +195,41 @@ export class ClientEntries {
         await this.reconcile(this.generation)
         return
       }
-      if (this.revisions.get(id) === rev) return
-      this.publish({ syncing: true, failures: this.snapshot.failures.filter(failure => failure.id !== id) })
-      await this.replace(entry, id, rev, this.generation)
-      this.publish({ syncing: false, failures: this.snapshot.failures })
+      if (this.revisions.get(id) === rev && entry.fiber?.state === ACTIVE) {
+        if (this.operationFailures.delete(id)) this.publish(false)
+        return
+      }
+      const generation = this.generation
+      this.publish(true)
+      await this.replace(entry, id, rev, generation)
+      if (this.current(generation)) {
+        this.operationFailures.delete(id)
+        this.publish(false)
+      }
     }, id)
   }
 
-  private publish(snapshot: ClientEntryState): void {
-    this.snapshot = snapshot
+  /** Combine desired-code errors with diagnostics from the fibers that still own each entry. */
+  private publish(syncing: boolean): void {
+    let failures = this.snapshot.failures
+    if (!syncing) {
+      const current = new Map<string, string>()
+      const waiting = new Map<string, string>()
+      for (const [id, { fiber }] of this.managed) {
+        if (!fiber || fiber.state === ACTIVE) continue
+        if (fiber.state === PENDING) {
+          const missing = Object.keys(fiber.inject).filter(service => fiber.ctx.get(service) === undefined)
+          waiting.set(id, `client-modules: ${id} is waiting for activation (${missing.join(', ')})`)
+          continue
+        }
+        const message = this.activationFailures.get(fiber)
+        if (message !== undefined) current.set(id, message)
+      }
+      for (const [id, message] of this.operationFailures) current.set(id, message)
+      for (const [id, message] of waiting) if (!current.has(id)) current.set(id, message)
+      failures = Array.from(current, ([id, message]) => ({ id, message }))
+    }
+    this.snapshot = { syncing, failures }
     notifySubscribers(this.listeners, 'synchronization')
   }
 
@@ -166,10 +237,8 @@ export class ClientEntries {
     const run = this.queue.then(task)
     // Each operation reports its own failure; later operations must still run.
     this.queue = run.then(() => undefined, (error: unknown) => {
-      this.publish({ syncing: false, failures: [
-        ...this.snapshot.failures.filter(failure => failure.id !== subject),
-        { id: subject, message: String(error) },
-      ] })
+      this.operationFailures.set(subject, String(error))
+      this.publish(false)
     })
     return run
   }
@@ -190,12 +259,13 @@ export class ClientEntries {
   }
 
   private async replace(entry: Entry, id: string, rev: string, generation: number): Promise<void> {
-    this.index.invalidateForReplacement(id, rev)
-    await this.modules.prefetch(id)
+    const install = await this.index.prepareReplacement(id, rev)
     if (!this.current(generation)) return
+    this.revisions.delete(id)
     await tearDownEntryFiber(entry)
     removeOwnedStyles(id)
     if (!this.current(generation)) return
+    install()
     await this.modules.import(id, '', {})
     if (!this.current(generation)) return
     await entry.refresh()
@@ -204,13 +274,30 @@ export class ClientEntries {
     this.revisions.set(id, rev)
   }
 
+  private async collectActivationFailures(failures: Map<string, string>): Promise<void> {
+    for (const [id, entry] of this.managed) {
+      if (failures.has(id)) continue
+      const fiber = entry.fiber
+      if (!fiber) {
+        failures.set(id, `Error: client-modules: ${id} import failed (see console)`)
+        continue
+      }
+      if (fiber.state !== FAILED) continue
+      try {
+        await fiber.await()
+      } catch (error) {
+        this.activationFailures.set(fiber, String(error))
+      }
+    }
+  }
+
   private async reconcile(generation: number): Promise<void> {
     if (!this.current(generation)) return
     const loader = this.loader
     if (loader === undefined) throw new Error('client-modules: entries have not started')
     const manifest = this.desired
-    this.publish({ syncing: true, failures: [] })
-    const failures: { id: string; message: string }[] = []
+    this.publish(true)
+    const failures = new Map<string, string>()
     this.index.update(manifest, this.managed.keys())
     const wanted = new Set(manifest.plugins.map(row => row.id))
     for (const [id, entry] of this.managed) {
@@ -242,22 +329,15 @@ export class ClientEntries {
           await entry.fiber.update(entry.options.config, true)
         }
       } catch (error) {
-        failures.push({ id: row.id, message: String(error) })
+        failures.set(row.id, String(error))
       }
     }
     await loader.await()
-    for (const [id, entry] of this.managed) {
-      if (failures.some(failure => failure.id === id)) continue
-      if (entry.fiber?.state === ACTIVE) continue
-      try {
-        if (entry.fiber === undefined) throw new Error(`client-modules: ${id} import failed (see console)`)
-        await entry.fiber.await()
-        failures.push({ id, message: `client-modules: ${id} is waiting for activation` })
-      } catch (error) {
-        failures.push({ id, message: String(error) })
-      }
-    }
+    await this.collectActivationFailures(failures)
     this.index.prune([...loader.entries()].map(entry => entry.options.name))
-    if (this.current(generation)) this.publish({ syncing: false, failures })
+    if (this.current(generation)) {
+      this.operationFailures = failures
+      this.publish(false)
+    }
   }
 }

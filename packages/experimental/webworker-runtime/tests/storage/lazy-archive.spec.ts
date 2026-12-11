@@ -65,6 +65,21 @@ describe('registration', () => {
     expect(() => { vfs.mkdirSync(`/dsh/${PDF}`) }).toThrow(expect.objectContaining({ code: 'EEXIST' }))
   })
 
+  it('pins a deferred revision without fetching or overwriting a later file at the same path', async () => {
+    const load = vi.fn(async () => archive())
+    const vfs = deferred(load)
+    const path = `/dsh/${PDF}`
+    let readSnapshot: (() => Promise<Uint8Array>) | undefined
+    try { vfs.readFileSync(path) } catch (error) {
+      readSnapshot = (error as { readSnapshot: () => Promise<Uint8Array> }).readSnapshot
+    }
+    expect(load).not.toHaveBeenCalled()
+    vfs.seed(path, 'later revision')
+    expect(await readSnapshot!()).toEqual(pdfBytes)
+    expect(vfs.readFileSync(path, 'utf8')).toBe('later revision')
+    expect(load).toHaveBeenCalledTimes(1)
+  })
+
   it('leaves an empty destination directory in place when a tree with a registered file is refused', () => {
     const vfs = deferred(() => Promise.resolve(archive()))
     vfs.mkdirSync('/dsh/target')

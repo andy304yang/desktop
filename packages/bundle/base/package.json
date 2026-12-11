@@ -18,7 +18,9 @@
       "types": "./lib/types/index.d.ts",
       "default": "./lib/index.js"
     },
-    "./sprix-codex": "./src/sprix-codex.mjs",
+    "./sprix-codex": {
+      "node": "./src/sprix-codex.mjs"
+    },
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./src/*": "./src/*",
     "./package.json": "./package.json"

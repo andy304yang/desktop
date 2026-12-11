@@ -2,6 +2,8 @@
 
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
+  'sync.failed': '本页面的插件未能完成同步；服务端的启用状态保持不变。',
+  'sync.retry': '重试本页面同步',
   'desktop.channel.title': '更新渠道',
   'desktop.channel.description': '正式版适合日常使用；开发版可提前体验新功能，但可能不稳定。',
   'desktop.channel.stable': '正式版',
@@ -74,6 +76,8 @@ export type SettingsKey = keyof typeof zh
 
 /** English dictionary, checked complete against the zh key set. */
 export const en = {
+  'sync.failed': 'Plugins on this page could not sync. Server settings are unchanged.',
+  'sync.retry': 'Retry page sync',
   'desktop.channel.title': 'Update channel',
   'desktop.channel.description': 'Stable is suitable for everyday use. Development offers early access to new features but may be unstable.',
   'desktop.channel.stable': 'Stable',
@@ -143,6 +147,8 @@ export const en = {
 
 /** Japanese copy, checked against the English keys. */
 export const ja = {
+  'sync.failed': 'このページのプラグインを同期できませんでした。サーバーの設定は変更されていません。',
+  'sync.retry': 'ページの同期を再試行',
   'desktop.channel.title': '更新チャンネル',
   'desktop.channel.description': '安定版は日常的な使用に適しています。開発版では新機能をいち早く試せますが、不安定な場合があります。',
   'desktop.channel.stable': '安定版',
@@ -212,6 +218,8 @@ export const ja = {
 
 /** Spanish dictionary, checked against the English keys. */
 export const es = {
+  'sync.failed': 'No se pudieron sincronizar los complementos de esta página. La configuración del servidor sigue igual.',
+  'sync.retry': 'Reintentar la sincronización',
   'desktop.channel.title': 'Canal de actualizaciones',
   'desktop.channel.description': 'Estable es adecuado para el uso diario. Desarrollo permite probar nuevas funciones antes, pero puede ser inestable.',
   'desktop.channel.stable': 'Estable',
@@ -281,6 +289,8 @@ export const es = {
 
 /** French dictionary, checked against the English keys. */
 export const fr = {
+  'sync.failed': 'La synchronisation des extensions de cette page a échoué. Les réglages du serveur sont inchangés.',
+  'sync.retry': 'Réessayer la synchronisation',
   'desktop.channel.title': 'Canal de mise à jour',
   'desktop.channel.description': 'Stable convient à un usage quotidien. Développement permet de découvrir les nouveautés en avance, mais peut être instable.',
   'desktop.channel.stable': 'Stable',
@@ -350,6 +360,8 @@ export const fr = {
 
 /** German dictionary, checked against the English keys. */
 export const de = {
+  'sync.failed': 'Die Plugins dieser Seite konnten nicht synchronisiert werden. Die Servereinstellungen bleiben unverändert.',
+  'sync.retry': 'Synchronisierung erneut versuchen',
   'desktop.channel.title': 'Update-Kanal',
   'desktop.channel.description': 'Stabil eignet sich für den Alltag. Entwicklung bietet frühzeitigen Zugang zu neuen Funktionen, kann aber instabil sein.',
   'desktop.channel.stable': 'Stabil',
@@ -419,6 +431,8 @@ export const de = {
 
 /** Russian dictionary, checked against the English keys. */
 export const ru = {
+  'sync.failed': 'Не удалось синхронизировать плагины этой страницы. Настройки сервера не изменились.',
+  'sync.retry': 'Повторить синхронизацию',
   'desktop.channel.title': 'Канал обновлений',
   'desktop.channel.description': 'Стабильный канал подходит для повседневного использования. Канал разработки позволяет раньше попробовать новые функции, но может быть нестабильным.',
   'desktop.channel.stable': 'Стабильный',
@@ -488,6 +502,8 @@ export const ru = {
 
 /** Portuguese dictionary, checked against the English keys. */
 export const pt = {
+  'sync.failed': 'Não foi possível sincronizar os plugins desta página. As configurações do servidor permanecem as mesmas.',
+  'sync.retry': 'Tentar sincronizar novamente',
   'desktop.channel.title': 'Canal de atualização',
   'desktop.channel.description': 'Estável é adequado para o uso diário. Desenvolvimento oferece acesso antecipado a novos recursos, mas pode ser instável.',
   'desktop.channel.stable': 'Estável',

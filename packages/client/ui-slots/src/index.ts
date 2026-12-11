@@ -1062,9 +1062,10 @@ export class SlotCore {
    * ({@link SlotCore.reportEntryError}): excluded from
    * {@link SlotCore.entriesOfSlot} projections for the rest of their
    * registration's life, while the registration itself stays on the ledger
-   * (disposal authority remains with the registrant).
+   * (disposal authority remains with the registrant). An explicit workspace
+   * retry re-elects root registrations when all of them have retired.
    */
-  private abdicated = new WeakSet<StoredEntry>()
+  private abdicated = new WeakMap<StoredEntry, unknown>()
   private entryErrorListeners
     = new Set<(key: string, registration: StoredEntry | StoredFactory, error: unknown, info: { abdicated: boolean }) => void>()
 
@@ -1446,6 +1447,29 @@ export class SlotCore {
   }
 
   /**
+   * Crash cause when all registered workspace roots have retired.
+   * @internal
+   */
+  get rootRenderFailure(): string | undefined {
+    const [first] = this.entries('root')
+    if (!first || this.entriesOfSlot('root').length) return undefined
+    return String(this.abdicated.get(first))
+  }
+
+  /**
+   * Re-elect the registered workspace roots after an explicit retry.
+   * @param matches - selects retired registrations by their last error.
+   * @internal
+   */
+  retryRootRendering(matches: (reason: unknown) => boolean = () => true): void {
+    if (this.rootRenderFailure === undefined) return
+    const retired = this.entries('root').filter(entry => matches(this.abdicated.get(entry)))
+    if (!retired.length) return
+    for (const entry of retired) this.abdicated.delete(entry)
+    this.markDirty('root', this.record('root'))
+  }
+
+  /**
    * Look up a slot's declared spec, narrowed by the SlotMap key.
    * @param key - SlotMap key.
    * @returns the spec, or undefined while undeclared.
@@ -1620,7 +1644,7 @@ export class SlotCore {
   reportEntryError(key: string, entry: StoredEntry, error: unknown, info: { abdicate: boolean }): void {
     if (info.abdicate) {
       if (this.abdicated.has(entry)) return
-      this.abdicated.add(entry)
+      this.abdicated.set(entry, error)
       const rec = this.records.get(key)
       if (rec !== undefined) this.markDirty(key, rec)
     }

@@ -47,7 +47,9 @@ kind: "package-reference"
 
 ### 激活与挂载
 
-插件在 `slots`、`sessions` 与 `layout` 就绪后激活；它安装 `createSlotRenderer()` 并 reflect `uiRenderer` 服务。`mountApp` 会查找启动内核的 `[data-dsh-boot]` 元素：存在时经 `BootHandoff`（一个保留加载 DOM 的单帧透传）hydrate，否则创建全新的根节点并同步提交渲染。
+插件安装插槽注册表和 `uiRenderer` 服务。挂载后的渲染器会等待根布局和会话作用域适配器就绪。`mountApp` 会查找启动内核的 `[data-dsh-boot]` 元素：存在时经 `BootHandoff`（一个保留加载 DOM 的单帧透传）hydrate，否则创建全新的根节点并同步提交渲染。
+
+根布局组装失败时，页面保留重试入口。插件修复根数据源、语言服务或作用域适配器后，渲染器会用原有注册重新挂载布局。
 
 ### Slot 绑定
 

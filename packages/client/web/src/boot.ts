@@ -77,6 +77,7 @@ export class AppWebEntry {
         ...transport?.resolveAsset === undefined ? {} : { resolveAsset: transport.resolveAsset },
         ...this.seams,
       })
+      this.modules.entries.setWorkspaceRendered(false)
       this.manifest = this.modules.manifest
 
       const prefetching = this.prefetchImmediateTier()

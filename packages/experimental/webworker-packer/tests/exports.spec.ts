@@ -37,7 +37,8 @@ it.for([
   { 'types@>=5.2': './lib/index.d.ts' },
   { browser: { types: './lib/index.d.ts' } },
   [{ types: './lib/index.d.ts' }],
-])('packs a declaration-only export without requesting a runtime entry: %j', (face, test) => {
+  { node: './lib/contract.js' },
+])('omits export branches outside the Worker runtime: %j', (face, test) => {
   const result = packVfsImage(fixture(test, face))
   expect(result.missing).toEqual([])
   expect(Object.keys(result.files)).toContain(`node_modules/${SUBJECT}/lib/index.js`)
@@ -48,7 +49,8 @@ it.for([
 it.for([
   { types: './lib/index.d.ts', default: './lib/contract.js' },
   [{ types: './lib/index.d.ts' }, './lib/contract.js'],
-])('retains the runtime target beside a types condition: %j', (face, test) => {
+  { node: './lib/missing.js', browser: './lib/contract.js' },
+])('retains a target selected by the Worker runtime: %j', (face, test) => {
   const result = packVfsImage(fixture(test, face))
   expect(Object.keys(result.files)).toContain(`node_modules/${SUBJECT}/lib/contract.js`)
 })

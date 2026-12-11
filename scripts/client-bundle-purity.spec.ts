@@ -2,13 +2,19 @@
  * Pins shared client-bundle preset rules: build modes, module-edge purity,
  * source-map chaining, and physical watch dependencies hidden behind virtual CSS Modules.
  */
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { link } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build, type Rolldown, type TsdownBundle, type UserConfig } from 'tsdown'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { clientBundle, requestedExternals, staticLinked } from '../packages/client/tsdown.client.ts'
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs/promises')>()
+  return { ...fs, link: vi.fn(fs.link) }
+})
 
 type ResolveId = (source: string) => null | { id: string; external: boolean }
 
@@ -178,6 +184,41 @@ function dynamicImportFixture(prefix: string): string {
 }
 
 describe('client bundle dynamic imports', () => {
+  it.each(['published', 'legacy', 'legacy without hard links'])('publishes the first split build without exposing partial output (%s)', async (format) => {
+    if (format === 'legacy without hard links') {
+      vi.mocked(link).mockRejectedValue(Object.assign(new Error('hard links unsupported'), { code: 'ENOTSUP' }))
+      onTestFinished(() => { vi.mocked(link).mockReset() })
+    }
+    const root = dynamicImportFixture('dsh-first-split-')
+    const source = join(root, 'lib/types/client/index.js')
+    const output = (file: string) => readFileSync(join(root, 'lib', file), 'utf8')
+    const publication = 'client.js.publication.json'
+    const config = clientBundle(root, ['lib/types/index.js'])({ env: { DSH_BUILD_FACE: 'client' } })
+      .find(config => config.platform === 'browser')
+    if (!config) throw new Error('browser config missing')
+    let original = ''
+    for (const split of [false, true]) {
+      if (split && format !== 'published') rmSync(join(root, 'lib', publication))
+      writeFileSync(source, split ? 'export const open = () => import("./terminal.js")' : 'export const open = () => "original"')
+      const builds = await build({
+        ...config, cwd: root, config: false, tsconfig: false, exports: false, report: false, logLevel: 'silent',
+        plugins: [config.plugins, {
+          name: 'check-previous-publication',
+          generateBundle: { order: 'post', handler() {
+            if (split) expect(JSON.parse(output(publication))).toEqual({ entry: original, chunks: {} })
+          } },
+        }],
+      })
+      try {
+        const entry = output('client.js')
+        expect(JSON.parse(output(publication))).toEqual({ entry, chunks: split ? { 'client.terminal.js': output('client.terminal.js') } : {} })
+        if (!split) original = entry
+      } finally {
+        for (const bundle of builds) await bundle[Symbol.asyncDispose]()
+      }
+    }
+  })
+
   it('keeps a dual Client browser chunk disjoint from its Node output', async () => {
     const root = dynamicImportFixture('dsh-dual-client-chunk-')
     const configs = clientBundle(root, ['lib/types/index.js'], { dualClient: true })(

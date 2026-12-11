@@ -375,7 +375,7 @@ function useLocaleRevision(face: LocaleFace | undefined): number {
 let nextEntryKey = 0
 const entryKeys = new WeakMap<StoredEntry, number>()
 
-function entryKeyOf(entry: StoredEntry): number {
+export function entryKeyOf(entry: StoredEntry): number {
   let key = entryKeys.get(entry)
   if (key === undefined) {
     key = nextEntryKey++

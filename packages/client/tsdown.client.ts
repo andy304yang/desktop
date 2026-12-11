@@ -34,6 +34,8 @@ import {
   packageAssetRevision,
   packageAssetRevisionedPath,
 } from './modules/src/assets.ts'
+import { withFileLock, writeFileAtomic } from '../util/atomic-write/src/index.ts'
+import { isBrowserChunk, publicationPath, type ClientPublication } from './modules/src/publication.ts'
 import { optionalStringArray } from './modules/src/client/manifest.ts'
 import { PLATFORM_MODULES, PRELOADED_CLIENT_EXTERNALS } from './web/src/platform.ts'
 import { clientBuildEnvironmentDefines, clientBuildValueDefines } from '../../scripts/client-build-environment.ts'
@@ -472,6 +474,15 @@ function matchesSpecifier(patterns: readonly RegExp[], specifier: string): boole
   return patterns.some(pattern => pattern.test(specifier))
 }
 
+/** Publish in one filesystem operation. An older build being adopted must never replace a newer publication. */
+async function publishClientOutput(destination: string, output: ClientPublication, initialize = false): Promise<void> {
+  const bytes = JSON.stringify(output)
+  await withFileLock(destination, async () => {
+    if (initialize && existsSync(destination)) return
+    await writeFileAtomic(destination, bytes, { mode: 0o666 })
+  })
+}
+
 /** Render package-local dynamic imports through the Client module loader's asynchronous operation. */
 function asyncChunkRequirePlugin(): TsdownPlugin {
   return {
@@ -497,10 +508,32 @@ function asyncChunkRequirePlugin(): TsdownPlugin {
       }
       return transformed.hasChanged() ? transformed : null
     },
+    // On the first rebuild after a toolchain upgrade, pin the legacy output before Rolldown writes any loose file.
+    async generateBundle(outputOptions, bundle, isWrite) {
+      const entry = Object.values(bundle).find(output => output.type === 'chunk' && output.isEntry)
+      if (!isWrite || !entry || outputOptions.dir === undefined) return
+      const entryPath = resolvePath(outputOptions.dir, entry.fileName)
+      const destination = publicationPath(entryPath)
+      if (existsSync(destination) || !existsSync(entryPath)) return
+      const previous: ClientPublication = { entry: await readFile(entryPath, 'utf8'), chunks: {} }
+      for (const file of await readdir(outputOptions.dir, { withFileTypes: true })) {
+        if (file.name !== entry.fileName && isBrowserChunk(file.name) && (file.isFile() || file.isSymbolicLink())) {
+          previous.chunks[file.name] = await readFile(resolvePath(outputOptions.dir, file.name), 'utf8')
+        }
+      }
+      await publishClientOutput(destination, previous, true)
+    },
     async writeBundle(outputOptions, bundle) {
       const entry = Object.values(bundle).find(output => output.type === 'chunk' && output.isEntry)
-      if (entry === undefined || outputOptions.dir === undefined) return
+      if (entry?.type !== 'chunk' || outputOptions.dir === undefined) return
       const entryPath = resolvePath(outputOptions.dir, entry.fileName)
+      const destination = publicationPath(entryPath)
+      // Even single-file builds publish here: the next build may introduce its first split chunk.
+      const publication: ClientPublication = { entry: entry.code, chunks: {} }
+      for (const output of Object.values(bundle)) {
+        if (output.type === 'chunk' && !output.isEntry) publication.chunks[output.fileName] = output.code
+      }
+      await publishClientOutput(destination, publication)
       const current = await stat(entryPath)
       const completedAt = new Date(Math.max(Date.now(), current.mtimeMs + 1))
       await utimes(entryPath, current.atime, completedAt)

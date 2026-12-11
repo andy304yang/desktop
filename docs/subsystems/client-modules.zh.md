@@ -123,6 +123,8 @@ interface ClientArtifactBaseline {
 
 随包提供的 Web 组合通过 [`dsh-client-hmr`](../../packages/client/hmr/README.zh.md) 交付动态图快照。Host 立即转发现有图变化通知，重连会发送当前完整图。图描述浏览器的目标条目，不声明 Host 清理已经完成。产物轮询另外报告重建 revision。仅 source map 变化不会触发重载；新 combo-map URL 只会在 bundle revision 变化后出现，每份 map body 由其首次 `GET` 固定。Client Modules 校验快照，并将对账与重建串行协调；它持有启动创建的条目映射，负责单资源到达、异步移除、未使用模块与样式清理，以及页面本地重试状态。静态平台模块与 bootstrap 保持页面生命周期；Electron 安装属于独立流程。
 
+图监听器收到 `ClientGraphChange`：已挂载条目变更时为 `plugin-change`，客户端产物重建时为 `bundle-rebuild`。
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>
@@ -186,20 +188,43 @@ artifactBaseline(id: string): ClientArtifactBaseline | undefined
 rebuilt(id: string): string | undefined
 
 /**
+ * Retain the chunk revisions advertised to a page that defers disk rebuilds.
+ * @param followGraph - Also retain subsequent plugin-change graphs for a legacy stream.
+ * @returns a disposer releasing these revisions.
+ */
+retainPageChunks(followGraph: boolean = true): () => void
+
+/**
+ * Pin the graph offered to a document, including while its transport is offline.
+ * @param page - Random identity owned by one live document.
+ * @param stream - Lifetime of the event stream accepting this document, when connecting.
+ * @returns the unique confirmation token for this delivery.
+ */
+retainDocumentGraph(page: string, stream?: AbortSignal): string
+
+/**
+ * Release superseded snapshots after application, or all snapshots when a document closes.
+ * @param page - Document that owns the snapshots.
+ * @param applied - Latest delivery token, omitted only for document closure.
+ */
+releaseDocumentGraph(page: string, applied?: string): void
+
+/**
  * Subscribe to bundle rebuilds; fires when {@link rebuilt} changes a rev. A rev an
  * entry restart publishes reaches only {@link onGraphChanged} listeners.
  * @param listener - receives the entry id and its new bundle rev.
+ * @param retainPreviousChunks - Capture the current chunks for deferred delivery or pass true to also retain one previous generation.
  * @returns the unsubscriber.
  */
-onRebuilt(listener: (id: string, rev: string) => void): () => void
+onRebuilt( listener: (id: string, rev: string) => void, retainPreviousChunks: boolean | 'current' = false, ): () => void
 
 /**
  * Fires after any flush that recomposed the graph (row added/removed, or a
  * rebuilt rev change). Pull model: listeners re-read {@link graph}.
- * @param listener - notified with no payload.
+ * @param listener - receives the reason for the graph change.
  * @returns the unsubscriber.
  */
-onGraphChanged(listener: () => void): () => void
+onGraphChanged(listener: (change: ClientGraphChange) => void): () => void
 ```
 
 Source: [`packages/client/modules/src/index.ts`](../../packages/client/modules/src/index.ts)

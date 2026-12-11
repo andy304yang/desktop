@@ -27,8 +27,8 @@
  * @module @deepseek-ai/dsh-client-modules
  */
 
-import { createHash } from 'node:crypto'
-import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
+import { createReadStream, existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, isAbsolute, join } from 'node:path'
@@ -40,6 +40,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Entry } from '@deepseek-ai/cordis-plugin-loader'
 import type { IndexInjection } from '@deepseek-ai/dsh-host-webserver'
 import { PACKAGE_ASSET_SEGMENT, packageAssetMediaType } from './assets.ts'
+import { isBrowserChunk, publicationPath, type ClientPublication } from './publication.ts'
 import { exactPackageSpecifier, parseDshClient, stripClientSuffix } from './client/manifest.ts'
 import type { WebBootBatch, WebBootBatchPhase, WebBootEntry, WebBootGraph, WebBootRelease } from './client/manifest.ts'
 
@@ -150,6 +151,24 @@ interface WebPluginRecord {
   bundle: Buffer
   /** Pre-read filesystem baseline handed to the HMR watcher. */
   baseline: ClientArtifactBaseline
+  publication: ChunkGeneration | undefined
+  chunks?: { current: ChunkGeneration; previous: ChunkGeneration | undefined }
+}
+
+interface ChunkGeneration {
+  rev: string
+  files: Map<string, Buffer | (() => Promise<Buffer>)>
+}
+
+// Allow a delayed first EventSource connection or a normal reconnect to reclaim the document.
+const DOCUMENT_GRACE_MS = 60_000
+
+interface DocumentGraphLease {
+  offer: string
+  revision: string
+  snapshots: Map<string, { releaseChunks: () => void; entries: ReadonlyMap<string, LazyResponse> }>
+  streams: Set<AbortSignal>
+  expiry?: ReturnType<typeof setTimeout>
 }
 
 /** Immutable inputs captured for one resource in a generated combo. */
@@ -197,8 +216,26 @@ const COMBO_REVISION_PLACEHOLDER = '0'.repeat(HASH_REVISION_LENGTH)
 const SOURCE_MAP_TRAILER = /(?:\r?\n)?\/\/# sourceMappingURL=[^\r\n]*(?:\r?\n)?$/
 /** Debugger source name appended to page bundles in the WebWorker image. */
 const SOURCE_URL_TRAILER = /(?:\r?\n)?\/\/# sourceURL=([^\r\n]+)(?:\r?\n)?$/
-/** Published package-local client chunk names accepted by the on-demand route. */
-const CLIENT_CHUNK = /^client\.[A-Za-z0-9][A-Za-z0-9._-]*\.js$/
+/** Capture executable bytes before a later build can overwrite even an unopened chunk. */
+function snapshotChunks(clientPath: string, rev: string): ChunkGeneration {
+  const directory = dirname(clientPath)
+  const files: ChunkGeneration['files'] = new Map()
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    if (!isBrowserChunk(entry.name)) continue
+    const file = join(directory, entry.name)
+    if (!entry.isFile() && !(entry.isSymbolicLink() && statSync(file, { throwIfNoEntry: false })?.isFile())) continue
+    try {
+      files.set(entry.name, readFileSync(file))
+    } catch (error) {
+      // The Worker pins the immutable archive registration, without fetching it or following a later path replacement.
+      const deferred = error as NodeJS.ErrnoException & { readSnapshot?: () => Promise<Uint8Array> }
+      if (deferred.code !== 'ERR_DSH_VFS_DEFERRED' || !deferred.readSnapshot) throw error
+      const read = deferred.readSnapshot
+      files.set(entry.name, lazyBody(async () => Buffer.from(await read())))
+    }
+  }
+  return { rev, files }
+}
 
 /** Resolve `exports["./client"]` to a relative path, accepting the string and one-level conditional forms. */
 function clientExportOf(pkgName: string, exportsField: unknown): string | undefined {
@@ -357,6 +394,30 @@ function prepareSource(resource: ComboResource): PreparedSource {
   return { source, fallbackSource }
 }
 
+/** Recognize the published factory envelope, including leading comments and strict directives on older bundles. */
+const CHUNK_PREFIX = /\s+|\/\/[^\r\n\u2028\u2029]*|\/\*[\s\S]*?\*\/|(?:"use strict"|'use strict')\s*;?/uy
+const REGISTRATION_START = /window\.__ModuleLoader__\.load\(\s*\{/uy
+
+/** Bind the response revision at the registration, preserving the script's directive prologue and global scope. */
+function chunkHeader(source: string): { end: number; line: number; column: number } | undefined {
+  CHUNK_PREFIX.lastIndex = 0
+  let start = 0
+  while (CHUNK_PREFIX.test(source)) start = CHUNK_PREFIX.lastIndex
+  REGISTRATION_START.lastIndex = start
+  if (!REGISTRATION_START.test(source)) return undefined
+  const end = REGISTRATION_START.lastIndex
+  const lines = source.slice(0, end).split(/\r\n|[\n\r\u2028\u2029]/u)
+  return { end, line: lines.length - 1, column: lines.at(-1)?.length ?? 0 }
+}
+
+/** Insert the response revision into the registration object, leaving authored code at its original column. */
+function servedChunk(source: string, revision: string): string {
+  const header = chunkHeader(source)
+  if (!header) return source
+  const field = `revision:${JSON.stringify(revision)},\n`
+  return source.slice(0, header.end) + field + ' '.repeat(header.column) + source.slice(header.end)
+}
+
 /** Stamp a combo script's source-map reference onto its executable bytes. */
 function comboScript(input: string, sourceMapUrl?: string): Buffer {
   return Buffer.from(sourceMapUrl === undefined ? input : `${input}//# sourceMappingURL=${sourceMapUrl}\n`)
@@ -472,6 +533,14 @@ function buildComboSourceMap(
       } catch {
         // An invalid authored source URL is a malformed map, so the generated
         // bundle remains debuggable through the same identity fallback.
+      }
+    }
+    if (fileName !== 'client.js') {
+      const insertedLine = chunkHeader(prepared.source)?.line
+      if (insertedLine !== undefined && typeof section.mappings === 'string') {
+        const mappings = section.mappings.split(';')
+        mappings.splice(insertedLine, 0, '')
+        section = { ...section, mappings: mappings.join(';') }
       }
     }
     sections.push({ offset: { line, column: 0 }, map: section })
@@ -636,6 +705,7 @@ window.__ModuleLoader__={
   return rows
 }
 
+/** Whether the client graph changed because plugins changed or bundles were rebuilt. */
 export type ClientGraphChange = 'plugin-change' | 'bundle-rebuild'
 
 /**
@@ -655,10 +725,15 @@ export class ClientModuleRegistry extends Service {
   private readonly release: WebBootRelease
   private readonly table = new Map<string, WebPluginRecord>()
   private readonly sources = new Map<string, ClientPackageSource>()
+  private readonly pageChunks = new Set<Map<string, ChunkGeneration>>()
+  private readonly documentGraphs = new Map<string, DocumentGraphLease>()
+  private captureUsers = 0
+  private chunkHistoryUsers = 0
   private readonly rebuildListeners = new Set<(id: string, rev: string) => void>()
   private readonly graphListeners = new Set<(change: ClientGraphChange) => void>()
   private readonly dirty = new Set<string>()
   private responses = new Map<string, LazyResponse>()
+  private entryResponses = new Map<string, LazyResponse>()
   private batchResponses = new Map<string, LazyResponse>()
   /** One prior graph generation covers a request racing the HMR recomposition that replaced its URL. */
   private previousBatchResponses = new Map<string, LazyResponse>()
@@ -709,6 +784,9 @@ export class ClientModuleRegistry extends Service {
       )
     }
     ctx.inject(['webServer'], registerWebCarrier)
+    ctx.effect(() => () => {
+      for (const page of this.documentGraphs.keys()) this.releaseDocumentGraph(page)
+    }, 'client-modules: document chunk retention')
     ctx.on('webserver/index-inject', (table) => {
       table.push(...bootInjections(this.composed))
     })
@@ -778,12 +856,11 @@ export class ClientModuleRegistry extends Service {
     const record = this.table.get(id)
     if (record === undefined) return undefined
     const baseline = this.captureArtifactBaseline(record.meta.clientPath)
-    const rev = artifactRevision(baseline)
+    if (isDeepStrictEqual(baseline, record.baseline)) return record.entry.rev
+    const build = this.readBuild(record.meta.clientPath, baseline)
+    const rev = build.publication?.rev ?? artifactRevision(baseline)
+    this.publishRow({ ...record, ...build, baseline, entry: graphRow(id, rev, record.meta) })
     if (rev === record.entry.rev) return rev
-    const bundle = readFileSync(record.meta.clientPath)
-    record.baseline = baseline
-    record.entry = graphRow(id, rev, record.meta)
-    record.bundle = bundle
     this.composed = this.compose()
     for (const notify of this.rebuildListeners) {
       // Containment: rebuilt() runs inside the HMR watch callback — a
@@ -798,15 +875,141 @@ export class ClientModuleRegistry extends Service {
     return rev
   }
 
+  private publishedChunks(row: WebPluginRecord): ChunkGeneration | undefined {
+    if (row.publication) return row.publication
+    const path = row.meta.clientPath
+    try {
+      if (artifactRevision(this.captureArtifactBaseline(path)) === row.entry.rev) return snapshotChunks(path, row.entry.rev)
+    } catch (error) {
+      // A build can remove its old outputs before the new graph is published.
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+    return undefined
+  }
+
+  /**
+   * Retain the chunk revisions advertised to a page that defers disk rebuilds.
+   * @param followGraph - Also retain subsequent plugin-change graphs for a legacy stream.
+   * @returns a disposer releasing these revisions.
+   */
+  retainPageChunks(followGraph: boolean = true): () => void {
+    const chunks = new Map<string, ChunkGeneration>()
+    const capture = (): void => {
+      for (const [id, row] of this.table) {
+        const key = this.pageChunkKey(id, row.entry.rev)
+        if (chunks.has(key)) continue
+        const generation = this.pageChunk(id, row.entry.rev) ?? row.chunks?.current ?? this.publishedChunks(row)
+        if (generation) chunks.set(key, generation)
+      }
+    }
+    capture()
+    this.pageChunks.add(chunks)
+    // A graph frame announces a target. Its download or activation can still fail.
+    const unsubscribe = followGraph ? this.onGraphChanged((change) => { if (change === 'plugin-change') capture() }) : undefined
+    return () => {
+      unsubscribe?.()
+      this.pageChunks.delete(chunks)
+    }
+  }
+
+  /**
+   * Pin the graph offered to a document, including while its transport is offline.
+   * @param page - Random identity owned by one live document.
+   * @param stream - Lifetime of the event stream accepting this document, when connecting.
+   * @returns the unique confirmation token for this delivery.
+   */
+  retainDocumentGraph(page: string, stream?: AbortSignal): string {
+    const revision = this.composed.rev
+    const lease: DocumentGraphLease = this.documentGraphs.get(page) ?? { offer: '', revision, snapshots: new Map(), streams: new Set() }
+    if (!lease.snapshots.has(revision)) {
+      lease.snapshots.set(revision, { releaseChunks: this.retainPageChunks(false), entries: this.entryResponses })
+    }
+    lease.offer = randomUUID()
+    lease.revision = revision
+    this.documentGraphs.set(page, lease)
+    if (stream && !stream.aborted && !lease.streams.has(stream)) {
+      clearTimeout(lease.expiry)
+      delete lease.expiry
+      lease.streams.add(stream)
+      stream.addEventListener('abort', () => {
+        lease.streams.delete(stream)
+        this.expireDisconnectedDocument(page, lease)
+      }, { once: true })
+    }
+    this.expireDisconnectedDocument(page, lease)
+    return lease.offer
+  }
+
+  private expireDisconnectedDocument(page: string, lease: DocumentGraphLease): void {
+    if (this.documentGraphs.get(page) !== lease || lease.streams.size || lease.expiry) return
+    lease.expiry = setTimeout(() => { this.releaseDocumentGraph(page) }, DOCUMENT_GRACE_MS)
+    lease.expiry.unref()
+  }
+
+  /**
+   * Release superseded snapshots after application, or all snapshots when a document closes.
+   * @param page - Document that owns the snapshots.
+   * @param applied - Latest delivery token, omitted only for document closure.
+   */
+  releaseDocumentGraph(page: string, applied?: string): void {
+    const lease = this.documentGraphs.get(page)
+    if (!lease || (applied !== undefined && applied !== lease.offer)) return
+    for (const [rev, snapshot] of lease.snapshots) {
+      if (applied !== undefined && rev === lease.revision) continue
+      snapshot.releaseChunks()
+      lease.snapshots.delete(rev)
+    }
+    if (applied === undefined) {
+      clearTimeout(lease.expiry)
+      this.documentGraphs.delete(page)
+    }
+  }
+
+  private pageChunkKey(id: string, revision: string): string {
+    return `${id}\0${revision}`
+  }
+
+  private pageChunk(id: string, revision: string): ChunkGeneration | undefined {
+    const key = this.pageChunkKey(id, revision)
+    for (const page of this.pageChunks) {
+      const generation = page.get(key)
+      if (generation) return generation
+    }
+    return undefined
+  }
+
   /**
    * Subscribe to bundle rebuilds; fires when {@link rebuilt} changes a rev. A rev an
    * entry restart publishes reaches only {@link onGraphChanged} listeners.
    * @param listener - receives the entry id and its new bundle rev.
+   * @param retainPreviousChunks - Capture the current chunks for deferred delivery or pass true to also retain one previous generation.
    * @returns the unsubscriber.
    */
-  onRebuilt(listener: (id: string, rev: string) => void): () => void {
-    this.rebuildListeners.add(listener)
-    return () => { this.rebuildListeners.delete(listener) }
+  onRebuilt(
+    listener: (id: string, rev: string) => void,
+    retainPreviousChunks: boolean | 'current' = false,
+  ): () => void {
+    if (retainPreviousChunks && this.captureUsers === 0) {
+      const initial = new Map<WebPluginRecord, ChunkGeneration>()
+      for (const row of this.table.values()) {
+        const current = this.pageChunk(row.entry.id, row.entry.rev) ?? this.publishedChunks(row)
+        if (current) initial.set(row, current)
+      }
+      for (const [row, current] of initial) row.chunks = { current, previous: undefined }
+    }
+    if (retainPreviousChunks) this.captureUsers++
+    if (retainPreviousChunks === true) this.chunkHistoryUsers++
+    const notify = (id: string, rev: string) => { listener(id, rev) }
+    this.rebuildListeners.add(notify)
+    return () => {
+      if (!this.rebuildListeners.delete(notify) || !retainPreviousChunks) return
+      if (retainPreviousChunks === true) this.chunkHistoryUsers--
+      this.captureUsers--
+      for (const row of this.table.values()) {
+        if (!this.captureUsers) delete row.chunks
+        else if (!this.chunkHistoryUsers && row.chunks) row.chunks.previous = undefined
+      }
+    }
   }
 
   /**
@@ -863,6 +1066,7 @@ export class ClientModuleRegistry extends Service {
         contentType: 'application/json; charset=utf-8',
       })
     }
+    this.entryResponses = new Map(responses)
     for (const [resourceUrl, response] of this.responses) {
       if (this.chunkRequest(new URL(resourceUrl, 'http://x')) !== undefined) responses.set(resourceUrl, response)
     }
@@ -999,9 +1203,18 @@ export class ClientModuleRegistry extends Service {
 
   /** Capture the bundle stats before reading its bytes. */
   private captureArtifactBaseline(clientPath: string): ClientArtifactBaseline {
-    const bundle = statSync(clientPath)
+    let path = publicationPath(clientPath)
+    let bundle
+    try {
+      bundle = statSync(path)
+    } catch (error) {
+      // Worker images and legacy packages carry the executable directly.
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      path = clientPath
+      bundle = statSync(path)
+    }
     return {
-      path: clientPath,
+      path,
       mtimeMs: bundle.mtimeMs,
       ctimeMs: bundle.ctimeMs,
       size: bundle.size,
@@ -1100,21 +1313,46 @@ export class ClientModuleRegistry extends Service {
     const { clientPath } = source.meta
     // Startup and HMR share revisions so unchanged artifacts survive a server restart.
     const baseline = this.readClientBundle(packageName, clientPath, () => this.captureArtifactBaseline(clientPath))
-    const entry = graphRow(packageName, artifactRevision(baseline), source.meta)
     const current = this.table.get(packageName)
     // A restart that finds the same manifest and bundle metadata leaves the published graph as it is, unread.
     const unchanged = current?.sourceKey === source.sourceKey
-      && isDeepStrictEqual(current.meta, source.meta) && isDeepStrictEqual(current.entry, entry)
+      && isDeepStrictEqual(current.meta, source.meta) && isDeepStrictEqual(current.baseline, baseline)
     if (unchanged) return false
-    this.table.set(packageName, {
-      entry,
+    const build = this.readClientBundle(packageName, clientPath, () => this.readBuild(clientPath, baseline))
+    this.publishRow({
+      ...build,
+      entry: graphRow(packageName, build.publication?.rev ?? artifactRevision(baseline), source.meta),
       loaderName: source.loaderName,
       sourceKey: source.sourceKey,
       meta: source.meta,
-      bundle: this.readClientBundle(packageName, clientPath, () => readFileSync(clientPath)),
       baseline,
     })
     return true
+  }
+
+  private readBuild(clientPath: string, baseline: ClientArtifactBaseline): { bundle: Buffer; publication: ChunkGeneration | undefined } {
+    if (baseline.path === clientPath) return { bundle: readFileSync(clientPath), publication: undefined }
+    // One read opens one inode. A concurrent rename cannot change the bytes or their revision.
+    const bytes = readFileSync(baseline.path, 'utf8')
+    const { entry, chunks } = JSON.parse(bytes) as ClientPublication
+    const files: ChunkGeneration['files'] = new Map()
+    for (const [fileName, code] of Object.entries(chunks)) {
+      if (!isBrowserChunk(fileName) || typeof code !== 'string') throw new Error(`Invalid browser chunk in ${baseline.path}: ${fileName}`)
+      files.set(fileName, Buffer.from(code))
+    }
+    return { bundle: Buffer.from(entry), publication: { rev: shortHash(bytes), files } }
+  }
+
+  /** Rotate only this package's executable snapshots when a new revision is published. */
+  private publishRow(row: WebPluginRecord): void {
+    if (this.captureUsers) {
+      const old = this.table.get(row.entry.id)?.chunks
+      row.chunks = old?.current.rev === row.entry.rev ? old : {
+        current: row.publication ?? snapshotChunks(row.meta.clientPath, row.entry.rev),
+        previous: this.chunkHistoryUsers ? old?.current : undefined,
+      }
+    }
+    this.table.set(row.entry.id, row)
   }
 
   private flush(onError: (err: Error) => void): void {
@@ -1161,7 +1399,9 @@ export class ClientModuleRegistry extends Service {
   }
 
   /** Match an exact current-revision package-local chunk URL without reading its file. */
-  private chunkRequest(requestUrl: URL): {
+  private chunkRequest(requestUrl: URL, includePrevious = false): {
+    revision: string
+    snapshot: ChunkGeneration | undefined
     record: WebPluginRecord
     fileName: string
     sourceMap: boolean
@@ -1176,40 +1416,56 @@ export class ClientModuleRegistry extends Service {
       const fileName = sourceMap ? requested.slice(0, -'.map'.length) : requested
       // The Node Client entry and its split chunks share this directory but
       // must never be served as browser factory scripts.
-      if (!CLIENT_CHUNK.test(fileName) || fileName === 'client.node.js' || fileName.startsWith('client.node.')) return undefined
-      if (resourceUrl !== chunkUrl(record.entry.id, fileName, record.entry.rev, sourceMap)) return undefined
-      return { record, fileName, sourceMap, resourceUrl }
+      if (!isBrowserChunk(fileName)) return undefined
+      const revision = requestUrl.searchParams.get('rev')
+      if (revision === null || resourceUrl !== chunkUrl(record.entry.id, fileName, revision, sourceMap)) return undefined
+      const snapshot = revision === record.entry.rev
+        ? record.publication ?? record.chunks?.current ?? this.pageChunk(record.entry.id, revision)
+        : record.chunks?.previous?.rev === revision ? record.chunks.previous : this.pageChunk(record.entry.id, revision)
+      if (revision !== record.entry.rev && !(includePrevious && snapshot?.rev === revision)) return undefined
+      return { record, fileName, sourceMap, resourceUrl, revision, snapshot }
+    }
+    return undefined
+  }
+
+  private retainedEntryResponse(url: string): LazyResponse | undefined {
+    if (!url.startsWith('/plugins/??')) return undefined
+    for (const lease of this.documentGraphs.values()) {
+      for (const { entries } of lease.snapshots.values()) {
+        const response = entries.get(url)
+        if (response) return response
+      }
     }
     return undefined
   }
 
   /** Build a package-local chunk response only when its URL is requested. */
   private chunkResponse(requestUrl: URL): LazyResponse | undefined {
-    const request = this.chunkRequest(requestUrl)
+    const request = this.chunkRequest(requestUrl, true)
     if (request === undefined) return undefined
-    const { record, fileName, sourceMap, resourceUrl } = request
+    const { record, fileName, sourceMap, resourceUrl, revision, snapshot } = request
     const clientPath = join(dirname(record.meta.clientPath), fileName)
-    if (!existsSync(clientPath)) return undefined
-    const sourceMapUrl = chunkMapReference(fileName, record.entry.rev)
-    // An on-demand chunk is read asynchronously: a host whose filesystem fetches
-    // lazily requested files on first read can serve it without a blocking read.
+    const retired = revision !== record.entry.rev
+    const captured = snapshot?.files.get(fileName)
+    if (snapshot ? captured === undefined : !existsSync(clientPath)) return undefined
+    const sourceMapUrl = chunkMapReference(fileName, revision)
     const resource = async (): Promise<ComboResource> => ({
-      id: record.entry.id,
-      rev: record.entry.rev,
-      clientPath,
-      fileName,
-      bundle: await readFile(clientPath),
+      id: record.entry.id, rev: revision, clientPath, fileName,
+      bundle: typeof captured === 'function' ? await captured() : captured ?? await readFile(clientPath),
     })
     const response: LazyResponse = sourceMap
       ? {
-        body: lazyBody(async () => buildComboSourceMap([await resource()], this.readSourceMap, fileName)),
+        body: lazyBody(async () => buildComboSourceMap([await resource()], retired ? () => undefined : this.readSourceMap, fileName)),
         contentType: 'application/json; charset=utf-8',
       }
       : {
-        body: lazyBody(async () => buildComboScript([await resource()], sourceMapUrl)),
+        body: lazyBody(async () => {
+          const { source } = prepareSource(await resource())
+          return comboScript(servedChunk(source, revision), sourceMapUrl)
+        }),
         contentType: 'text/javascript; charset=utf-8',
       }
-    this.responses.set(resourceUrl, response)
+    if (!retired) this.responses.set(resourceUrl, response)
     return response
   }
 
@@ -1281,6 +1537,7 @@ export class ClientModuleRegistry extends Service {
     const resourceUrl = `${requestUrl.pathname}${requestUrl.search}`
     const response = this.responses.get(resourceUrl)
       ?? this.previousBatchResponses.get(resourceUrl)
+      ?? this.retainedEntryResponse(resourceUrl)
       ?? this.chunkResponse(requestUrl)
     if (response !== undefined) {
       return {

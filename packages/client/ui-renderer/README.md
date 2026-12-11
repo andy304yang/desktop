@@ -47,7 +47,9 @@ The package realizes one boundary: the object layer (runtime, React-free) owns b
 
 ### Activation and mount
 
-The plugin activates after `slots`, `sessions`, and `layout`; it installs `createSlotRenderer()` and reflects the `uiRenderer` service. `mountApp` looks for the boot kernel's `[data-dsh-boot]` element: when present it hydrates through `BootHandoff` (a one-frame pass-through that preserves the loading DOM), otherwise it creates a fresh root and flushes the render synchronously.
+The plugin installs the slot registry and the `uiRenderer` service. The mounted renderer waits for a root layout and a session scope adapter. `mountApp` looks for the boot kernel's `[data-dsh-boot]` element: when present it hydrates through `BootHandoff` (a one-frame pass-through that preserves the loading DOM), otherwise it creates a fresh root and flushes the render synchronously.
+
+A root assembly error leaves the recovery action available. When a plugin repairs a root source, locale face, or scope adapter, the renderer retries the retired layout using its existing registration.
 
 ### Slot bindings
 

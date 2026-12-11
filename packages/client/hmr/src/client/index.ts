@@ -17,18 +17,22 @@ type PageTransportFetch = (input: string, init: RequestInit) => Promise<Response
 
 /** Page global carrying the shell transport; absent in the served web app. */
 interface PageTransportGlobal {
+  __DSH_HMR_DOCUMENT__?: string
   __DSH_TRANSPORT__?: { fetch?: PageTransportFetch }
 }
 
 /**
  * Read the document-relative events route through a shell-owned transport until it closes or `signal` aborts.
  * @param fetch - The shell's request carrier.
+ * @param route - Document-relative event URL including the document identity when available.
  * @param signal - Aborts the stream when the plugin disposes.
  * @param receive - Handles one SSE `data` payload.
  * @throws Error when the Host refuses the stream or the stream ends while the plugin is active.
  */
-async function readPageTransportEvents(fetch: PageTransportFetch, signal: AbortSignal, receive: (data: string) => void): Promise<void> {
-  const response = await fetch(EVENTS_ROUTE, { method: 'GET', headers: { accept: 'text/event-stream' }, signal })
+async function readPageTransportEvents(
+  fetch: PageTransportFetch, route: string, signal: AbortSignal, receive: (data: string) => void,
+): Promise<void> {
+  const response = await fetch(route, { method: 'GET', headers: { accept: 'text/event-stream' }, signal })
   if (!response.ok || response.body === null) {
     throw new Error(`client-hmr: ${EVENTS_ROUTE} answered ${String(response.status)}`)
   }
@@ -48,11 +52,64 @@ async function readPageTransportEvents(fetch: PageTransportFetch, signal: AbortS
  */
 export function apply(ctx: Context): void {
   const entries = ctx.modules.entries
+  const shell = globalThis as PageTransportGlobal
+  const request: PageTransportFetch = shell.__DSH_TRANSPORT__?.fetch ?? ((url, init) => fetch(url, init))
+  let route = EVENTS_ROUTE
+  if (typeof document !== 'undefined') {
+    // Each document owns its identity across plugin restarts and EventSource reconnects.
+    if (!shell.__DSH_HMR_DOCUMENT__) {
+      const bytes = crypto.getRandomValues(new Uint8Array(16))
+      shell.__DSH_HMR_DOCUMENT__ = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+    }
+    route += '?page=' + shell.__DSH_HMR_DOCUMENT__
+    const closeUrl = route + '&closed'
+    ctx.effect(() => {
+      const close = (event: PageTransitionEvent): void => {
+        if (!event.persisted) void request(closeUrl, { method: 'POST', keepalive: true }).catch(() => {})
+      }
+      window.addEventListener('pagehide', close)
+      return () => { window.removeEventListener('pagehide', close) }
+    }, 'client-hmr: document closure')
+  }
+  let pending: { offer: string; rev: string; sending: boolean; delay: number } | undefined
+  let retryTimer: ReturnType<typeof setTimeout> | undefined
+  let active = true
+  const acknowledge = (): void => {
+    const confirmation = pending
+    if (!active || !confirmation || confirmation.sending || retryTimer !== undefined) return
+    if (entries.appliedGraphRevision !== confirmation.rev) return
+    confirmation.sending = true
+    void request(route + '&applied=' + encodeURIComponent(confirmation.offer), { method: 'POST' })
+      .then((response) => {
+        if (!response.ok) throw new Error(`client-hmr: graph confirmation returned ${response.status}`)
+        if (pending === confirmation) pending = undefined
+      }).catch((error: unknown) => {
+        if (!active || pending !== confirmation) return
+        ctx.logger.warn(error)
+        confirmation.sending = false
+        retryTimer = setTimeout(() => {
+          retryTimer = undefined
+          acknowledge()
+        }, confirmation.delay)
+        confirmation.delay = Math.min(confirmation.delay * 2, 10_000)
+      })
+  }
+  let latestOffer: string | undefined
   const handle = (frame: Extract<PluginsEventParseResult, { kind: 'frame' }>['frame']): void => {
-    const run = frame.type === 'graph'
-      ? Promise.resolve().then(() => entries.sync(frame.graph))
-      : entries.reload(frame.id, frame.rev)
-    void run.catch((error: unknown) => { ctx.logger.error(error) })
+    if (frame.type === 'rebuilt') {
+      void entries.reload(frame.id, frame.rev).catch((error: unknown) => { ctx.logger.error(error) })
+      return
+    }
+    latestOffer = frame.offer
+    clearTimeout(retryTimer)
+    retryTimer = undefined
+    pending = undefined
+    void Promise.resolve().then(() => entries.sync(frame.graph)).then(() => {
+      if (!active || !frame.offer || frame.offer !== latestOffer) return
+      const rev = (frame.graph as { rev?: unknown }).rev
+      if (typeof rev === 'string') pending = { offer: frame.offer, rev, sending: false, delay: 250 }
+      acknowledge()
+    }).catch((error: unknown) => { ctx.logger.error(error) })
   }
   const receive = (data: string): void => {
     let value: unknown
@@ -72,15 +129,20 @@ export function apply(ctx: Context): void {
   }
 
   ctx.effect(() => {
+    const unsubscribe = typeof document === 'undefined' ? undefined : entries.state.subscribe(acknowledge)
+    return () => { active = false; clearTimeout(retryTimer); unsubscribe?.() }
+  }, 'client-hmr: applied graph confirmation')
+
+  ctx.effect(() => {
     const transport = (globalThis as PageTransportGlobal).__DSH_TRANSPORT__
     if (transport?.fetch !== undefined) {
       const controller = new AbortController()
-      void readPageTransportEvents(transport.fetch, controller.signal, receive).catch((error: unknown) => {
+      void readPageTransportEvents(transport.fetch, route, controller.signal, receive).catch((error: unknown) => {
         if (!controller.signal.aborted) ctx.logger.error(error)
       })
       return () => { controller.abort() }
     }
-    const source = new EventSource(EVENTS_ROUTE)
+    const source = new EventSource(route)
     source.addEventListener('message', (event: MessageEvent<string>) => { receive(event.data) })
     return () => { source.close() }
   }, 'client-hmr: event source')

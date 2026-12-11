@@ -270,6 +270,10 @@ export function apply(ctx: ClientContext): void {
     order: 0,
     label: () => t('general.nav'),
     locale: NS,
+    inject: () => ({
+      hooks: { clientSync: ctx.modules.entries.state },
+      retrySync: () => { void ctx.modules.entries.retry().catch((error: unknown) => { ctx.logger.error(error) }) },
+    }),
     children: { 'settings.general.item': { kind: 'list', scope: 'root' } },
   }, GeneralSection))
   const cli = (globalThis as { sprixLocalCodex?: LocalCliBridge }).sprixLocalCodex

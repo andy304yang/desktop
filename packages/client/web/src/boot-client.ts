@@ -22,7 +22,7 @@ export type EntryStateLabel = (typeof STATE_LABELS)[keyof typeof STATE_LABELS] |
  * the minimum fatal set: an entry that a listed entry waits on leaves it
  * inactive, so that entry's failure also rejects startup.
  */
-const requiredClientEntryNames = new Set<string>([
+const requiredClientEntryNames: ReadonlySet<string> = new Set([
   '@deepseek-ai/dsh-client-modules',
   '@deepseek-ai/dsh-api-session-controller',
   '@deepseek-ai/dsh-client-ui-renderer',

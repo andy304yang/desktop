@@ -365,6 +365,8 @@ export interface ClientBundleRegistration {
   id: string
   /** Package-local chunk filename; absent for the package's `client.js` entry. */
   chunk?: string
+  /** Owner revision for a chunk registered by a transport without a current script URL. */
+  revision?: string
   /**
    * Closure factory holding the whole bundle body: receives the module-table
    * require whose `async` operation loads generated chunks, and returns the
@@ -379,8 +381,8 @@ export interface ClientModuleCreateOptions {
   boot: unknown
   /** Module-table seed: platform-singleton specifier → shell instance. */
   staticModules: Record<string, unknown>
-  /** Bundle-load hook. Defaults to a same-origin classic `<script src>` element. */
-  loadBundle?: (url: string) => Promise<void>
+  /** Bundle transport. An evaluator can bind synchronous script execution to this request after fetching the bytes. */
+  loadBundle?: (url: string, execute: (script: () => void) => void) => Promise<void>
   /** Package-asset reference hook behind {@link ClientBundleRequire.asset}. Defaults to returning the reference. */
   resolveAsset?: (reference: string) => string
 }
@@ -491,8 +493,8 @@ export interface ClientModuleSystemOptions {
   registrationTarget: ClientModuleLoaderTarget
   /** Already-materialized modules bundle consumed while creating the system. */
   bootstrapModule: ClientBootstrapModule
-  /** Bundle-load hook. Defaults to a same-origin classic `<script src>` element. */
-  loadBundle?: (url: string) => Promise<void>
+  /** Bundle transport. An evaluator can bind synchronous script execution to this request after fetching the bytes. */
+  loadBundle?: ClientModuleCreateOptions['loadBundle']
   /** Package-asset reference hook behind {@link ClientBundleRequire.asset}. Defaults to returning the reference. */
   resolveAsset?: (reference: string) => string
 }

@@ -7,6 +7,7 @@
  * The Web composition mounts this transport for live graph updates;
  * a development rebuild watcher also supplies bundle changes.
  */
+import { randomUUID } from 'node:crypto'
 import { statSync } from 'node:fs'
 import type { ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
@@ -75,7 +76,7 @@ export function apply(ctx: Context, config: Config): void {
   // --- bundle watch: one HMR-owned stat poll ------------------------------
   const watched = new Map<string, WatchedBundle>()
 
-  const publish = (id: string, watch: WatchedBundle, current: WatchedBundleStat): void => {
+  const publish = (id: string, watch: WatchedBundle, current: WatchedBundleStat | undefined): void => {
     try {
       ctx.clientModules.rebuilt(id)
     } catch (error) {
@@ -86,44 +87,35 @@ export function apply(ctx: Context, config: Config): void {
       }
       ctx.logger.warn(error)
     }
-    watch.mtimeMs = current.mtimeMs
-    watch.ctimeMs = current.ctimeMs
-    watch.size = current.size
-    watch.dirty = false
+    if (current) Object.assign(watch, current, { dirty: false })
+  }
+
+  const checkWatch = (id: string, watch: WatchedBundle): void => {
+    let current: WatchedBundleStat | undefined
+    try {
+      current = bundleStat(watch.path)
+      if (!watch.dirty && sameBundleStat(current, watch)) return
+    } catch (error) {
+      watch.dirty = true
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        ctx.logger.warn(error)
+        return
+      }
+      // A missing loose entry has no alternative. A removed publication may
+      // have been replaced by a legacy package; let the registry resolve it.
+      if (ctx.clientModules.clientPath(id) === watch.path) return
+    }
+    publish(id, watch, current)
   }
 
   const watchRow = (id: string, baseline: ClientArtifactBaseline): void => {
     const watch: WatchedBundle = { ...baseline, dirty: false }
     watched.set(id, watch)
-    let current: WatchedBundleStat
-    try {
-      current = bundleStat(baseline.path)
-    } catch (error) {
-      watch.dirty = true
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') ctx.logger.warn(error)
-      return
-    }
-    // The module host captured its baseline before reading the bytes in the
-    // startup batch. Only a mismatch crosses into generation publication.
-    if (!sameBundleStat(current, watch)) publish(id, watch, current)
+    checkWatch(id, watch)
   }
 
   const pollWatches = (): void => {
-    for (const [id, watch] of watched) {
-      let current: WatchedBundleStat
-      try {
-        current = bundleStat(watch.path)
-      } catch (error) {
-        watch.dirty = true
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') ctx.logger.warn(error)
-        continue
-      }
-      if (!watch.dirty && sameBundleStat(current, watch)) continue
-      // Stat-before-publication preserves a detectable older baseline for
-      // writes that land during the read. The preset stamps the entry after
-      // sibling chunks, so a completed build supplies the final stat change.
-      publish(id, watch, current)
-    }
+    for (const [id, watch] of watched) checkWatch(id, watch)
   }
 
   // Diff the watch set against the current graph: drop watches for removed
@@ -159,15 +151,30 @@ export function apply(ctx: Context, config: Config): void {
   }, 'client-hmr: bundle watches')
 
   // --- /plugins/events SSE channel ----------------------------------------
-  const connections = new Set<ServerResponse>()
+  const connections = new Map<ServerResponse, { page: string | null; release?: () => void }>()
+  const registry = ctx.clientModules
+
+  ctx.on('webserver/index-inject', (table) => {
+    const page = randomUUID().replaceAll('-', '')
+    registry.retainDocumentGraph(page)
+    table.push({ kind: 'global', name: '__DSH_HMR_DOCUMENT__', value: page })
+  })
+
+  const sendGraph = (res: ServerResponse, page: string | null, stream?: AbortSignal): void => {
+    const graph = registry.graph()
+    if (page === null) {
+      res.write(sseData({ type: 'graph', graph }))
+      return
+    }
+    res.write(sseData({ type: 'graph', graph, offer: registry.retainDocumentGraph(page, stream) }))
+  }
 
   const publishGraph = (change: ClientGraphChange): void => {
     if (change === 'bundle-rebuild' && config.reloadOpenPagesOnRebuild === false) return
-    const line = sseData({ type: 'graph', graph: ctx.clientModules.graph() })
-    for (const res of connections) res.write(line)
+    for (const [res, { page }] of connections) sendGraph(res, page)
   }
 
-  const connect = (res: ServerResponse): void => {
+  const connect = (res: ServerResponse, page: string | null): void => {
     res.writeHead(200, {
       'content-type': 'text/event-stream',
       'cache-control': 'no-cache',
@@ -176,9 +183,12 @@ export function apply(ctx: Context, config: Config): void {
     // Comment line on open so clients/proxies see a live channel even when
     // no rebuild ever happens; EventSource frame parsing skips it naturally.
     res.write(': connected\n\n')
-    connections.add(res)
-    res.write(sseData({ type: 'graph', graph: ctx.clientModules.graph() }))
-    res.on('close', () => { connections.delete(res) })
+    const controller = page === null ? undefined : new AbortController()
+    const release = controller ? () => { controller.abort() }
+      : config.reloadOpenPagesOnRebuild === false ? registry.retainPageChunks() : undefined
+    connections.set(res, { page, ...(release && { release }) })
+    res.on('close', () => { release?.(); connections.delete(res) })
+    sendGraph(res, page, controller?.signal)
   }
 
   ctx.effect(() => {
@@ -186,28 +196,55 @@ export function apply(ctx: Context, config: Config): void {
       kind: 'exact',
       path: EVENTS_ENDPOINT,
       handler: (req, res) => {
-        // Named routes match ahead of the carrier's method gate; keep the old
-        // global 405 semantics for non-GET hits on this endpoint.
-        if (req.method !== 'GET' && req.method !== 'HEAD') {
+        const params = new URL(req.url ?? EVENTS_ENDPOINT, 'http://localhost').searchParams
+        const page = params.get('page')
+        if (page !== null && !/^[a-f0-9]{32}$/u.test(page)) {
+          res.writeHead(400).end()
+          return
+        }
+        if (req.method === 'POST' && page !== null) {
+          const applied = params.get('applied')
+          if (params.has('closed')) {
+            for (const [stream, connection] of connections) {
+              if (connection.page === page) {
+                connections.delete(stream)
+                stream.end()
+              }
+            }
+            registry.releaseDocumentGraph(page)
+          } else if (applied) {
+            registry.releaseDocumentGraph(page, applied)
+          }
+          res.writeHead(204).end()
+          return
+        }
+        if (req.method === 'HEAD') {
+          res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' }).end()
+          return
+        }
+        if (req.method !== 'GET') {
           res.writeHead(405)
           res.end()
           return
         }
-        connect(res)
+        connect(res, page)
       },
     })
     const unsubscribeGraph = ctx.clientModules.onGraphChanged(publishGraph)
-    const unsubscribe = config.reloadOpenPagesOnRebuild === false
-      ? undefined
-      : ctx.clientModules.onRebuilt((id, rev) => {
-        const line = sseData({ type: 'rebuilt', id, rev })
-        for (const res of connections) res.write(line)
-      })
+    const live = config.reloadOpenPagesOnRebuild !== false
+    const unsubscribe = ctx.clientModules.onRebuilt((id, rev) => {
+      if (!live) return
+      const line = sseData({ type: 'rebuilt', id, rev })
+      for (const res of connections.keys()) res.write(line)
+    }, live ? true : 'current')
     return () => {
       unsubscribeGraph()
-      unsubscribe?.()
+      unsubscribe()
       disposeRoute()
-      for (const res of connections) res.destroy()
+      for (const [res, { release }] of connections) {
+        release?.()
+        res.destroy()
+      }
       connections.clear()
     }
   }, 'client-hmr: /plugins/events channel')

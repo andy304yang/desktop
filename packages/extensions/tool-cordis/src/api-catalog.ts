@@ -628,15 +628,32 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the current artifact rev, or undefined for an unknown id.',
       },
       {
-        signature: 'onRebuilt(listener: (id: string, rev: string) => void): () => void',
+        signature: 'retainPageChunks(followGraph: boolean = true): () => void',
+        description: 'Retain the chunk revisions advertised to a page that defers disk rebuilds.',
+        parameters: [{ name: 'followGraph', description: 'Also retain subsequent plugin-change graphs for a legacy stream.' }],
+        returns: 'a disposer releasing these revisions.',
+      },
+      {
+        signature: 'retainDocumentGraph(page: string, stream?: AbortSignal): string',
+        description: 'Pin the graph offered to a document, including while its transport is offline.',
+        parameters: [{ name: 'page', description: 'Random identity owned by one live document.' }, { name: 'stream', description: 'Lifetime of the event stream accepting this document, when connecting.' }],
+        returns: 'the unique confirmation token for this delivery.',
+      },
+      {
+        signature: 'releaseDocumentGraph(page: string, applied?: string): void',
+        description: 'Release superseded snapshots after application, or all snapshots when a document closes.',
+        parameters: [{ name: 'page', description: 'Document that owns the snapshots.' }, { name: 'applied', description: 'Latest delivery token, omitted only for document closure.' }],
+      },
+      {
+        signature: 'onRebuilt( listener: (id: string, rev: string) => void, retainPreviousChunks: boolean | \'current\' = false, ): () => void',
         description: 'Subscribe to bundle rebuilds; fires when rebuilt changes a rev. A rev an entry restart publishes reaches only onGraphChanged listeners.',
-        parameters: [{ name: 'listener', description: 'receives the entry id and its new bundle rev.' }],
+        parameters: [{ name: 'listener', description: 'receives the entry id and its new bundle rev.' }, { name: 'retainPreviousChunks', description: 'Capture the current chunks for deferred delivery or pass true to also retain one previous generation.' }],
         returns: 'the unsubscriber.',
       },
       {
-        signature: 'onGraphChanged(listener: () => void): () => void',
+        signature: 'onGraphChanged(listener: (change: ClientGraphChange) => void): () => void',
         description: 'Fires after any flush that recomposed the graph (row added/removed, or a rebuilt rev change). Pull model: listeners re-read graph.',
-        parameters: [{ name: 'listener', description: 'notified with no payload.' }],
+        parameters: [{ name: 'listener', description: 'receives the reason for the graph change.' }],
         returns: 'the unsubscriber.',
       },
     ],
@@ -5323,6 +5340,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ClientArtifactBaseline',
     declaration: 'export interface ClientArtifactBaseline {\n    readonly path: string;\n    readonly mtimeMs: number;\n    readonly ctimeMs: number;\n    readonly size: number;\n}',
+  },
+  {
+    name: 'ClientGraphChange',
+    declaration: 'export type ClientGraphChange = \'plugin-change\' | \'bundle-rebuild\';',
   },
   {
     name: 'CollectedOutput',

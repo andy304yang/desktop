@@ -77,6 +77,8 @@ function bench(
     pending?: ClientBundleRegistration[]
     defaultTransport?: boolean
     chunks?: Record<string, Factory | null>
+    anonymousChunks?: boolean
+    scopedExecution?: boolean
     /** Remaining transport rejections per URL (the `<script>` error event). */
     transportFailures?: Record<string, number>
     /** URLs whose script loads but registers only the listed ids (a runtime throw after those registrations). */
@@ -89,7 +91,7 @@ function bench(
   const target = registrationTarget(opts.pending)
   win.__ModuleLoader__ = target
   const transportFailures = { ...opts.transportFailures }
-  const loadBundle = async (url: string): Promise<void> => {
+  const loadBundle: NonNullable<ClientModuleCreateOptions['loadBundle']> = async (url, execute) => {
     fetched.push(url)
     if (opts.gated?.includes(url) === true) {
       await new Promise<void>((resolve) => { gates.set(url, resolve) })
@@ -103,7 +105,14 @@ function bench(
       const id = sibling[1] as string
       const chunk = sibling[2] as string
       const factory = opts.chunks?.[`${id}/${chunk}`]
-      if (factory != null) win.__ModuleLoader__?.load({ id, chunk, factory })
+      if (factory != null) {
+        const revision = new URL(url, 'http://test').searchParams.get('rev')!
+        const run = () => {
+          win.__ModuleLoader__?.load(opts.anonymousChunks ? { id, chunk, factory: () => ({ revision }) } : { id, chunk, factory, revision })
+        }
+        if (opts.scopedExecution) execute(run)
+        else run()
+      }
       return
     }
     const batchIds = url === BOOTSTRAP_URL
@@ -359,11 +368,45 @@ describe('lazy CJS arrival', () => {
     const staleLoad = staleEntry.load()
     expect(b.gates.has(staleUrl)).toBe(true)
     b.loader.invalidate('a', 'rebuilt')
-    await b.loader.import('a', '', {})
+    const currentEntry = await b.loader.import('a', '', {}) as typeof staleEntry
+    const currentLoad = currentEntry.load()
+    await expect(currentLoad).resolves.toEqual({ marker: 'terminal' })
     b.gates.get(staleUrl)?.()
 
     await expect(staleLoad).resolves.toEqual({ marker: 'terminal' })
-    expect(b.fetched).toContain(chunkReference('a', 'client.terminal.js', 'rebuilt'))
+    expect(await currentLoad).toBe(await staleLoad)
+    expect(b.fetched.filter(url => url === chunkReference('a', 'client.terminal.js', 'rebuilt'))).toHaveLength(1)
+  })
+})
+
+describe('unlabelled chunk transports', () => {
+  it.each([
+    { order: 'old alone', scopedExecution: false }, { order: 'old first', scopedExecution: false },
+    { order: 'new first', scopedExecution: false }, { order: 'new first', scopedExecution: true },
+  ])('keeps the current factory when responses settle $order, scoped execution $scopedExecution', async ({ order, scopedExecution }) => {
+    const file = 'client.terminal.js'
+    const oldUrl = chunkReference('a', file)
+    const newUrl = chunkReference('a', file, 'next')
+    const gated = [oldUrl, newUrl]
+    const b = bench([row('a')], { a: req => ({ load: () => req.async('./client.terminal.js') }) }, {
+      gated, scopedExecution, anonymousChunks: true, chunks: { 'a/client.terminal.js': () => ({}) },
+    })
+    const old = await b.loader.import('a', '', {}) as { load: () => Promise<unknown> }
+    const pending = old.load()
+    b.loader.invalidate('a', 'next')
+    const current = await b.loader.import('a', '', {}) as typeof old
+    const concurrent = order === 'old alone' ? undefined : current.load()
+    gated.length = 0
+    const first = order === 'new first' ? newUrl : oldUrl
+    b.gates.get(first)!()
+    if (order === 'new first' && scopedExecution) {
+      await expect(concurrent).resolves.toEqual({ revision: 'next' })
+      expect(b.fetched.filter(url => url === newUrl)).toHaveLength(1)
+    }
+    b.gates.get(first === newUrl ? oldUrl : newUrl)?.()
+    expect(await pending).toEqual({ revision: 'next' })
+    expect(await (concurrent ?? current.load())).toBe(await pending)
+    expect(b.fetched).toContain(newUrl)
   })
 })
 

@@ -35,7 +35,7 @@ interface DeferredArchiveState {
   /** Absolute registered path to its byte length. */
   readonly files: ReadonlyMap<string, number>
   /** The fetch every waiting reader shares; cleared when it fails so a later read retries. */
-  fetching: Promise<void> | undefined
+  fetching: Promise<ReadonlyMap<string, Uint8Array>> | undefined
 }
 
 /** A registered file whose bytes have not arrived. */
@@ -331,12 +331,15 @@ export class MemoryVfs implements Vfs {
   whenReadable(path: string): Promise<void> | undefined {
     const file = this.deferred.get(this.key(path))
     if (file === undefined) return undefined
-    file.archive.fetching ??= this.fetchArchive(file.archive)
-    return file.archive.fetching
+    return this.archiveEntries(file.archive).then(() => undefined)
+  }
+
+  private archiveEntries(state: DeferredArchiveState): Promise<ReadonlyMap<string, Uint8Array>> {
+    return state.fetching ??= this.fetchArchive(state)
   }
 
   /** Fetch, validate against the registration, and mount one archive's files. */
-  private async fetchArchive(state: DeferredArchiveState): Promise<void> {
+  private async fetchArchive(state: DeferredArchiveState): Promise<ReadonlyMap<string, Uint8Array>> {
     try {
       let archive: Uint8Array
       try {
@@ -370,9 +373,10 @@ export class MemoryVfs implements Vfs {
         const identity = this.identities.get(target)
         this.identities.delete(target)
         this.setFile(target, {
-          bytes, mtimeMs: file.mtimeMs, mode: file.mode, paths: undefined, ...identity === undefined ? {} : { identity },
+          bytes: bytes.slice(), mtimeMs: file.mtimeMs, mode: file.mode, paths: undefined, ...identity === undefined ? {} : { identity },
         })
       }
+      return entries
     } catch (error) {
       state.fetching = undefined
       throw error
@@ -380,7 +384,7 @@ export class MemoryVfs implements Vfs {
   }
 
   /** Refuse a synchronous operation on a registered file whose bytes have not arrived. */
-  private requireArrived(syscall: string, target: string): void {
+  private requireArrived(syscall: string, target: string, snapshot = false): void {
     const file = this.deferred.get(target)
     if (file === undefined) return
     const error = new Error(
@@ -390,6 +394,14 @@ export class MemoryVfs implements Vfs {
     error.code = 'ERR_DSH_VFS_DEFERRED'
     error.path = target
     error.syscall = syscall
+    if (snapshot) {
+      // A retained revision may outlive this path. Read the original archive even after a replacement.
+      Object.assign(error, { readSnapshot: async () => {
+        const bytes = (await this.archiveEntries(file.archive)).get(target)
+        if (!bytes) throw new Error(`webworker vfs: archive ${file.archive.name} lacks ${target}`)
+        return bytes.slice()
+      } })
+    }
     throw error
   }
 
@@ -401,7 +413,7 @@ export class MemoryVfs implements Vfs {
    */
   readFileSync(path: string, options?: VfsReadOptions): string | Uint8Array {
     const target = this.key(path)
-    this.requireArrived('open', target)
+    this.requireArrived('open', target, true)
     const node = this.files.get(target)
     if (node === undefined) {
       if (this.directories.has(target)) fail('EISDIR', 'read', target)

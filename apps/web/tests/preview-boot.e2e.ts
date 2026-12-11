@@ -278,7 +278,7 @@ async function within<T>(work: Promise<T>, ms: number, stalled: string): Promise
   }
 }
 
-it('boots the packed worker deployment to an interactive page', async () => {
+it.each(['empty', 'seeded'] as const)('boots the packed worker deployment to an interactive page (%s)', async (fixture) => {
   requirePreviewPages()
   const assets = requireVfsAssets()
   try {
@@ -286,8 +286,8 @@ it('boots the packed worker deployment to an interactive page', async () => {
     try {
       const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] })
       try {
-        await bootEmptyPreview(site.origin, browser)
-        await bootPreview(site, assets.manifest, browser)
+        if (fixture === 'empty') await bootEmptyPreview(site.origin, browser)
+        else await bootPreview(site, assets.manifest, browser)
       } finally {
         await browser.close()
       }
@@ -341,17 +341,9 @@ async function bootPreview(site: Site, manifest: ImageManifest, browser: Browser
     // report the older one.
     expect(bootLine).toContain(`image lowering=${WRAPPER_CONTRACT}`)
     expect(bootLine).toContain('data overlays=1')
-    // The versioned notice is the seeded preview's first stable interactive
-    // surface after the startup chain completes over the tunnel.
-    const continueButton = page.getByRole('button', { name: 'Continue' })
-    await continueButton.waitFor({ timeout: HERO_TIMEOUT_MS })
-    await continueButton.click()
-    await page.getByRole('button', { name: 'Add API Key', exact: true }).click()
-    const configureLater = page.getByRole('button', { name: 'Configure later' })
-    await configureLater.waitFor({ timeout: 30_000 })
-    await configureLater.click()
-    await page.locator('[data-composer-input][data-placeholder="Describe what you want to build, / commands, @ files or sessions"]')
-      .waitFor({ timeout: 30_000 })
+    // The seeded profile opens directly into its workspace.
+    await page.getByRole('textbox', { name: 'Describe what you want to build, / commands, @ files or sessions' })
+      .waitFor({ timeout: HERO_TIMEOUT_MS })
 
     const exercised = await page.evaluate(async ({ seededSessionId, seededSessionTitle }) => {
       type Result<T> = { result: { ok: true; value: T } | { ok: false; error: { code: string; message: string } } }

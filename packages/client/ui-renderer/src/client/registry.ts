@@ -154,6 +154,53 @@ export class SlotRegistry extends Service {
   }
 
   /**
+   * Render failure shown by the page when the root has no surviving registration.
+   * @internal
+   */
+  get rootRenderFailure(): string | undefined {
+    return this._core.rootRenderFailure
+  }
+
+  /**
+   * Retry a crashed root without reinstalling healthy plugins.
+   * @internal
+   */
+  retryRootRendering(): void {
+    this._core.retryRootRendering()
+  }
+
+  /**
+   * Report an assembly error against the registration that was being mounted.
+   * @param entry - root registration undergoing assembly.
+   * @param error - assembly failure.
+   * @internal
+   */
+  reportRootError(entry: StoredEntry, error: unknown): void {
+    this._core.reportEntryError('root', entry, error, { abdicate: true })
+  }
+
+  /** A changed slot or standard source can repair the layout without replacing its root registration. */
+  private retryAssembly(): void {
+    this._core.retryRootRendering(error => error instanceof SlotAssemblyError)
+  }
+
+  /**
+   * Inputs the React root needs before rendering a replacement workspace.
+   * @internal
+   */
+  readonly workspaceRoot: HostObservable<StoredEntry | undefined> = {
+    getSnapshot: () => this._scopes.has('session') ? this._core.entriesOfSlot('root')[0] : undefined,
+    subscribe: (listener) => {
+      const unsubscribeRoot = this._core.subscribe('root', listener)
+      const unsubscribeScope = this._scopeRevisionSource.subscribe(listener)
+      return () => {
+        unsubscribeRoot()
+        unsubscribeScope()
+      }
+    },
+  }
+
+  /**
    * @param ctx - owning root context.
    */
   constructor(ctx: Context) {
@@ -297,6 +344,7 @@ export class SlotRegistry extends Service {
     if (this._locale !== undefined) throw new Error('locale face already installed (installLocale() is boot-once)')
     this.ctx.effect(() => {
       this._locale = face
+      this.retryAssembly()
       return () => {
         if (this._locale === face) this._locale = undefined
       }
@@ -492,12 +540,14 @@ export class SlotRegistry extends Service {
       const scope = (this._core.specDynamic(options.name) as SlotSpec<SlotEntryDef>).scope
       this._acquire(store, scope)
     }
+    this.retryAssembly()
     let disposed = false
     return () => {
       if (disposed) return
       disposed = true
       dispose()
       if (store !== undefined) this._release(store)
+      this.retryAssembly()
     }
   }
 
@@ -518,12 +568,14 @@ export class SlotRegistry extends Service {
         mounted: new Map(),
       })
     }
+    this.retryAssembly()
     let disposed = false
     return () => {
       if (disposed) return
       disposed = true
       dispose()
       this._factoryStores.delete(definition)
+      this.retryAssembly()
       if (definition.store !== undefined && typeof definition.store !== 'function') {
         this._release(definition.store)
       }
@@ -580,6 +632,7 @@ export class SlotRegistry extends Service {
       copyUnique('prop', props, contribution.props, finalProps, name => name)
     }
     this._rootBinding = { key: undefined, hooks, keyedHooks, props }
+    this.retryAssembly()
     for (const listener of [...this._rootListeners]) {
       try {
         listener()
@@ -592,6 +645,7 @@ export class SlotRegistry extends Service {
   /** Publish one installed-scope roster transition after the map is authoritative. */
   private publishScopeRevision(): void {
     this._scopeRevision += 1
+    this.retryAssembly()
     for (const listener of [...this._scopeListeners]) {
       try {
         listener()

@@ -1,7 +1,7 @@
 /** Node-half composition diagnostics for package metadata and built client bundles. */
 
 import { Hash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { SourceMap } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -18,6 +18,7 @@ import type { ClientModuleLoaderTarget, WebBootEntry, WebBootGraph } from '../sr
  * Paths whose synchronous read refuses, as a browser Worker refuses a file
  * whose bytes arrive only through an asynchronous fetch.
  */
+const archiveReads = vi.hoisted(() => new Map<string, () => Promise<Buffer>>())
 const syncRefused = vi.hoisted(() => new Set<string>())
 
 vi.mock('node:fs', async (importOriginal) => {
@@ -26,7 +27,7 @@ vi.mock('node:fs', async (importOriginal) => {
     ...actual,
     readFileSync: ((path: Parameters<typeof actual.readFileSync>[0], ...rest: unknown[]) => {
       if (syncRefused.has(String(path))) {
-        throw Object.assign(new Error(`synchronous read refused for ${String(path)}`), { code: 'ERR_DSH_VFS_DEFERRED' })
+        throw Object.assign(new Error(`synchronous read refused for ${String(path)}`), { code: 'ERR_DSH_VFS_DEFERRED', readSnapshot: archiveReads.get(String(path)) })
       }
       return (actual.readFileSync as (...args: unknown[]) => unknown)(path, ...rest)
     }) as typeof actual.readFileSync,
@@ -77,6 +78,7 @@ afterEach(async () => {
   if (root !== undefined) rmSync(root, { recursive: true, force: true })
   root = undefined
   syncRefused.clear()
+  archiveReads.clear()
 })
 
 it.each([false, true])('tracks the Web carrier lifetime when server-first is %s', async (serverFirst) => {
@@ -1093,8 +1095,98 @@ describe('client bundle activation', () => {
     expect(chunk.status).toBe(200)
     expect(chunk.body.toString('utf8')).toContain('terminal loaded')
     expect(chunk.body.toString('utf8')).toContain(`sourceMappingURL=${chunkMapReference('client.terminal.js', row.rev)}`)
-    expect((await routeRequest(route, url.replace('.js?', '.js.map?'))).status).toBe(200)
+    const map = await routeRequest(route, url.replace('.js?', '.js.map?'))
+    expect(map.status).toBe(200)
+    expect(JSON.parse(map.body.toString())).toMatchObject({ sections: [{ offset: { line: 0, column: 0 } }] })
     expect((await routeRequest(route, url.replace(`rev=${row.rev}`, 'rev=stale'))).status).toBe(404)
+  })
+
+  it.each([false, true])('keeps legacy strict directives and classic-script scope with live rebuilds %s', async (live) => {
+    const id = '@fixture/strict-chunk'
+    const main = writePackage(id)
+    const name = 'client.panel.js'
+    mkdirSync(dirname(main), { recursive: true })
+    writeFileSync(main, 'module.exports = {}')
+    const script = `// A pre-existing plugin, built without a revision field.
+"use strict";
+let panelTitle = "panel";
+window.__ModuleLoader__.load({id: "${id}", chunk: "${name}", factory() {
+  return { strict: (function () { return this })() === undefined, title: panelTitle };
+}});`
+    writeFileSync(join(dirname(main), name), script)
+    const { service, route } = constructWithRoute([id])
+    const stop = service.onRebuilt(() => {}, live)
+    try {
+      const url = chunkReference(id, name, service.graph().entries[0]!.rev)
+      const response = await routeRequest(route, url)
+      expect(response.status).toBe(200)
+      const execute = (source: string) => {
+        const state = { window: { __ModuleLoader__: { load: (r: { factory: () => unknown }) => r.factory() } } }
+        return runInNewContext(source + '\n;[panelTitle, (function(){return this})() === undefined]', state) as unknown
+      }
+      expect(execute(script)).toEqual(['panel', true])
+      expect(execute(response.body.toString())).toEqual(execute(script))
+    } finally { stop() }
+  })
+
+  it.each([true, false])('settles the new Host chunk while the old response is paused (factory present: %s)', async (hasFactory) => {
+    const id = '@fixture/legacy-terminal'
+    const name = 'client.terminal.js'
+    const main = writePackage(id)
+    mkdirSync(dirname(main), { recursive: true })
+    const writeVersion = (marker: string) => {
+      writeFileSync(main, `window.__ModuleLoader__.load({id:"${id}",factory:require=>({open:()=>require.async("./${name}")})}); // ${marker}`)
+      writeFileSync(join(dirname(main), name), `"use strict";
+window.__ModuleLoader__.load({id:"${id}",chunk:"${name}",factory:()=>({marker:"${marker}"})});`)
+    }
+    writeVersion('old')
+    const { service, route } = constructWithRoute([id])
+    const graph = service.graph()
+    const { target } = injectedFacade(graph)
+    target.load({ id: MODULES_ID, factory: () => modulesClient })
+    const oldUrl = chunkReference(id, name, graph.entries[0]!.rev)
+    const paused = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    const fetched: string[] = []
+    const system = target.create({
+      boot: graph, staticModules: {},
+      loadBundle: async (url) => {
+        fetched.push(url)
+        const response = await routeRequest(route, url)
+        expect(response.status).toBe(200)
+        if (url === oldUrl) {
+          paused.resolve(undefined)
+          await release.promise
+        }
+        runInNewContext(response.body.toString(), { window: { __ModuleLoader__: target } })
+      },
+    })
+    const stop = service.onRebuilt(() => {}, true)
+    try {
+      const entry = await system.import(id) as { open: () => Promise<unknown> }
+      const pending = entry.open()
+      await paused.promise
+      writeVersion('new terminal')
+      if (!hasFactory) writeFileSync(join(dirname(main), name), '/* missing registration */')
+      const revision = service.rebuilt(id)!
+      system.invalidate(id, revision)
+      const next = await system.import(id) as typeof entry
+      if (!hasFactory) {
+        await expect(next.open()).rejects.toThrow('loaded without registering')
+        release.resolve(undefined)
+        await expect(pending).rejects.toThrow('loaded without registering')
+        return
+      }
+      const current = await next.open()
+      expect(current).toEqual({ marker: 'new terminal' })
+      expect(fetched.filter(url => url === chunkReference(id, name, revision))).toHaveLength(1)
+      release.resolve(undefined)
+      expect(await pending).toBe(current)
+      expect(await next.open()).toBe(current)
+    } finally {
+      release.resolve(undefined)
+      stop()
+    }
   })
 
   it('serves a chunk of a package named @scope/assets instead of treating it as an asset request', async () => {
@@ -1199,6 +1291,238 @@ describe('client bundle activation', () => {
     expect((await routeRequest(route, firstUrl)).status).toBe(404)
     const nextUrl = chunkReference(packageName, 'client.terminal.js', nextRev)
     expect((await routeRequest(route, nextUrl)).body.toString('utf8')).toContain('generation: 2')
+  })
+
+  it('keeps each deferred page’s unopened chunk across multiple rebuilds until that page disconnects', async () => {
+    const id = '@fixture/deferred-terminal'
+    const main = writePackage(id)
+    const name = 'client.terminal.js'
+    mkdirSync(dirname(main), { recursive: true })
+    const write = (version: string) => {
+      writeFileSync(main, version)
+      writeFileSync(join(dirname(main), name), version)
+    }
+    write('original')
+    const entries = [id]
+    const { context, service, route } = constructWithRoute(entries)
+    const first = chunkReference(id, name, service.graph().entries[0]!.rev)
+    const closeFirst = service.retainPageChunks()
+    write('second version')
+    const second = chunkReference(id, name, service.rebuilt(id)!)
+    const closeSecond = service.retainPageChunks()
+    write('third version of the terminal')
+    const third = chunkReference(id, name, service.rebuilt(id)!)
+    const extra = '@fixture/extra-panel'
+    writeBuiltPackage(extra, {})
+    entries.push(extra)
+    emitLoaderEntryChange(context, extra)
+    await Promise.resolve()
+    write('fourth version after graph delivery')
+    const fourth = chunkReference(id, name, service.rebuilt(id)!)
+    expect((await routeRequest(route, third)).body.toString()).toContain('third version of the terminal')
+    expect((await routeRequest(route, first)).body.toString()).toContain('original')
+    expect((await routeRequest(route, second)).body.toString()).toContain('second version')
+    closeFirst()
+    expect((await routeRequest(route, first)).status).toBe(404)
+    expect((await routeRequest(route, second)).status).toBe(200)
+    closeSecond()
+    expect((await routeRequest(route, second)).status).toBe(404)
+    expect((await routeRequest(route, third)).status).toBe(404)
+    expect((await routeRequest(route, fourth)).status).toBe(200)
+  })
+
+  it('accepts only the latest acknowledgment from each document, across reconnects and other windows closing', async () => {
+    const id = '@fixture/document-terminal'
+    const main = writePackage(id)
+    const name = 'client.terminal.js'
+    mkdirSync(dirname(main), { recursive: true })
+    writeFileSync(main, 'first')
+    writeFileSync(join(dirname(main), name), 'first')
+    const { service, route } = constructWithRoute([id])
+    const old = chunkReference(id, name, service.graph().entries[0]!.rev)
+    const first = service.retainDocumentGraph('one')
+    service.retainDocumentGraph('two')
+    writeFileSync(main, 'second')
+    writeFileSync(join(dirname(main), name), 'second')
+    service.rebuilt(id)
+    const interrupted = service.retainDocumentGraph('one')
+    const reconnected = service.retainDocumentGraph('one')
+    service.releaseDocumentGraph('two')
+    service.releaseDocumentGraph('one', first)
+    service.releaseDocumentGraph('one', interrupted)
+    expect((await routeRequest(route, old)).status).toBe(200)
+    service.releaseDocumentGraph('one', reconnected)
+    expect((await routeRequest(route, old)).status).toBe(404)
+  })
+
+  it('keeps the prior single-file entry usable until the first split build is committed', async () => {
+    const id = '@fixture/first-split'
+    const main = writePackage(id)
+    const name = 'client.first.js'
+    mkdirSync(dirname(main), { recursive: true })
+    writeFileSync(main, '// original')
+    writeFileSync(main + '.publication.json', JSON.stringify({ entry: '// original', chunks: {} }))
+    const { service, route } = constructWithRoute([id])
+    const original = service.graph().entries[0]!
+    writeFileSync(main, `require.async("./${name}")`)
+    expect(service.rebuilt(id)).toBe(original.rev)
+    expect((await routeRequest(route, original.url)).body.toString()).toContain('// original')
+    writeFileSync(main + '.publication.json', JSON.stringify({ entry: `require.async("./${name}")`, chunks: { [name]: '// first split' } }))
+    const next = service.rebuilt(id)!
+    expect(next).not.toBe(original.rev)
+    expect((await routeRequest(route, service.graph().entries[0]!.url)).body.toString()).toContain(name)
+    expect((await routeRequest(route, chunkReference(id, name, next))).body.toString()).toContain('// first split')
+  })
+
+  it('serves the boot document its published entries and split code across successive builds', async () => {
+    const id = '@fixture/slow-boot'
+    const main = writePackage(id)
+    const name = 'client.terminal.js'
+    mkdirSync(dirname(main), { recursive: true })
+    writeFileSync(main, '// unfinished build')
+    writeFileSync(join(dirname(main), name), '// unfinished chunk')
+    const publish = (version: string) => {
+      writeFileSync(main + '.publication.json', JSON.stringify({ entry: '// entry ' + version, chunks: { [name]: '// chunk ' + version } }))
+    }
+    publish('first')
+    const { service, route } = constructWithRoute([id])
+    const graph = service.graph()
+    const entry = graph.entries[0]!
+    const urls = [entry.url, graph.batches[0]!.url, chunkReference(id, name, entry.rev)]
+    service.retainDocumentGraph('boot')
+    for (const version of ['second', 'third']) {
+      publish(version)
+      service.rebuilt(id)
+    }
+    const offer = service.retainDocumentGraph('boot')
+    for (const url of urls) {
+      const response = await routeRequest(route, url)
+      expect(response.status).toBe(200)
+      expect(response.body.toString()).toContain('first')
+    }
+    service.releaseDocumentGraph('boot', offer)
+    for (const url of urls) expect((await routeRequest(route, url)).status).toBe(404)
+  })
+
+  it('expires abandoned boot and disconnected documents while preserving overlapping live streams', async () => {
+    const id = '@fixture/document-lifetime'
+    const main = writePackage(id)
+    mkdirSync(dirname(main), { recursive: true })
+    writeFileSync(main, 'old')
+    writeFileSync(join(dirname(main), 'client.terminal.js'), 'old chunk')
+    const { service, route } = constructWithRoute([id])
+    await route
+    const old = chunkReference(id, 'client.terminal.js', service.graph().entries[0]!.rev)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      service.retainDocumentGraph('never-connected')
+      service.retainDocumentGraph('reconnecting')
+      writeFileSync(main, 'new entry')
+      service.rebuilt(id)
+      const first = new AbortController()
+      service.retainDocumentGraph('reconnecting', first.signal)
+      first.abort()
+      vi.advanceTimersByTime(59_000)
+      const second = new AbortController()
+      const third = new AbortController()
+      service.retainDocumentGraph('reconnecting', second.signal)
+      service.retainDocumentGraph('reconnecting', third.signal)
+      second.abort()
+      vi.advanceTimersByTime(61_000)
+      expect((await routeRequest(route, old)).status).toBe(200)
+      third.abort()
+      vi.advanceTimersByTime(59_999)
+      expect((await routeRequest(route, old)).status).toBe(200)
+      vi.advanceTimersByTime(1)
+      expect((await routeRequest(route, old)).status).toBe(404)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('retains exactly one cold chunk generation per package while live rebuild delivery is enabled', async () => {
+    const id = '@fixture/terminal-history'
+    const main = writePackage(id)
+    const fileName = 'client.terminal.js'
+    const chunk = join(dirname(main), fileName)
+    const writeGeneration = (n: number) => {
+      mkdirSync(dirname(main), { recursive: true })
+      writeFileSync(chunk, `module.exports = { generation: ${n} }\n`)
+      writeFileSync(main, `module.exports = { generation: ${n} }\n`)
+    }
+    writeGeneration(1)
+    const other = '@fixture/other'
+    const otherMain = writePackage(other)
+    mkdirSync(dirname(otherMain), { recursive: true })
+    writeFileSync(otherMain, 'module.exports = {}')
+    const { service, route } = constructWithRoute([id, other])
+    const stop = service.onRebuilt(() => {}, true)
+    const first = chunkReference(id, fileName, service.graph().entries.find(row => row.id === id)!.rev)
+    writeGeneration(2)
+    const second = chunkReference(id, fileName, service.rebuilt(id)!)
+    writeFileSync(otherMain, 'module.exports = { anotherRevision: true }')
+    service.rebuilt(other)
+    const read = (url: string) => routeRequest(route, url)
+    expect((await read(first)).body.toString()).toContain('generation: 1')
+    writeGeneration(3)
+    const third = chunkReference(id, fileName, service.rebuilt(id)!)
+    expect((await read(first)).status).toBe(404)
+    expect((await read(second)).body.toString()).toContain('generation: 2')
+    expect((await read(third)).body.toString()).toContain('generation: 3')
+    stop()
+    expect((await read(second)).status).toBe(404)
+    expect((await read(third)).status).toBe(200)
+  })
+
+  it('retains a cold archive reference across replacement and retries its first failed download', async () => {
+    const id = '@fixture/deferred-history'
+    const main = writePackage(id)
+    const name = 'client.pdf.js'
+    const chunk = join(dirname(main), name)
+    mkdirSync(dirname(main), { recursive: true })
+    writeFileSync(main, 'module.exports = {}')
+    writeFileSync(chunk, '')
+    const archived = vi.fn(async () => Buffer.from('module.exports = { version: 1 }'))
+      .mockRejectedValueOnce(new Error('archive unavailable'))
+    archiveReads.set(chunk, archived)
+    syncRefused.add(chunk)
+    const { service, route } = constructWithRoute([id])
+    const first = chunkReference(id, name, service.graph().entries[0]!.rev)
+    const stop = service.onRebuilt(() => {}, true)
+    try {
+      syncRefused.delete(chunk)
+      writeFileSync(chunk, 'module.exports = { version: 2 }')
+      writeFileSync(main, 'module.exports = { updated: true }')
+      const second = chunkReference(id, name, service.rebuilt(id)!)
+      expect((await routeRequest(route, second)).body.toString()).toContain('version: 2')
+      expect((await routeRequest(route, first, 'HEAD')).status).toBe(200)
+      expect(archived).not.toHaveBeenCalled()
+      await expect(routeRequest(route, first)).rejects.toThrow('archive unavailable')
+      expect((await routeRequest(route, first)).body.toString()).toContain('version: 1')
+      expect(archived).toHaveBeenCalledTimes(2)
+    } finally { stop() }
+  })
+
+  it.skipIf(process.platform === 'win32')('serves package-local symlink chunks before and during version handoff', async () => {
+    const id = '@fixture/linked-terminal'
+    const main = writePackage(id)
+    const name = 'client.terminal.js'
+    mkdirSync(dirname(main), { recursive: true })
+    writeFileSync(main, 'module.exports = {}')
+    const target = join(dirname(main), 'terminal-body.js')
+    writeFileSync(target, 'module.exports = { version: 1 }')
+    symlinkSync('terminal-body.js', join(dirname(main), name))
+    const { service, route } = constructWithRoute([id])
+    const first = chunkReference(id, name, service.graph().entries[0]!.rev)
+    expect((await routeRequest(route, first)).status).toBe(200)
+    const stop = service.onRebuilt(() => {}, true)
+    try {
+      writeFileSync(target, 'module.exports = { version: 2 }')
+      writeFileSync(main, 'module.exports = { updated: true }')
+      const second = chunkReference(id, name, service.rebuilt(id)!)
+      expect((await routeRequest(route, first)).body.toString()).toContain('version: 1')
+      expect((await routeRequest(route, second)).body.toString()).toContain('version: 2')
+    } finally { stop() }
   })
 
   it('applies sourceRoot before relocating absolute-looking section sources', async () => {

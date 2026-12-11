@@ -19,6 +19,8 @@ export const EXCLUDE: readonly string[] = [
   '__tests__/**',
   'coverage/**',
   '**/*.map',
+  // The image itself pins the page entry and its lazy chunk archives as one immutable build.
+  'lib/*.js.publication.json',
   '**/*.tsbuildinfo',
   '**/*.tgz',
   '**/*.tar',

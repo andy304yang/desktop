@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { Context } from '@deepseek-ai/cordis'
+import Loader from '@deepseek-ai/cordis-plugin-loader'
 import { describe, expect, it, vi } from 'vitest'
 import { mountClient } from '../src/mount.ts'
 
@@ -22,6 +23,32 @@ describe('mountClient', () => {
     expect(unmount).not.toHaveBeenCalled()
     await ctx.fiber.dispose()
     expect(unmount).toHaveBeenCalledOnce()
+  })
+
+  it('remounts without waiting for an unrelated loading entry', async () => {
+    const ctx = new Context()
+    await ctx.plugin(Loader)
+    const started = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    ctx.loader.builtins['slow-optional'] = { apply: async () => {
+      started.resolve(undefined)
+      await release.promise
+    } }
+    const container = document.createElement('div')
+    const first = provideRenderer(ctx, () => () => {})
+    await mountClient(ctx, container)
+    const pending = ctx.loader.create({ name: 'cordis:slow-optional' })
+    try {
+      await started.promise
+      await first.dispose()
+      const mount = vi.fn(() => () => {})
+      await provideRenderer(ctx, mount)
+      expect(mount).toHaveBeenCalledExactlyOnceWith(container)
+    } finally {
+      release.resolve(undefined)
+      await pending
+      await ctx.fiber.dispose()
+    }
   })
 
   it('remounts when uiRenderer is replaced', async () => {

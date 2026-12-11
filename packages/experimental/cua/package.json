@@ -74,6 +74,7 @@
     "locale/*.json",
     "lib/index.js",
     "lib/client.js",
+    "lib/client.js.publication.json",
     "lib/remote-types.js",
     "lib/api.js",
     "lib/bridge.js",

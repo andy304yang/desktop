@@ -399,6 +399,7 @@ export class WorkerTunnel {
     try {
       await new Promise<void>((resolve, reject) => {
         const el = document.createElement('script')
+        el.setAttribute('data-module-url', url)
         el.src = blob
         el.addEventListener('load', () => {
           el.remove()

@@ -67,7 +67,7 @@ const experimentalPackageDirectory = /^packages\/experimental\/[^/]+$/
  * market generator is a private repository tool, not a published application.
  */
 const standardReleaseMemberDirectory = new RegExp(
-  `^(?:packages/(?!experimental/)[^/]+/[^/]+|apps/(?!desktop(?:-host)?$)[^/]+|vendor/[^/]+)$`,
+  '^(?:packages/(?!experimental/)[^/]+/[^/]+|apps/(?!desktop(?:-host)?$)[^/]+|vendor/[^/]+)$',
   'u',
 )
 /** Installable application assembled by electron-builder rather than published to npm. */
@@ -104,6 +104,7 @@ export interface PackageManifest {
   dependencies?: Record<string, string>
   optionalDependencies?: Record<string, string>
   dsh?: {
+    client?: unknown
     bundle?: DshBundleManifest
   }
 }
@@ -329,8 +330,10 @@ export function expectedDshPackageFiles(manifest: PackageManifest, detailFiles: 
     ...exportDefault(manifest, './worker') === './lib/worker.js' ? ['lib/worker.js'] : [],
     // Only physical browser bundles need a publication entry; a ./client
     // subpath may instead expose a browser-safe emitted source tree.
-    ...browserClient === './lib/client.js' ? ['lib/client.js'] : [],
-    ...browserClient === './lib/client.browser.js' ? ['lib/client.browser.js'] : [],
+    ...browserClient === './lib/client.js' || browserClient === './lib/client.browser.js' ? [
+      browserClient.slice(2),
+      ...manifest.dsh?.client === undefined ? [] : [browserClient.slice(2) + '.publication.json'],
+    ] : [],
     ...exportCondition(manifest, './client', 'node') === './lib/client.node.js' ? ['lib/client.node.js'] : [],
     ...exportDefault(manifest, PACKAGE_ASSET_EXPORT) === PACKAGE_ASSET_EXPORT_TARGET ? [PACKAGE_ASSET_FILES_ENTRY] : [],
     // runtime's shell-held loader subpath ships as its own bundle beside the client half.

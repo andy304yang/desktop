@@ -23,6 +23,16 @@ function isolatedPnpm(scratch: string) {
   }
 }
 
+/** Run the lifecycle scenarios with the optional plugin-management UI installed. */
+async function launchManagerScaffold(scratch: string, hmr = true): Promise<WebScaffold> {
+  const extraOverlayPath = join(scratch, 'manager.patch.yml')
+  const plugin = new URL('../../../packages/client/ui-plugin-manager/lib/index.js', import.meta.url)
+  await writeFile(extraOverlayPath, JSON.stringify([{ insert: [
+    { id: 'ui-plugin-manager', name: plugin.href, config: { registryProbeEnabled: false } },
+  ] }]))
+  return launchWebScaffold({ profile: { packages: [], hmr, packageManager: isolatedPnpm(scratch) }, extraOverlayPath })
+}
+
 /** The page's toast or inline alert whose text contains the given words. */
 function alertWith(page: Page, text: string): Locator {
   return page.getByRole('alert').filter({ hasText: text })
@@ -80,7 +90,7 @@ export function apply(ctx) {
     const list = panel.getByRole('heading', { name: '插件', exact: true })
     // The sidebar entry toggles the page, so it is pressed only while the page is closed.
     if (await panel.count() === 0) {
-      await page.getByRole('navigation', { name: '全局面板' }).getByRole('button', { name: '插件', exact: true }).click()
+      await page.getByRole('navigation').getByRole('button', { name: '插件', exact: true }).click()
     } else if (!await list.isVisible()) {
       await panel.getByRole('button', { name: '返回插件', exact: true }).click()
     }
@@ -120,7 +130,7 @@ export function apply(ctx) {
     scratch = await mkdtemp(join(tmpdir(), 'dsh-plugin-hmr-'))
     tracePath = join(scratch, 'trace.log')
     await writeFile(tracePath, '')
-    scaffold = await launchWebScaffold({ profile: { packages: [], packageManager: isolatedPnpm(scratch) } })
+    scaffold = await launchManagerScaffold(scratch)
     browser = await chromium.launch()
     page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, locale: ZH_BROWSER_LOCALE })
     tripwire = watchConsole(page)
@@ -231,13 +241,13 @@ describe('web e2e: plugin installation without HMR', () => {
       }))
       await writeFile(join(dir, 'cordis.patch.yml'), `- insert:\n    - id: ${NAME}\n      name: ${NAME}\n`)
       await writeFile(join(dir, 'index.mjs'), `export const name = '${NAME}'\nexport function apply() {}\n`)
-      scaffold = await launchWebScaffold({ profile: { packages: [], hmr: false, packageManager: isolatedPnpm(scratch) } })
+      scaffold = await launchManagerScaffold(scratch, false)
       browser = await chromium.launch()
       const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, locale: ZH_BROWSER_LOCALE })
       await page.goto(scaffold.authenticatedUrl)
       await page.waitForSelector('[class*="frame"]')
       if (await page.getByRole('dialog', { name: '设置' }).count() > 0) await page.keyboard.press('Escape')
-      await page.getByRole('navigation', { name: '全局面板' }).getByRole('button', { name: '插件', exact: true }).click()
+      await page.getByRole('navigation').getByRole('button', { name: '插件', exact: true }).click()
       const panel = page.locator('[data-plugin-panel]')
       await panel.getByRole('button', { name: '添加插件', exact: true }).click()
       const dialog = page.getByRole('dialog')

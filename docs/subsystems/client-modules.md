@@ -123,6 +123,8 @@ interface ClientArtifactBaseline {
 
 [`dsh-client-hmr`](../../packages/client/hmr/README.md) delivers live graph snapshots in the shipped Web composition. The Host forwards existing graph-change notifications immediately, and reconnect sends the current full graph. A graph describes desired browser entries without asserting that Host cleanup has completed. Its artifact poll separately reports rebuilt revisions. Source-map changes alone do not trigger a reload; a new combo-map URL appears only after a bundle revision changes, and each map body is fixed by its first `GET`. Client Modules validates snapshots and serializes reconciliation with those rebuilds; it owns the boot-created entry map, single-resource arrivals, asynchronous removal, unused-module/style cleanup and page-local retry status. Static platform modules and the bootstrap retain their page lifetime; Electron installation is a separate flow.
 
+The graph listener receives a `ClientGraphChange`: `plugin-change` for a change in mounted entries, or `bundle-rebuild` for a rebuilt client artifact.
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>
@@ -186,20 +188,43 @@ artifactBaseline(id: string): ClientArtifactBaseline | undefined
 rebuilt(id: string): string | undefined
 
 /**
+ * Retain the chunk revisions advertised to a page that defers disk rebuilds.
+ * @param followGraph - Also retain subsequent plugin-change graphs for a legacy stream.
+ * @returns a disposer releasing these revisions.
+ */
+retainPageChunks(followGraph: boolean = true): () => void
+
+/**
+ * Pin the graph offered to a document, including while its transport is offline.
+ * @param page - Random identity owned by one live document.
+ * @param stream - Lifetime of the event stream accepting this document, when connecting.
+ * @returns the unique confirmation token for this delivery.
+ */
+retainDocumentGraph(page: string, stream?: AbortSignal): string
+
+/**
+ * Release superseded snapshots after application, or all snapshots when a document closes.
+ * @param page - Document that owns the snapshots.
+ * @param applied - Latest delivery token, omitted only for document closure.
+ */
+releaseDocumentGraph(page: string, applied?: string): void
+
+/**
  * Subscribe to bundle rebuilds; fires when {@link rebuilt} changes a rev. A rev an
  * entry restart publishes reaches only {@link onGraphChanged} listeners.
  * @param listener - receives the entry id and its new bundle rev.
+ * @param retainPreviousChunks - Capture the current chunks for deferred delivery or pass true to also retain one previous generation.
  * @returns the unsubscriber.
  */
-onRebuilt(listener: (id: string, rev: string) => void): () => void
+onRebuilt( listener: (id: string, rev: string) => void, retainPreviousChunks: boolean | 'current' = false, ): () => void
 
 /**
  * Fires after any flush that recomposed the graph (row added/removed, or a
  * rebuilt rev change). Pull model: listeners re-read {@link graph}.
- * @param listener - notified with no payload.
+ * @param listener - receives the reason for the graph change.
  * @returns the unsubscriber.
  */
-onGraphChanged(listener: () => void): () => void
+onGraphChanged(listener: (change: ClientGraphChange) => void): () => void
 ```
 
 Source: [`packages/client/modules/src/index.ts`](../../packages/client/modules/src/index.ts)
