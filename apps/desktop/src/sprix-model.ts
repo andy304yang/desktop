@@ -1,6 +1,6 @@
 import type { ChildProcess } from 'node:child_process'
 import { z } from 'zod'
-import { sprixTestOrigin } from './sprix-legacy-agent.ts'
+import { sprixTestOrigin } from './sprix-origin.ts'
 
 const gateway = new URL('/api/desktop-model/v1/chat/completions', sprixTestOrigin)
 const maxBodyBytes = 8 * 1024 * 1024

@@ -1,4 +1,4 @@
-import { sprixTestOrigin } from './sprix-legacy-agent.ts'
+import { sprixTestOrigin } from './sprix-origin.ts'
 
 const instructionPath = '/downloads/sprix-agent-install-prompt.txt'
 const installerPath = '/downloads/sprix-agent-installer.zip'

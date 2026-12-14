@@ -5,9 +5,10 @@ import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
+import { sprixTestOrigin } from './sprix-origin.ts'
 
 const python = promisify(execFile)
-export const sprixTestOrigin = 'https://a2a-test.shandian.work'
+export { sprixTestOrigin }
 
 // Keep the account bridge and the Host on the same copy of the server client.
 export function marketRuntime() {
