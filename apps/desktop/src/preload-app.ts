@@ -117,6 +117,7 @@ if (location.protocol === `${SCHEME}:` && location.hostname === 'app') {
   contextBridge.exposeInMainWorld('sprixSkills', {
     list: () => ipcRenderer.invoke('sprix:list-external-skills'),
     analyze: (accountId: string, source: 'codex' | 'workbuddy') => ipcRenderer.invoke('sprix:analyze-external-agent', accountId, source),
+    invalidateLocalAgent: (accountId: string, profile: unknown) => ipcRenderer.invoke('sprix:invalidate-local-agent', accountId, profile),
     bindLocalAgent: (accountId: string, profile: unknown) => ipcRenderer.invoke('sprix:bind-local-agent', accountId, profile),
     cancelAnalysis: (accountId: string) => ipcRenderer.invoke('sprix:cancel-external-agent-analysis', accountId),
   })

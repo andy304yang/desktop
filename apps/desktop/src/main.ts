@@ -8,7 +8,7 @@ import { isDesktopUpdateChannel } from './settings-file.ts'
 import type { ProductEventMap, ProductEvent } from '@deepseek-ai/dsh-client-product-analytics/types'
 import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
 import { existsSync } from 'node:fs'
-import { access, readFile, writeFile } from 'node:fs/promises'
+import { access, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
@@ -42,6 +42,7 @@ import { listExternalSkills, resolveExternalSkillRoots } from './external-skills
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { localAgentProfileRecord } from './sprix-local-agent-profile.ts'
 import { analyzeExternalAgentSource, isExternalAgentSource } from './external-agent-analysis.ts'
+import { marketRuntime } from './sprix-legacy-agent.ts'
 import { createMarketClient } from './sprix-market.ts'
 import { completeDesktopModel } from './sprix-model.ts'
 import { desktopGettingStarted } from './sprix-getting-started.ts'
@@ -595,6 +596,7 @@ async function main(): Promise<void> {
       SPRIX_DESKTOP_PERMISSION_EPOCH: permissions?.epoch,
       SPRIX_DESKTOP_RESET_PERMISSION_DEFAULT: permissions?.resetDefault ? '1' : undefined,
       DSH_DESKTOP_USER_DATA_DIR: app.getPath('userData'),
+      ...marketRuntime(),
       SPRIX_WORKBUDDY_HOME: workBuddy.directory,
       SPRIX_WORKBUDDY_WORKER: workBuddy.worker,
       SPRIX_DESKTOP_CODEX_BINARY: localCodex.binary,
@@ -941,6 +943,14 @@ async function main(): Promise<void> {
     } finally {
       if (externalAgentAnalysis === analysis) externalAgentAnalysis = undefined
     }
+  })
+  ipcMain.handle('sprix:invalidate-local-agent', async (event, accountId: unknown, profile: unknown) => {
+    assertProductSender(event)
+    const home = workspaceHome
+    if (!home || !workspaceAccountId || accountId !== workspaceAccountId) throw new Error('当前账号已变更。')
+    const record = localAgentProfileRecord(profile)
+    await rm(join(home, 'sprix-local-agents', record.id + '.json'), { force: true })
+    if (home !== workspaceHome || accountId !== workspaceAccountId) throw new Error('当前账号已变更。')
   })
   ipcMain.handle('sprix:bind-local-agent', async (event, accountId: unknown, profile: unknown) => {
     assertProductSender(event)

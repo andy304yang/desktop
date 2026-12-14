@@ -4,6 +4,23 @@ import { onboardingZh, onboardingEn, onboardingJa, onboardingEs, onboardingFr, o
 import { sprixGuideEn, sprixGuideZh } from '@deepseek-ai/dsh-client-ui-primitives'
 
 const sprixAccountEn = {
+  'sprixSimulated': 'Test',
+  'sprixTestRecharge': 'Add test points without paying',
+  'sprixRecharge': 'Buy points',
+  'sprixPlan': 'Choose a plan',
+  'sprixChannel': 'Payment method',
+  'sprixOrder': 'Create payment code',
+  'sprixPoints': 'points',
+  'sprixNoChannel': 'No payment method available',
+  'sprixScanPay': 'Scan to pay after checking the amount',
+  'sprixCheckPayment': 'Check payment',
+  'sprixReturnWallet': 'Back to wallet',
+  'sprixOrderUnknown': 'Order unconfirmed. Check your wallet before trying again',
+  'sprixPaid': 'Points credited',
+  'sprixPending': 'Awaiting payment confirmation',
+  'sprixEnded': 'Code unavailable. Check payment status',
+  'sprixReload': 'Reload plans',
+  'sprixLoading': 'Loading plans…',
   sprixEditNickname: 'Edit nickname',
   sprixCopyUserId: 'Copy User ID',
   sprixOwnIdentity: 'Use your own identity information.',
@@ -20,6 +37,23 @@ const sprixAccountEn = {
 } as const
 
 const sprixAccountZh: Record<keyof typeof sprixAccountEn, string> = {
+  'sprixSimulated': '模拟支付',
+  'sprixTestRecharge': '确认测试充值（不付款）',
+  'sprixRecharge': '充值积分',
+  'sprixPlan': '选择充值方案',
+  'sprixChannel': '支付方式',
+  'sprixOrder': '确认并生成付款码',
+  'sprixPoints': '积分',
+  'sprixNoChannel': '暂无可用支付渠道',
+  'sprixScanPay': '扫码支付，请核对金额',
+  'sprixCheckPayment': '查询支付结果',
+  'sprixReturnWallet': '返回钱包',
+  'sprixOrderUnknown': '未能确认订单，请先核对钱包，勿重复付款',
+  'sprixPaid': '积分已到账',
+  'sprixPending': '等待渠道确认',
+  'sprixEnded': '付款码已失效，请先核对到账情况',
+  'sprixReload': '刷新方案',
+  'sprixLoading': '正在读取充值方案…',
   sprixEditNickname: '编辑昵称',
   sprixCopyUserId: '复制 User ID',
   sprixOwnIdentity: '请使用本人的身份信息。',
@@ -72,6 +106,7 @@ export const en = {
 } as const
 /** Account locale keys. */
 export type AccountKey = keyof typeof en
+/** Account copy resolver for the active locale. */
 export type AccountTranslate = (key: AccountKey) => string
 /** Chinese account settings copy. */
 export const zh: Record<AccountKey, string> = {

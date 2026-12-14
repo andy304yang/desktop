@@ -7,6 +7,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import css from './HomeWorkspace.module.css'
 import { callMarket, marketError, marketSessionChanged } from './MarketBridge.ts'
+import { createPersonalAgent } from './LocalAgentProfiles.ts'
 import type { TaskFlowTranslate } from './locales.ts'
 
 type TestMarketApi = { call<T>(action: string): Promise<T> }
@@ -187,6 +188,29 @@ Pick<PropsRuntime<'conversation.hero.actions'>, 'inputActions' | 'useInput'> & {
   const receivingLabel = enabled === undefined ? '查询接单状态' : enabled ? '关闭接单' : '开启接单'
   const receivingPrompt = enabled === undefined ? '帮我查询自动接单' : enabled ? '帮我关闭自动接单' : '帮我开启自动接单'
 
+  const [notice, setNotice] = useState('')
+  const create = !blocked && !input.attachmentIds.length && productDesktop()
+    ? /^创建\s*Agent[：:]([^\n]{1,160})\n职责[：:]([^\n]{1,2000})\n要求[：:]([\s\S]{1,4000})$/iu.exec(input.draft.trim())
+    : undefined
+
+  async function createFromChat() {
+    if (!create) return
+    const [, name, duties, instructions] = create.map(value => value.trim())
+    if (!name || !duties || !instructions) return
+    let changed = false
+    const invalidate = () => { changed = true }
+    window.addEventListener(marketSessionChanged, invalidate)
+    try {
+      const profile = await marketApi()?.call<{ id: string }>('accountProfile')
+      if (!profile?.id || changed || inputActions.captureInsertion().draftRev !== input.draftRev) return
+      const result = createPersonalAgent(profile.id, { name, duties, instructions })
+      if (typeof result === 'string') { setNotice(t(result)); return }
+      setNotice(t('agent.created'))
+      inputActions.setDraft('')
+    } catch { setNotice(t('agent.storage')) }
+    finally { window.removeEventListener(marketSessionChanged, invalidate) }
+  }
+
   function prefillDelegation() {
     if (blocked || /^(?:请)?委托其他\s*(?:Agent|Bot)\s*执行[：:]/i.test(input.draft)) return
     const span = inputActions.captureInsertion()
@@ -211,6 +235,12 @@ Pick<PropsRuntime<'conversation.hero.actions'>, 'inputActions' | 'useInput'> & {
     <div className={compact ? css.quickActions : css.heroActions} data-sprix-hero-actions={!compact || undefined}
       role="group" aria-label="对话快捷操作">
       {productDesktop() && enabled === undefined && <ConnectMarket />}
+      {create && <Button size="sm" variant="primary" onClick={() => void createFromChat()}>{t('agent.createLocal')}</Button>}
+      {notice && <span role="status">{notice}</span>}
+      {!blocked && !input.attachmentIds.length && /^(?:帮我)?开启自动接单$/u.test(input.draft) &&
+        <Button size="sm" variant="outline" onClick={() => {
+          if (inputActions.captureInsertion().draftRev === input.draftRev) inputActions.setDraft('开启自动接单并自动交付')
+        }}>{t('market.autoText')}</Button>}
       <Button variant={compact || desktopRows ? 'ghost' : 'outline'} size="sm" disabled={blocked}
         aria-label={t('delegation.action')} title={t('delegation.hint')} icon={<IconSendOutlineRegular />} onClick={prefillDelegation}>
         <span>{t('delegation.action')}</span>

@@ -6,6 +6,8 @@ description: "Desktop runs the Harness workspace in a native application. This r
 
 English | [中文](README.zh.md)
 
+The Sprix edition uses the test server for SMS sign-in, market access and payments. The main process checks the signed-in account before making requests and keeps provider credentials on the server. Development loads the Python client from the sibling `server/client` directory or `SPRIX_LEGACY_CLIENT_DIR`. Packaging copies the desktop entry point and its Python modules into `sprix-client` and uses the bundled interpreter.
+
 ## Summary
 
 Desktop runs the Harness workspace in a native application. This reference covers application behavior, development and integration; the packaging, Windows signing and publication guides own build and release operations.

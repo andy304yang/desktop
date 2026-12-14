@@ -2,13 +2,13 @@ import { DesktopMcpApps, type DesktopMcpRemote } from './DesktopMcpApps.tsx'
 import { DesktopBotSkills, type DesktopSkillsRemote } from './DesktopBotSkills.tsx'
 import {
   Button, IconAgentPresetOutlineRegular, IconAppsAddOutlineRegular, IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular,
-  IconChevronRightOutlineRegular, IconPanelLeftOutlineRegular, IconRefreshOutlineRegular, Menu,
+  IconChevronRightOutlineRegular, IconPanelLeftOutlineRegular, IconRefreshOutlineRegular, Input, Menu, Modal,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref, type RefCallback } from 'react'
 import { OfficialBrandMark } from './Brand.tsx'
 import { AgentImportDialog } from './AgentImportDialog.tsx'
 import { AgentCreationDraft } from './AgentCreationDraft.tsx'
-import { createLocalAgentProfiles, readLocalAgentProfiles, type AgentSuggestion, type LocalAgentSource } from './LocalAgentProfiles.ts'
+import { createLocalAgentProfiles, readLocalAgentProfiles, reviseLocalAgent, type AgentSuggestion, type LocalAgentSource } from './LocalAgentProfiles.ts'
 import { callMarket, marketError } from './MarketBridge.ts'
 import { LinkedBotProfile } from './LinkedBotProfile.tsx'
 import { ExternalBotConnectDialog } from './ExternalBotConnectDialog.tsx'
@@ -112,6 +112,9 @@ function MyBotsView({ accountId, rightWorkspace, mcp, skills, t, recoveryFocusRe
   recoveryFocusRef: RefCallback<HTMLElement>
 }) {
   const [localProfiles, setLocalProfiles] = useState(() => readLocalAgentProfiles(accountId))
+  const [edit, setEdit] = useState<{ id: string; name: string | null }>()
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState('')
   const [creationNotice, setCreationNotice] = useState('')
   const [agents, setAgents] = useState<Agent[]>([])
   const [refreshing, setRefreshing] = useState(false)
@@ -301,6 +304,34 @@ function MyBotsView({ accountId, rightWorkspace, mcp, skills, t, recoveryFocusRe
         : showSkills ? <DesktopBotSkills key={selection} remote={skills} profile={local} onBack={backToOverview} onClose={closePanel}/> : <>
           <div className={agentCss.detailIdentity}>{identity}</div>
           {!linked && <p className={agentCss.summary}>{local?.duties ?? defaultDuties}</p>}
+          {local && <div className={css.actions}>
+            <Button size="sm" onClick={() => { setSaveError(''); setEdit({ id: local.id, name: local.name }) }}>{t('agent.rename')}</Button>
+            <Button size="sm" onClick={() => { setSaveError(''); setEdit({ id: local.id, name: null }) }}>{t('agent.remove')}</Button>
+          </div>}
+          {local && edit?.id === local.id && <Modal open title={t(edit.name === null ? 'agent.remove' : 'agent.rename')}
+            closeLabel={t('market.back')} onClose={() => { if (!saving) setEdit(undefined) }}>
+            <p>{local.name} · {t('agent.history')}</p>
+            {edit.name !== null && <Input maxLength={160} disabled={saving} aria-label={t('agent.rename')}
+              value={edit.name} onChange={event => setEdit({ id: local.id, name: event.target.value })}/>}
+            {saveError && <p role="alert">{saveError}</p>}
+            <div className={css.actions}>
+              <Button disabled={saving} onClick={() => setEdit(undefined)}>{t('market.back')}</Button>
+              <Button variant="primary" disabled={edit.name !== null && !edit.name.trim()} loading={saving} onClick={async () => {
+                if (saving) return
+                setSaving(true)
+                const result = await reviseLocalAgent(accountId, local, edit.name === null ? null : edit.name.trim())
+                setSaving(false)
+                if (typeof result === 'string') { setSaveError(t(result)); return }
+                setLocalProfiles(result)
+                setEdit(undefined)
+                setCreationNotice('')
+                if (edit.name === null) updateView({ selection: undefined, expanded: false })
+              }}>{t(edit.name === null ? 'agent.confirmRemove' : 'agent.saveName')}</Button>
+            </div>
+          </Modal>}
+          {local?.instructions && <section className={css.detailSection}>
+            <h3 className={css.sectionTitle}>{t('agent.memory')}</h3><p>{local.instructions}</p>
+          </section>}
           {isBuiltIn && onOpenChat && <Button className={agentCss.startChat} variant={sprixDesktop && hasSinglePane ? 'primary' : 'outline'} onClick={onOpenChat}>
             {t('agent.startChat')}
           </Button>}
@@ -413,7 +444,13 @@ function MyBotsView({ accountId, rightWorkspace, mcp, skills, t, recoveryFocusRe
       {draftSaved && <p role="status">已保存本机草稿。再次打开「创建新 Agent」可继续填写。</p>}
     </main>
     {creation === 'draft' && <AgentCreationDraft accountId={accountId} close={closeCreation}
-      onSave={() => { setDraftSaved(true) }} />}
+      t={t} onCreated={(profiles, id) => {
+        setLocalProfiles(profiles)
+        setDraftSaved(false)
+        setCreationNotice(t('agent.created'))
+        setCreation(undefined)
+        openDetail(id)
+      }} onSave={() => { setDraftSaved(true) }} />}
     {creation === 'import' && <AgentImportDialog accountId={accountId} close={closeCreation} onCreate={createFromScan}/>}
     {connecting && <ExternalBotConnectDialog initialHost={connecting}
       chooseHost={!document.documentElement.hasAttribute('data-sprix-desktop') || connectTrigger.current === connectGroupTrigger.current}

@@ -47,6 +47,9 @@ export function apply(ctx: ClientContext): void {
       const navigation = ctx.get('uiWorkspace')
       const canStartSession = useRemoteAccess('session/create')
       return createElement(WorkspacePage, { page, rightWorkspace, mcp, skills, t,
+        onDelegate: navigation && canStartSession ? (id: string) => {
+          navigation.startSession(undefined, { isolatedDraft: true, prompt: '委托指定 Agent（' + id + '）：' })
+        } : undefined,
         onOpenChat: navigation && canStartSession ? () => { navigation.startSession() } : undefined,
         onNavigate: layout ? destination => layout.selectPanel(destination as Parameters<typeof layout.selectPanel>[0]) : undefined,
       })

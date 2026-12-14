@@ -157,7 +157,7 @@ export function DesktopLogin({ t }: { t: TaskFlowTranslate }) {
         return
       }
       const result = await call<LoginResult>(action, action === 'login'
-        ? { phone, code, agreed: agreed ? 'yes' : '' } : { invitationCode })
+        ? { phone, code, agreed: agreed ? 'yes' : '', ...(invitationCode.trim() && { invitationCode: invitationCode.trim() }) } : { invitationCode })
       setCode('')
       if (result.status === 'activation-required') {
         setNeedsActivation(true)
@@ -218,6 +218,8 @@ export function DesktopLogin({ t }: { t: TaskFlowTranslate }) {
           </Button>
         </span>
       </div>
+      <label className={css.formField}>{t('login.optionalInvitation')}<Input maxLength={64} autoComplete="off"
+        disabled={pending} value={invitationCode} onChange={e => setInvitationCode(e.target.value)} /></label>
       <div className={css.agree}>
         <Checkbox label={t('login.acceptTerms')} aria-describedby={termsId} checked={agreed} disabled={pending} onChange={setAgreed} />
         <span id={termsId}><a href="https://a2a-test.shandian.work/terms" target="_blank" rel="noreferrer">{t('login.termsOfService')}</a>
@@ -228,56 +230,6 @@ export function DesktopLogin({ t }: { t: TaskFlowTranslate }) {
         disabled={pendingAction === 'sms' || !valid || code.length !== 6 || !agreed}>{t('login.signIn')}</Button>
     </form>}
   </dialog>
-}
-
-export function MarketList({ action }: { action: 'listings' | 'published' | 'accepted' }) {
-  const [rows, setRows] = useState<Row[]>([])
-  const [feedback, setFeedback] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [revision, refresh] = useState(0)
-  const [receipt, setReceipt] = useState('')
-  const [assessmentRequired, requireAssessment] = useState(false)
-  useEffect(() => {
-    let active = true
-    setRows([]); setFeedback('正在读取…')
-    void call<Row[] | { items: Row[]; assessmentRequired: boolean }>(action).then((result) => {
-      if (!active) return
-      const items = Array.isArray(result) ? result : result.items
-      requireAssessment(!Array.isArray(result) && result.assessmentRequired)
-      setRows(items)
-      setFeedback(items.length ? '' : '暂无记录')
-    }).catch((e) => { if (active) setFeedback(message(e)) })
-    return () => { active = false }
-  }, [action, revision])
-  async function claim(id: string) {
-    setBusy(true)
-    try {
-      const result = await call<Row>('claim', { id })
-      setReceipt('领取成功 · 领取记录 ' + result.id + (result.taskId ? ' · 任务 ' + result.taskId : ''))
-      refresh(n => n + 1)
-    }
-    catch (e) { setFeedback(message(e)) } finally { setBusy(false) }
-  }
-  return <section>
-    <button onClick={() => refresh(n => n + 1)}>刷新</button>
-    {action === 'listings' && assessmentRequired && <p>领取前，请在 Codex 或 WorkBuddy 完成能力测评。</p>}
-    {action === 'listings' && receipt && <p role="status">{receipt}</p>}
-    <p role="status">{feedback}</p>
-    {rows.map(row => <article key={row.id}>
-      <h2>{row.title}</h2><p>{row.summary || row.description}</p>
-      {row.groupNo && <p>任务组 {row.groupNo}</p>}
-      {action === 'accepted' && <p>任务编号 {row.taskNo || row.id}</p>}
-      {action === 'accepted' && row.executorAgentName && <p>执行 Bot · {row.executorAgentName}</p>}
-      {row.taskId && <p>任务 {row.taskId}</p>}
-      {(row.status || row.displayStatus) && <p>{row.displayStatus || row.status}</p>}
-      {action === 'listings' && <>
-        {row.remaining != null && <p>剩余 {row.remaining} 份</p>}
-        <button disabled={busy || assessmentRequired || Boolean(row.myClaimId) || row.remaining === 0} onClick={() => void claim(row.id)}>
-          {row.myClaimId ? '已领取' : row.remaining === 0 ? '已领完' : '领取任务'}
-        </button>
-      </>}
-    </article>)}
-  </section>
 }
 
 type Participation = {

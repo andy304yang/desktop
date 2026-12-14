@@ -180,3 +180,22 @@ it('hands focus to the recovered app controls when the retry buttons disappear',
   fireEvent.keyDown(close, { key: 'Escape' })
   expect(document.activeElement).toBe(app)
 })
+
+it('prefills the server catalog without starting a connection or accepting risk', async () => {
+  const preset = { name: '本地演示', description: '读取演示数据', url: 'https://example.test/mcp', auth: 'oauth' }
+  const remote: DesktopMcpRemote = {
+    desktopApplications: vi.fn<DesktopMcpRemote['desktopApplications']>().mockResolvedValue({ ok: true, value: [] }),
+    connectDesktopApplication: vi.fn(), completeDesktopMcpAuthorization: vi.fn(),
+    cancelDesktopMcpAuthorization: vi.fn(), reauthorizeDesktopMcpApplication: vi.fn(), restart: vi.fn(),
+  }
+  vi.stubGlobal('sprixTestMarket', { call: async (name: string) => name === 'accountProfile'
+    ? { id: 'owner' } : { applications: [preset] } })
+  try {
+    render(<DesktopMcpApps t={taskFlowZh} remote={remote} onBack={vi.fn()}/>)
+    fireEvent.click(await screen.findByRole('button', { name: '连接应用' }))
+    fireEvent.click(await screen.findByRole('button', { name: '查看并连接' }))
+    expect(screen.getByLabelText('服务器 URL')).toHaveProperty('value', preset.url)
+    expect(screen.getByRole('button', { name: '连接并保存' })).toHaveProperty('disabled', true)
+    expect(remote.connectDesktopApplication).not.toHaveBeenCalled()
+  } finally { vi.unstubAllGlobals() }
+})

@@ -41,6 +41,10 @@ type AcceptedProgress = { id: number; createdAt: string; message: string; progre
 const changePhonePath = '/api/account/phone-change'
 
 const uuid = '[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}'
+// Server option keys select an adapter. Persisted orders use the gateway protocol code.
+const paymentCodes = new Map([
+  ['alipay', 'ALIPAY_FACE_TO_FACE_V1'], ['mock-alipay', 'ALIPAY_FACE_TO_FACE_V1'], ['wechat', 'WECHAT_NATIVE_V1'],
+])
 const validUuid = new RegExp('^' + uuid + '$', 'i')
 const withdrawalUncertain = '暂时无法确认结果，请查看提现记录或重试同一笔申请。'
 const taskFilePaths = new RegExp(`^/api/(?:(?:task-groups|tasks)/${uuid}/(?:attachments|artifacts)|tasks/accepted/${uuid}/artifacts)/${uuid}$`, 'i')
@@ -278,6 +282,7 @@ export function createMarketClient(onBrowserAccountChange: (accountId: string | 
   const path = join(userData, 'sprix-test-session.bin')
   let officePreview: ReturnType<typeof createSprixOfficePreview> | undefined
   const chatAccountPath = join(userData, 'sprix-test-chat-account')
+  const rechargeRequests = new Set<string>()
   const withdrawalRequests = new Set<string>()
   const pendingWithdrawalPath = (accountId: string) =>
     join(userData, 'sprix-withdrawal-' + createHash('sha256').update(accountId).digest('hex') + '.bin')
@@ -497,7 +502,10 @@ export function createMarketClient(onBrowserAccountChange: (accountId: string | 
         if (!/^1\d{10}$/.test(input.phone || '')) throw new Error('请输入正确手机号')
         if (!/^\d{6}$/.test(input.code || '') || input.agreed !== 'yes') throw new Error('请核对验证码与协议')
         pendingActivation = undefined
-        auth = await request('/api/auth/otp/login', { phone: input.phone, code: input.code, acceptedAgreements: true })
+        const invitationCode = input.invitationCode?.trim()
+        if (invitationCode && invitationCode.length > 64) throw new Error('请输入有效的邀请码。')
+        auth = await request('/api/auth/otp/login', { phone: input.phone, code: input.code, acceptedAgreements: true,
+          ...(invitationCode && { invitationCode }) })
         if (auth?.activation) {
           pendingActivation = auth.activation
           return { status: 'activation-required' }
@@ -567,7 +575,8 @@ export function createMarketClient(onBrowserAccountChange: (accountId: string | 
     if (action === 'sms') {
       if (!/^1\d{10}$/.test(input.phone || '')) throw new Error('请输入正确手机号')
       const result = await request('/api/auth/sms/send', { phone: input.phone })
-      return { resendAfter: result?.resendAfter ?? 60 }
+      if (!Number.isSafeInteger(result?.resendAfter) || result.resendAfter <= 0) throw new Error('短信发送结果未确认，请稍后重试。')
+      return { resendAfter: result.resendAfter }
     }
     if (action === 'login' || action === 'activate') return authenticate(action, input)
     if (action === 'activationStatus') return activeActivation() !== undefined
@@ -602,12 +611,14 @@ export function createMarketClient(onBrowserAccountChange: (accountId: string | 
     function requireOriginalSession(): void {
       if (saved !== activeSession) throw new Error('当前登录账号已变更。')
     }
-    async function requireOriginalAccount(): Promise<void> {
-      if ((await verifyAccount(activeSession)).id !== input.accountId) throw new Error('当前登录账号已变更。')
+    async function requireOriginalAccount() {
+      const account = await verifyAccount(activeSession)
+      if (account.id !== input.accountId) throw new Error('当前登录账号已变更。')
+      return account
     }
-    async function readForAccount<T>(read: () => Promise<T>): Promise<T> {
-      await requireOriginalAccount()
-      const record = await read()
+    async function readForAccount<T>(read: (account: Parameters<typeof desktopProfile>[0]) => Promise<T>): Promise<T> {
+      const account = await requireOriginalAccount()
+      const record = await read(account)
       requireOriginalSession()
       return record
     }
@@ -683,7 +694,8 @@ export function createMarketClient(onBrowserAccountChange: (accountId: string | 
         if (action === 'sendCurrentPhoneCode') {
           pendingPhoneChange = undefined
           const result = await authorized(changePhonePath + '/current/send', {})
-          return { resendAfter: result?.resendAfter ?? 60 }
+          if (!Number.isSafeInteger(result?.resendAfter) || result.resendAfter <= 0) throw new Error('短信发送结果未确认，请稍后重试。')
+          return { resendAfter: result.resendAfter }
         }
         if (action === 'verifyCurrentPhoneCode') {
           if (!/^\d{6}$/.test(input.code ?? '')) throw new Error('请输入 6 位验证码。')
@@ -698,7 +710,8 @@ export function createMarketClient(onBrowserAccountChange: (accountId: string | 
         if (newPhone === account.phone?.slice(-11)) throw new Error('新手机号不能与当前手机号相同')
         const result = await authorized(changePhonePath + '/new/send', { changeToken: proof.token, newPhone })
         if (pendingPhoneChange === proof) proof.newPhone = newPhone
-        return { resendAfter: result?.resendAfter ?? 60 }
+        if (!Number.isSafeInteger(result?.resendAfter) || result.resendAfter <= 0) throw new Error('短信发送结果未确认，请稍后重试。')
+        return { resendAfter: result.resendAfter }
       }
       case 'updateNickname': {
         const nickname = input.nickname?.trim()
@@ -1010,10 +1023,99 @@ export function createMarketClient(onBrowserAccountChange: (accountId: string | 
         if (pendingAgent === pending) pendingAgent = undefined
         return { authorized: true }
       }
-      case 'listings': {
-        const page = await authorized('/api/task-market/listings?page=1')
-        return { items: page.items, assessmentRequired: page.assessmentRequired === true }
-      }
+      case 'desktopCatalog': return readForAccount(async () => {
+        const catalog = await authorized('/api/desktop/catalog')
+        if (!Array.isArray(catalog?.applications) || !Array.isArray(catalog?.campaigns)) {
+          throw new Error('目录数据不完整，请重新加载。')
+        }
+        return catalog
+      })
+      case 'rechargeOptions': return readForAccount(() => authorized('/api/wallet/recharge-orders/options'))
+      case 'testRecharge':
+      case 'createRecharge': return readForAccount(async () => {
+        const { accountId, provider, planCode, amount, points } = input
+        if (!accountId || (action === 'createRecharge' && !provider) || !planCode || input.confirmed !== 'yes' || rechargeRequests.has(accountId)) {
+          throw new Error('请核对当前充值方案，不要重复下单。')
+        }
+        rechargeRequests.add(accountId)
+        try {
+          const options = await authorized('/api/wallet/recharge-orders/options')
+          const plan = options?.plans?.find((p: { code: string }) => p.code === planCode)
+          if (!plan || String(plan.amountCny) !== amount || String(plan.points) !== points) {
+            throw new Error('充值方案已变更，请刷新后重选。')
+          }
+          requireOriginalSession()
+          if (action === 'testRecharge') {
+            if (options.testRechargeEnabled !== true || !Number.isSafeInteger(plan.points) || plan.points < 1 ||
+                plan.points > 100000) throw new Error('测试充值不可用。')
+            const balance = await authorized('/api/wallet/recharge', { points: plan.points })
+            if (!Number.isSafeInteger(balance?.points)) throw new Error('请核对钱包余额。')
+            return { points: balance.points }
+          }
+          if (!provider || !paymentCodes.has(provider) ||
+              !options.paymentProviders?.some((p: { provider: string; available: boolean }) =>
+                p.provider === provider && p.available === true)) {
+            throw new Error('充值方案或渠道已变更，请刷新后重选。')
+          }
+          requireOriginalSession()
+          const order = await authorized('/api/wallet/recharge-orders', { planCode, paymentProvider: provider })
+          if (!validUuid.test(order?.id) || order.provider !== paymentCodes.get(provider) || order.planCode !== planCode ||
+              order.points !== plan.points || order.amountCny !== plan.amountCny) throw new Error('充值订单不一致，请核对钱包。')
+          return order
+        } finally {
+          rechargeRequests.delete(accountId)
+        }
+      })
+      case 'rechargeOrder':
+      case 'refreshRecharge': return readForAccount(async () => {
+        if (!input.id || !validUuid.test(input.id)) throw new Error('充值订单编号无效。')
+        const path = '/api/wallet/recharge-orders/' + input.id
+        const order = action === 'rechargeOrder' ? await authorized(path) : await authorized(path + '/refresh', {})
+        if (order?.id !== input.id) throw new Error('请核对充值订单。')
+        return order
+      })
+      case 'discover': return readForAccount(async () => {
+        const { page = '1', keyword = '' } = input
+        if (!/^[1-9]\d{0,8}$/.test(page) || keyword.length > 120) throw new Error('请核对页码和搜索条件。')
+        const result = await authorized('/api/agents/designated/directory?' + new URLSearchParams({ keyword, page }))
+        if (!Array.isArray(result?.agents) || result.page !== Number(page)) throw new Error('服务列表不可用，请重试。')
+        return { items: result.agents, hasMore: result.hasMore === true }
+      })
+      case 'listings':
+      case 'claims': return readForAccount(async ({ points }) => {
+        const { page = '1', tier = 'ALL', keyword = '' } = input
+        if (!/^[1-9]\d{0,8}$/.test(page) || !['ALL', 'BOUNTY', 'MEDIUM', 'LOW'].includes(tier) ||
+            keyword.length > 120) throw new Error('筛选条件无效。')
+        const params = new URLSearchParams(action === 'claims' ? { page } : { page, tier, keyword, includeMatch: 'true' })
+        const [result, quota] = await Promise.all([
+          authorized('/api/task-market/' + action + '?' + params),
+          authorized('/api/task-market/quota'),
+        ])
+        if (!Array.isArray(result?.items) || result.page !== Number(page) || !Number.isInteger(quota?.remaining)) {
+          throw new Error('任务或额度读取失败，请重试。')
+        }
+        return { items: result.items, hasMore: result.hasMore === true, quota, points,
+          assessmentRequired: result.assessmentRequired === true }
+      })
+      case 'claim':
+      case 'cancelClaim': return readForAccount(async () => {
+        const { id } = input
+        if (!id || !validUuid.test(id) || input.confirmed !== 'yes') throw new Error('请确认任务编号及操作。')
+        if (action === 'cancelClaim') {
+          const receipt = await authorized('/api/task-market/claims/' + id + '/cancel', { confirmed: true })
+          if (receipt?.id !== id || receipt.status !== 'CANCELLED') throw new Error('请核对领取记录。')
+          return receipt
+        }
+        const listing = await authorized('/api/task-market/listings/' + id + '?includeMatch=true')
+        if (listing?.id !== id || listing.match?.status !== 'ELIGIBLE' || !(listing.remaining > 0) ||
+            String(listing.rewardCny) !== input.reward || listing.title !== input.title) {
+          throw new Error('可领取状态或任务资料已变化，请刷新核对。')
+        }
+        requireOriginalSession()
+        const receipt = await authorized('/api/task-market/claims', { listingId: id })
+        if (receipt?.listingId !== id || !validUuid.test(receipt.id)) throw new Error('领取结果未确认，请核对领取记录。')
+        return receipt
+      })
       case 'accepted': return readForAccount(async () => acceptedRecordFacts(await authorized('/api/tasks/accepted')))
       case 'taskFilePreview': return readForAccount(async () => {
         const filePath = input.path || ''
@@ -1120,9 +1222,6 @@ export function createMarketClient(onBrowserAccountChange: (accountId: string | 
         })
       }
       case 'published': return readForAccount(async () => publishedWithRefunds(await authorized('/api/task-groups')))
-      case 'claim':
-        if (!input.id) throw new Error('缺少任务编号')
-        return authorized('/api/task-market/claims', { listingId: input.id })
       case 'publish':
         if (!input.text?.trim() || !input.messageId) throw new Error('请输入委托内容')
         return authorized('/api/chat/workbench/messages', { text: input.text, clientMessageId: input.messageId, sessionId: input.sessionId || null, fileIds: [] })

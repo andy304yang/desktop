@@ -158,6 +158,8 @@ export function createElectronBuilderConfig(
     ],
     asarUnpack: unpack,
     extraResources: [
+      { from: env.SPRIX_LEGACY_CLIENT_DIR || fileURLToPath(new URL('../../../../server/client/', import.meta.url)),
+        to: 'sprix-client', filter: ['*.py', '*.cjs', 'ui_widgets/**/*', '!**/__pycache__/**', '!**/*.pyc'] },
       { from: buildPaths.runtime, to: 'runtime' },
       { from: fileURLToPath(new URL('../resources/icon-windows.png', import.meta.url)), to: 'icon.png' },
       // Windows tray bitmaps; macOS keeps the Dock and ships no menu bar icon.

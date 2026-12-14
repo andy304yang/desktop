@@ -7,6 +7,8 @@ kind: "package-reference"
 
 English | [中文](README.zh.md)
 
+The Sprix desktop accepts personal agent profiles from My Agents or a three-line chat draft beginning with `创建 Agent：`, `职责：` and `要求：`. Creation requires a click. A local profile stays with the account and can be mentioned in chat. Discover Agents opens a separate draft for a selected service. Task Hall shows the points balance and daily claim quota and rechecks eligibility before a confirmed claim. Catalog applications require explicit confirmation before connecting.
+
 ## Summary
 
 This package supplies a click-triggered pixel whale on the blank home and gives an `official` client build the DeepSeek Harness sidebar artwork. The shipped Web and Desktop compositions load it by default. Other build profiles retain their existing branding. The hero mark stays on its animated fish fallback. The background owns only temporary canvas resources and adds no model requests.

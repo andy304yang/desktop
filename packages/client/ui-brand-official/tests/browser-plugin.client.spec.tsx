@@ -104,6 +104,15 @@ describe('official browser-brand plugin', () => {
     return { ...render(<WorkspaceHeroActions {...props} />), inputActions }
   }
 
+  it('creates a personal profile only on explicit draft confirmation and never sends the draft', async () => {
+    vi.stubGlobal('sprixTestMarket', { call: async () => ({ id: 'chat-owner' }) })
+    const view = shortcuts('创建 Agent：账单助手\n职责：汇总明细\n要求：按月汇总')
+    fireEvent.click(view.getByRole('button', { name: '创建本机 Agent' }))
+    await view.findByText(/已创建本机 Agent/)
+    expect(view.inputActions.setDraft).toHaveBeenCalledWith('')
+    expect(view.inputActions.submit).not.toHaveBeenCalled()
+  })
+
   it('inserts a delegation prefix before the existing draft without replacing its references or attachments', () => {
     const view = shortcuts('整理资料和 @相关文件', ['attachment'])
     expect(view.getByRole('heading', { name: '你想完成什么？' })).toBeTruthy()

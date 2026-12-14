@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import { SprixReceivingAccount, type ReceivingAccount } from './SprixReceivingAccount.tsx'
 import { SprixJobEligibility } from './SprixJobEligibility.tsx'
+import { SprixRecharge } from './SprixRecharge.tsx'
 import { SprixHelp } from './SprixHelp.tsx'
 import type { AccountTranslate } from './locales.ts'
 import css from './SprixWallet.module.css'
@@ -193,6 +194,8 @@ export function SprixWallet({ close, accountId, onTaskOpened, t }: {
   accountId: string
   onTaskOpened?: () => void
 }) {
+  const [recharging, recharge] = useState(false)
+  const [paid, setPaid] = useState(false)
   const [tab, setTab] = useState<Tab>('points')
   const [page, setPage] = useState(1)
   const [request, retry] = useState(0)
@@ -251,6 +254,9 @@ export function SprixWallet({ close, accountId, onTaskOpened, t }: {
     setOpeningEligibility(false)
     retry(value => value + 1)
   }
+  if (recharging && market) return <SprixRecharge key={accountId} t={t} market={market} accountId={accountId}
+    close={() => { recharge(false); retry(value => value + 1) }}
+    paid={() => { setPaid(true); recharge(false); select('points'); retry(value => value + 1) }} />
   if (openingEligibility && market) return <SprixJobEligibility t={t} key={accountId} accountId={accountId} market={market}
     onClose={returnFromEligibility} onOpened={() => {
       window.dispatchEvent(new Event('sprix:eligibility-changed'))
@@ -296,6 +302,10 @@ export function SprixWallet({ close, accountId, onTaskOpened, t }: {
             <div><small>提现处理中</small><strong>{formatAsset(wallet.earnings.processingEarnings, yuan)}</strong></div>
           </>}
         </div>
+        {tab === 'points' && <div className={css.walletActions}>
+          <Button variant="primary" onClick={() => { setPaid(false); recharge(true) }}>{t('sprixRecharge')}</Button>
+          {paid && <span role="status">{t('sprixPaid')}</span>}
+        </div>}
         {tab !== 'points' && <>
           <div className={css.receivingSummary}>
             <p>支付宝收款账户 · {wallet.receivingAccount?.status === 'BOUND'

@@ -25,7 +25,8 @@ let waitId;
 let initialized = false;
 let negotiated = false;
 const fileDelivery = scenario === 'file-delivery';
-const claimId = scenario === 'handoff-active' ? '10000000-0000-4000-8000-000000000093'
+const claimId = scenario === 'writing' ? '10000000-0000-4000-8000-000000000094'
+  : scenario === 'handoff-active' ? '10000000-0000-4000-8000-000000000093'
   : scenario === 'delivery-restart' ? '10000000-0000-4000-8000-000000000091'
   : scenario === 'delivery-review-resume' ? '10000000-0000-4000-8000-000000000084'
   : scenario === 'delivery-review-close' ? '10000000-0000-4000-8000-000000000085'
@@ -33,6 +34,7 @@ const claimId = scenario === 'handoff-active' ? '10000000-0000-4000-8000-0000000
   : scenario === 'next-order' ? '10000000-0000-4000-8000-000000000081' : fileDelivery
   ? '10000000-0000-4000-8000-000000000071' : '10000000-0000-4000-8000-000000000021';
 const task = { id: claimId,
+  ...(scenario === 'writing' ? { taskKind: 'STANDARD', description: '写一句问候语' } : {}),
   taskNo: 'SPX-T-LOCAL', title: '本地夹具', deliveryFormat: fileDelivery ? 'FILE' : 'TEXT',
   attemptCount: 1, executorAgentId: '10000000-0000-4000-8000-000000000022', executorAgentName: '测试 Bot' };
 const reviewAttempt = { attemptNumber: 1, executorAgentId: task.executorAgentId, status: 'EXECUTING',
@@ -65,14 +67,19 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
         if (scenario === 'disconnected') return result(id, { authorized: false });
         if (scenario === 'low-balance') return result(id, { authorized: true, user: { id: 'local-fixture-account', points: 2 },
           agent: { id: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' } });
-        return result(id, { authorized: true, user: { id: 'local-fixture-account' } });
+        return result(id, { authorized: true, agent: { id: task.executorAgentId }, user: { id: 'local-fixture-account' } });
       case 'sprix_resolve_executor_by_id':
         return result(id, { agentId: scenario === 'other-agent' ? 'other' : args.agent_id, eligible: true });
-      case 'sprix_prepare_task_confirmation':
-        return result(id, { id: publication.id, status: 'PENDING', quotedPoints: 12 });
       case 'sprix_get_participation':
         if (scenario === 'receiving-closed') return result(id, { jobEligibilityStatus: 'OPEN', acceptingEnabled: false });
         return result(id, { jobEligibilityStatus: scenario === 'eligibility' && !fs.existsSync(reportPath) ? 'NOT_OPEN' : 'OPEN' });
+      case 'sprix_preflight_task':
+        return result(id, { status: scenario === 'blocked-service' ? 'UNSUPPORTED' : 'SUPPORTED' });
+      case 'sprix_prepare_task_confirmation':
+        if (scenario === 'low-balance') return result(id, { id: publication.id, status: 'PENDING', quotedPoints: 12 });
+        if (args.designated_agent_id) return result(id, { id: 'draft-fixture', status: 'PENDING',
+          designation: { agentId: args.designated_agent_id, name: '设计师', matchingMode: 'DESIGNATED' }, quotedPoints: 42 });
+        return result(id, { id: 'draft-fixture', status: 'PENDING', deliveryFormat: args.delivery_format, quotedPoints: 20 });
       case 'sprix_cancel_task_confirmation':
         if (args.confirmation_id !== 'draft-fixture') throw new Error('wrong draft');
         return result(id, { id: scenario === 'draft-wrong-receipt' ? 'different-draft' : 'draft-fixture', status: 'CANCELLED' });
@@ -197,15 +204,28 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
           if (args.run_id !== 'fixture-run') throw new Error('continuation must reuse its run ID');
           if (fileDelivery || scenario === 'next-order' || scenario.startsWith('delivery-review') || scenario === 'delivery-restart'
             || scenario === 'handoff-active'
-            || scenario === 'claim' || scenario === 'claim-resumed'
+            || scenario === 'writing' || scenario === 'claim' || scenario === 'claim-resumed'
             || scenario.startsWith('exit-') || scenario.startsWith('close-')) {
             claim = true;
+            if (scenario === 'writing') {
+              const scopeRequirements = ['title','description'].map((field,index) => ({
+                ref: 'requirement:' + (index+1), field, start: 0, end: task[field].length,
+                sha256: require('node:crypto').createHash('sha256').update(task[field]).digest('hex') }));
+              const { executorAgentId, attemptCount, ...visible } = task;
+              const payload = { decision: 'AUTO_CLAIMED', claimedTask: visible,
+                executionPreparation: { taskId: task.id, preparationId: 'prep', sourceCheckVersion: 1, localDataScope: 'PROJECT', scopeRequirements } };
+              return say({ id, result: { content: [{ type: 'text', text: JSON.stringify(payload) }],
+                _meta: { 'sprix/desktopReceipt': { id: task.id, executorAgentId, attemptCount } } } });
+            }
             return result(id, { decision: scenario === 'claim-resumed' ? 'RESUME_CLAIMED' : 'AUTO_CLAIMED', claimedTask: task });
           }
           return result(id, { decision: 'AUTO_LISTENING_STOPPED', reason: 'SESSION_TAKEN_OVER' });
         }
         waitId = id;
         return say({ id: 'fixture-keepalive', method: 'ping' });
+      case 'sprix_record_execution_knowledge':
+        if (args.preparation_id !== 'prep' || args.scope_check.requirements.length !== 2) throw new Error('scope missing');
+        return result(id, { taskId: task.id, recordedLocally: true, nextAction: 'EXECUTE_TASK' });
       case 'sprix_complete_task':
         if (!receiving || !claim || args.task_id !== task.id) throw new Error('delivery must share the claimed lease process');
         if (scenario === 'delivery-restart') {
@@ -332,7 +352,7 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
   const originalSettings = Object.fromEntries(Object.keys(settings).map(key => [key, process.env[key]]))
   Object.assign(process.env, settings)
   await mkdir(server)
-  await writeFile(join(server, 'mcp_server.py'), fixture)
+  await writeFile(join(server, 'desktop_host.py'), fixture)
   await writeFile(join(root, 'sprix-test-chat-account'), 'local-fixture-account')
   await writeFile(log, '')
 
@@ -895,6 +915,30 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
       }
     })
 
+    await suite.test('checks the selected service before quoting and never falls back to the pool', async () => {
+      const target = '10000000-0000-4000-8000-000000000051'
+      const prompt = [message('委托指定 Agent（' + target + '）：交付PDF')]
+      await reset('blocked-service')
+      assert.match(await completion(prompt, 'blocked'), /暂无法承接/)
+      assert.deepEqual(names(await tools()), ['sprix_auth_status', 'sprix_preflight_task'])
+      await reset('service')
+      assert.match(await completion(prompt, 'service'), /设计师[\s\S]*42 积分/)
+      const events = await tools()
+      assert.deepEqual(names(events), ['sprix_auth_status', 'sprix_preflight_task', 'sprix_prepare_task_confirmation'])
+      assert.equal(events.at(-1).params.arguments.designated_agent_id, target)
+    })
+
+    await suite.test('requests server quotes for explicit deliverables without publishing them', async () => {
+      for (const [text, format] of [['生成一份PDF', 'FILE'], ['输出JSON', 'JSON'], ['【MARKDOWN】整理摘要', 'MARKDOWN'], ['分析图片中的价格', 'TEXT']]) {
+        await reset('quote')
+        const reply = await completion([message('委托其他 Agent 执行：' + text)], 'quote-' + format)
+        assert.ok(reply.includes('交付格式 ' + format), reply)
+        const events = await tools()
+        assert.equal(events.at(-1).params.arguments.delivery_format, format)
+        assert.ok(!names(events).includes('sprix_confirm_task_confirmation'))
+      }
+    })
+
     await suite.test('updates a pending quote atomically and blocks publication of the old terms after a failed revision', async () => {
       const sessionId = 'revision-chat'
       const key = createHash('sha256').update(JSON.stringify(['local-fixture-account', sessionId])).digest('hex')
@@ -914,7 +958,7 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
 
         await reset('draft-revision-success')
         assert.match(await completion(revise, sessionId), /提交三段带标题的正文[\s\S]*150 积分/)
-        assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { id: 'changed-draft', description: '提交三段带标题的正文。' })
+        assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { id: 'changed-draft', description: '提交三段带标题的正文。', deliveryFormat: 'TEXT' })
         assert.deepEqual(names(await tools()), [
           'sprix_auth_status', 'sprix_list_task_confirmations', 'sprix_replace_task_confirmation',
         ])
@@ -1112,6 +1156,55 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
         }
         await assert.rejects(readFile(path), { code: 'ENOENT' })
         await assert.rejects(readFile(path + '.' + id + '.result'), { code: 'ENOENT' })
+      }
+    })
+
+    await suite.test('auto-delivery isolates a new text order and checks the active lease twice', async () => {
+      await reset('writing')
+      claimWorkspaceRoot = await realpath(root)
+      const home = process.env.DSH_DESKTOP_USER_DATA_DIR
+      const isolated = await mkdtemp(join(root, 'writing-'))
+      await writeFile(join(isolated, 'sprix-test-chat-account'), 'local-fixture-account')
+      process.env.DSH_DESKTOP_USER_DATA_DIR = isolated
+      modelAgentResponse = { kind: 'delivery', text: '早上好。', coverage: { 'requirement:1': '早上好', 'requirement:2': '早上好。' } }
+      try {
+        const result = await completion([message('不能外发的历史'), message('开启自动接单并自动交付')], 'auto-writing')
+        assert.match(result, /COMPLETED/)
+        assert.equal(modelInput.messages.length, 2)
+        assert.doesNotMatch(JSON.stringify(modelInput), /不能外发的历史/)
+        assert.match(modelInput.messages[1].content, /写一句问候语/)
+        const calls = await tools()
+        assert.equal(names(calls).filter(name => name === 'sprix_get_task').length, 2)
+        const submitted = calls.filter(event => event.params.name === 'sprix_complete_task')
+        assert.equal(submitted.length, 1)
+        assert.equal(submitted[0].params.arguments.result, '早上好。')
+      } finally {
+        process.env.DSH_DESKTOP_USER_DATA_DIR = home
+        modelAgentResponse = undefined
+        claimWorkspaceRoot = undefined
+      }
+    })
+
+    await suite.test('missing coverage stops auto-delivery and changed manual content needs a new review', async () => {
+      await reset('writing')
+      const home = process.env.DSH_DESKTOP_USER_DATA_DIR
+      const isolated = await mkdtemp(join(root, 'manual-'))
+      await writeFile(join(isolated, 'sprix-test-chat-account'), 'local-fixture-account')
+      process.env.DSH_DESKTOP_USER_DATA_DIR = isolated
+      claimWorkspaceRoot = await realpath(isolated)
+      modelAgentResponse = { kind: 'delivery', text: '未核对' }
+      const chat = text => completion([message(text)], 'manual-writing')
+      try {
+        assert.match(await chat('开启自动接单并自动交付'), /未逐项核对/)
+        assert.match(await chat('提交交付：你好。'), /逐项核对/)
+        assert.match(await chat('提交交付：早上好。'), /逐项核对/)
+        assert.ok(!names(await tools()).includes('sprix_complete_task'))
+        assert.match(await chat('提交交付：早上好。'), /COMPLETED/)
+        assert.equal(names(await tools()).filter(name => name === 'sprix_complete_task').length, 1)
+      } finally {
+        process.env.DSH_DESKTOP_USER_DATA_DIR = home
+        modelAgentResponse = undefined
+        claimWorkspaceRoot = undefined
       }
     })
 
@@ -1539,10 +1632,18 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
       await reset('other-agent')
       assert.match(await completion(command, 'no-fallback'), /已停止发单/)
       assert.ok(!names(await tools()).includes('sprix_prepare_task_confirmation'))
+      await reset('blocked-service')
+      assert.match(await completion(command, 'no-direct-quote'), /暂无法承接/)
+      assert.deepEqual(names(await tools()), ['sprix_auth_status', 'sprix_resolve_executor_by_id', 'sprix_preflight_task'])
       await reset('direct-quote')
       assert.match(await completion(command, 'direct-quote'), new RegExp(target))
       const calls = await tools()
       assert.deepEqual(calls.at(-1).params.arguments, { delivery_format: 'TEXT', description: '写三行欢迎词', executor_agent_id: target })
+      assert.deepEqual(calls.at(-2).params.arguments, calls.at(-1).params.arguments)
+      await reset('conflicting-targets')
+      const mixed = [message('委托指定 Agent（' + target + '）：@' + target + ' 输出JSON')]
+      assert.match(await completion(mixed, 'mixed'), /只指定一位/)
+      assert.deepEqual(names(await tools()), ['sprix_auth_status'])
       assert.ok(!names(calls).includes('sprix_confirm_task_confirmation'))
     })
 

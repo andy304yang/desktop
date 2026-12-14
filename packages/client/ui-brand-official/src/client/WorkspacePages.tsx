@@ -3,10 +3,11 @@ import type { DesktopSkillsRemote } from './DesktopBotSkills.tsx'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button, IconRefreshOutlineRegular, Input } from '@deepseek-ai/dsh-client-ui-primitives'
 
+import { Marketplace } from './Marketplace.tsx'
 import { MyBotsPage } from './MyBotsPage.tsx'
 import { TaskRecordsPage } from './TaskRecordsPage.tsx'
 import type { TaskFlowTranslate } from './locales.ts'
-import { MarketIconButton, MarketPageHeader, useMarketFocusHandoff, type RightWorkspace } from './MarketWorkspace.tsx'
+import { MarketAccountPage, MarketIconButton, MarketPageHeader, useMarketFocusHandoff, type RightWorkspace } from './MarketWorkspace.tsx'
 import { WorkspaceNavIcon } from './HomeWorkspace.tsx'
 import css from './MarketPages.module.css'
 import styles from './WorkspacePages.module.css'
@@ -147,6 +148,7 @@ type WorkspacePageProps = {
   rightWorkspace?: RightWorkspace | undefined
   mcp?: DesktopMcpRemote | undefined
   skills?: DesktopSkillsRemote | undefined
+  onDelegate?: ((id: string) => void) | undefined
   onNavigate?: ((destination: WorkspaceShortcut) => void) | undefined
   onOpenChat?: (() => void) | undefined
 }
@@ -159,10 +161,18 @@ export function WorkspacePage(props: WorkspacePageProps) {
   </div>
 }
 
-function WorkspacePageContent({ page, rightWorkspace, mcp, skills, onNavigate, onOpenChat, t }: WorkspacePageProps) {
+function WorkspacePageContent({ page, rightWorkspace, mcp, skills, onNavigate, onOpenChat, onDelegate, t }: WorkspacePageProps) {
   if (page.id === 'sprix-records') return <TaskRecordsPage rightWorkspace={rightWorkspace} onOpenChat={onOpenChat} t={t} />
   if (page.id === 'sprix-bots') return <MyBotsPage rightWorkspace={rightWorkspace} mcp={mcp} skills={skills} onOpenChat={onOpenChat} t={t} />
   const discovery = page.id === 'sprix-discovery'
+  if (page.id !== 'sprix-skills' && 'sprixTestMarket' in window) return <MarketAccountPage title={page.label}>
+    {(accountId, focus) => <div className={css.splitPage}>
+      <main className={css.content} tabIndex={-1} ref={focus}>
+        <MarketPageHeader title={page.label} />
+        <Marketplace key={accountId + page.id} accountId={accountId} discovery={discovery} onDelegate={onDelegate} t={t} />
+      </main>
+    </div>}
+  </MarketAccountPage>
   return <div className={css.splitPage}>
     <main className={css.content}>
       <div className={styles.workspaceColumn}>

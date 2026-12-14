@@ -573,3 +573,33 @@ it('keeps a creation draft on the current account without showing it as an activ
   expect((openDraft().getByLabelText('Agent 名称') as HTMLInputElement).value).toBe('')
   expect(call.mock.calls.every(([action]) => action === 'accountProfile' || action === 'linkedAgents')).toBe(true)
 })
+
+it('persists a personal agent with stable instructions across remounts', async () => {
+  vi.stubGlobal('sprixTestMarket', { call: async (action: string) => action === 'accountProfile' ? { id: 'personal-owner' } : [] })
+  const page = render(<MyBotsPage t={taskFlowZh} />)
+  await screen.findByRole('heading', { name: '本机 Agent' })
+  fireEvent.click(screen.getByRole('button', { name: '创建 Agent' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: '创建新 Agent' }))
+  for (const [label, value] of Object.entries({ 'Agent 名称': '报价助手', 主要负责工作: '整理清单', 具体工作要求: '按项目列明单价' })) {
+    fireEvent.change(screen.getByLabelText(label), { target: { value } })
+  }
+  fireEvent.click(screen.getByRole('button', { name: '创建本机 Agent' }))
+  await screen.findByText('按项目列明单价')
+  page.unmount()
+  render(<MyBotsPage t={taskFlowZh} />)
+  const invalidate = vi.fn(async () => {})
+  vi.stubGlobal('sprixSkills', { invalidateLocalAgent: invalidate })
+  const agent = await screen.findByRole('button', { name: /报价助手/ })
+  if (agent.getAttribute('aria-expanded') !== 'true') fireEvent.click(agent)
+  fireEvent.click(screen.getByRole('button', { name: '重命名' }))
+  fireEvent.change(screen.getByRole('textbox', { name: '重命名' }), { target: { value: '报价复核' } })
+  fireEvent.click(screen.getByRole('button', { name: '保存名称' }))
+  await screen.findByRole('button', { name: /报价复核/ })
+  fireEvent.click(screen.getByRole('button', { name: '移除本机 Agent' }))
+  fireEvent.click(screen.getByRole('button', { name: '确认移除' }))
+  await waitFor(() => expect(screen.queryByRole('button', { name: /报价复核/ })).toBeNull())
+  expect(invalidate).toHaveBeenCalledTimes(2)
+  expect(invalidate.mock.calls.map(args => JSON.stringify(args))).toEqual([
+    expect.stringContaining('报价助手'), expect.stringContaining('报价复核'),
+  ])
+})

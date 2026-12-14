@@ -5,7 +5,10 @@ import { Button, Checkbox, IconChevronRightOutlineRegular, Input, Modal, Tag, ty
 import { BotCapabilityHeader, BotCapabilityState } from './BotCapabilityPanel.tsx'
 import type { TaskFlowTranslate } from './locales.ts'
 import { restoreMarketFocus, useMarketFocusHandoff } from './MarketWorkspace.tsx'
+import { callMarket, marketSessionChanged } from './MarketBridge.ts'
 import css from './MarketPages.module.css'
+
+type CatalogApp = Pick<DesktopMcpConnectRequest, 'name' | 'description' | 'url' | 'auth'>
 
 export type DesktopMcpRemote = Pick<Context['remote']['mcpManager'], 'desktopApplications' | 'connectDesktopApplication'
   | 'completeDesktopMcpAuthorization' | 'cancelDesktopMcpAuthorization' | 'reauthorizeDesktopMcpApplication' | 'restart'>
@@ -49,6 +52,8 @@ export function DesktopMcpApps({ remote, agentName, onBack, onClose, t }: {
   const [apps, setApps] = useState<DesktopMcpApplicationView[]>()
   const [loadFailed, setLoadFailed] = useState(false)
   const [listRetrying, setListRetrying] = useState(false)
+  const [catalog, setCatalog] = useState<CatalogApp[]>([])
+  const [preset, setPreset] = useState<CatalogApp>()
   const [dialog, setDialog] = useState<'add' | DesktopMcpApplicationView>()
   const [selectedId, setSelectedId] = useState<string>()
   const [existingId, setExistingId] = useState<string>()
@@ -127,7 +132,26 @@ export function DesktopMcpApps({ remote, agentName, onBack, onClose, t }: {
     } finally { setRetrying(undefined) }
   }
 
+  useEffect(() => {
+    if (!showConnection || !('sprixTestMarket' in window)) return
+    let active = true
+    function reset() {
+      active = false
+      setCatalog([])
+      setDialog(undefined)
+      setPreset(undefined)
+    }
+    window.addEventListener(marketSessionChanged, reset)
+    void callMarket<{ id: string }>('accountProfile').then(profile =>
+      callMarket<{ applications: CatalogApp[] }>('desktopCatalog', { accountId: profile.id })).then((data) => {
+      if (active && Array.isArray(data?.applications)) setCatalog(data.applications)
+    }).catch(() => { if (active) setCatalog([]) })
+    return () => { active = false; window.removeEventListener(marketSessionChanged, reset) }
+  }, [showConnection])
+
   const connect = () => {
+    setCatalog([])
+    setPreset(undefined)
     listScroll.current = list.current?.scrollTop ?? 0
     setShowConnection(true)
   }
@@ -186,10 +210,16 @@ export function DesktopMcpApps({ remote, agentName, onBack, onClose, t }: {
         </Button>
       </li>)}</ul>}
     </div>
-    {showConnection && <div className={css.capabilityBody}><BotCapabilityState title="添加自定义应用"
-      action={<Button variant="primary" onClick={() => { setDialog('add') }}>添加自定义 MCP 服务器</Button>}>
-      <p>暂时没有可直接连接的应用。你可以使用 MCP 服务器的 HTTPS 地址手动添加。</p>
-    </BotCapabilityState></div>}
+    {showConnection && <div className={css.capabilityBody}>
+      {catalog.map(app => <article className={css.progressCard} key={app.url}>
+        <h3 className={css.sectionTitle}>{app.name}</h3>
+        <p>{app.description}</p>
+        <Button variant="outline" onClick={() => { setPreset(app); setDialog('add') }}>{t('apps.configure')}</Button>
+      </article>)}
+      <BotCapabilityState title="添加自定义应用"
+        action={<Button variant="primary" onClick={() => { setPreset(undefined); setDialog('add') }}>添加自定义 MCP 服务器</Button>}>
+        {!catalog.length && <p>暂时没有可直接连接的应用。你可以使用 MCP 服务器的 HTTPS 地址手动添加。</p>}
+      </BotCapabilityState></div>}
     {selected && !dialog && <Modal open title={selected.name} closeLabel="关闭应用详情" closeButtonRef={detailCloseButton}
       onClose={() => { setSelectedId(undefined); setExistingId(undefined) }} className={css.connectModal ?? ''}>
       <div className={css.mcpForm}>
@@ -209,7 +239,7 @@ export function DesktopMcpApps({ remote, agentName, onBack, onClose, t }: {
         </div>
       </div>
     </Modal>}
-    {dialog && <DesktopMcpDialog remote={remote} application={dialog === 'add' ? undefined : dialog}
+    {dialog && <DesktopMcpDialog remote={remote} preset={preset} application={dialog === 'add' ? undefined : dialog}
       close={() => { setDialog(undefined) }} saved={(existing) => {
         setDialog(undefined)
         if (dialog === 'add') {
@@ -230,13 +260,14 @@ export function DesktopMcpApps({ remote, agentName, onBack, onClose, t }: {
   </section>
 }
 
-function DesktopMcpDialog({ remote, close, saved, application }: {
+function DesktopMcpDialog({ remote, close, saved, application, preset }: {
+  preset?: CatalogApp | undefined
   remote: DesktopMcpRemote
   close: () => void
   saved: (existing?: DesktopMcpApplicationView) => void
   application?: DesktopMcpApplicationView | undefined
 }) {
-  const [draft, setDraft] = useState({ name: '', description: '', url: '', auth: '' as DesktopMcpConnectRequest['auth'] | '', riskConfirmed: false })
+  const [draft, setDraft] = useState({ name: '', description: '', url: '', auth: '' as DesktopMcpConnectRequest['auth'] | '', ...preset, riskConfirmed: false })
   const [pending, setPending] = useState(false)
   const [feedback, setFeedback] = useState('')
   const request = useRef<AbortController>()

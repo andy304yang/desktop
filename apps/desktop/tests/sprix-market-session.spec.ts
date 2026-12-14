@@ -838,3 +838,66 @@ it('authorizes the desktop account separately and requires explicit replacement 
   await expect(client.request('agentApprove', { previewId, replace: 'yes' })).resolves.toEqual({ authorized: true })
   expect(fixture.legacyAgent).toHaveBeenCalledWith('finish', id, 'test')
 })
+
+it('returns only the SMS retry interval and rejects missing provider receipts', async () => {
+  fixture.userData = await mkdtemp(join(tmpdir(), 'sprix-sms-'))
+  const client = createMarketClient()
+  const fetch = vi.fn(async (url: URL) => {
+    expect(url.pathname).toBe('/api/auth/sms/send')
+    return Response.json({ resendAfter: 60, debugCode: '123456' })
+  })
+  vi.stubGlobal('fetch', fetch)
+  const phone = '13000000000'
+  await expect(client.request('sms', { phone })).resolves.toEqual({ resendAfter: 60 })
+  fetch.mockResolvedValueOnce(Response.json({}))
+  await expect(client.request('sms', { phone })).rejects.toThrow('未确认')
+})
+
+it('rechecks provider, price, identity and eligibility before server writes', async () => {
+  fixture.userData = await mkdtemp(join(tmpdir(), 'sprix-order-'))
+  await writeFile(join(fixture.userData, 'sprix-test-session.bin'), JSON.stringify({
+    accessToken: 'fixture', refreshToken: 'fixture-refresh', accessExpiresAt: new Date(Date.now() + 600_000).toISOString(),
+  }))
+  const accountId = '1000000001'
+  const id = '11111111-1111-4111-8111-111111111111'
+  const listingId = '22222222-2222-4222-8222-222222222222'
+  const plan = { code: 'A', amountCny: 5, points: 500 }
+  const options = { plans: [plan], paymentProviders: [{ provider: 'alipay', available: true }], testRechargeEnabled: false }
+  const order = { ...plan, planCode: plan.code, provider: 'ALIPAY_FACE_TO_FACE_V1', id, status: 'PENDING' }
+  const listing = { id: listingId, remaining: 1, rewardCny: 2, title: '测试', match: { status: 'UNAVAILABLE' } }
+  const writes: string[] = []
+  vi.stubGlobal('fetch', async (url: URL, init: RequestInit) => {
+    if (init.method === 'POST') writes.push(url.pathname)
+    switch (url.pathname) {
+      case '/api/auth/me': return Response.json({ id: accountId })
+      case '/api/wallet/recharge-orders/options': return Response.json(options)
+      case '/api/wallet/recharge-orders':
+        expect(JSON.parse(String(init.body))).toEqual({ planCode: 'A', paymentProvider: 'alipay' })
+        return Response.json(order)
+      case '/api/wallet/recharge-orders/' + id + '/refresh': return Response.json({ ...order, status: 'PAID' })
+      case '/api/wallet/recharge':
+        expect(JSON.parse(String(init.body))).toEqual({ points: 500 })
+        return Response.json({ points: 700 })
+      case '/api/task-market/listings/' + listingId: return Response.json(listing)
+      case '/api/task-market/claims': return Response.json({ id, listingId, status: 'WAITING' })
+      case '/api/task-market/claims/' + id + '/cancel': return Response.json({ id, status: 'CANCELLED' })
+      default: throw new Error(url.pathname)
+    }
+  })
+  const client = createMarketClient()
+  const purchase = { accountId, provider: 'alipay', planCode: 'A', amount: '5', points: '500', confirmed: 'yes' }
+  const task = { accountId, id: listingId, confirmed: 'yes', reward: '2', title: '测试' }
+  await expect(client.request('claim', task)).rejects.toThrow('变化')
+  await expect(client.request('createRecharge', { ...purchase, amount: '1' })).rejects.toThrow('变更')
+  await expect(client.request('createRecharge', { ...purchase, accountId: 'other' })).rejects.toThrow('变更')
+  await expect(client.request('testRecharge', purchase)).rejects.toThrow('不可用')
+  expect(writes).toEqual([])
+  await expect(client.request('createRecharge', purchase)).resolves.toEqual(order)
+  await expect(client.request('refreshRecharge', { accountId, id })).resolves.toMatchObject({ status: 'PAID' })
+  options.testRechargeEnabled = true
+  await expect(client.request('testRecharge', purchase)).resolves.toEqual({ points: 700 })
+  listing.match.status = 'ELIGIBLE'
+  await expect(client.request('claim', task)).resolves.toMatchObject({ status: 'WAITING' })
+  await expect(client.request('cancelClaim', { accountId, id, confirmed: 'yes' })).resolves.toMatchObject({ status: 'CANCELLED' })
+  expect(writes).toHaveLength(5)
+})

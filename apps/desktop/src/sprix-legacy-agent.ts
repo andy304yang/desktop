@@ -1,3 +1,4 @@
+import { app } from 'electron'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
@@ -7,6 +8,16 @@ import { promisify } from 'node:util'
 
 const python = promisify(execFile)
 export const sprixTestOrigin = 'https://a2a-test.shandian.work'
+
+// Keep the account bridge and the Host on the same copy of the server client.
+export function marketRuntime() {
+  const packaged = app.isPackaged
+  const directory = packaged ? join(process.resourcesPath, 'sprix-client')
+    : process.env.SPRIX_LEGACY_CLIENT_DIR || join(app.getAppPath(), '../../../server/client')
+  const interpreter = packaged ? join(process.resourcesPath, 'runtime/primary-runtime/dependencies/python',
+    process.platform === 'win32' ? 'python.exe' : 'bin/python3') : process.env.SPRIX_LEGACY_PYTHON || 'python3'
+  return { SPRIX_LEGACY_CLIENT_DIR: directory, SPRIX_ASSESSMENT_CLIENT_DIR: directory, SPRIX_LEGACY_PYTHON: interpreter }
+}
 
 const driver = `
 import json, sys
@@ -48,9 +59,9 @@ export async function legacyAgent(action: 'status' | 'begin' | 'finish' | 'parti
   const scoped = join(homedir(), '.sprix-test', 'desktop-' + createHash('sha256').update(accountId).digest('hex') + '.db')
   const state = action === 'begin' || action === 'finish' || existsSync(scoped)
     ? scoped : join(homedir(), '.sprix-test/codex-state.db')
-  const cwd = process.env.SPRIX_LEGACY_CLIENT_DIR || join(homedir(), 'Documents/ChatGPT/agent-new/sprix_ai_server-local-mcp/client')
+  const { SPRIX_LEGACY_CLIENT_DIR: cwd, SPRIX_LEGACY_PYTHON: interpreter } = marketRuntime()
   try {
-    const { stdout } = await python(process.env.SPRIX_LEGACY_PYTHON || '/opt/homebrew/bin/python3', ['-c', driver, action, ...(action === 'finish' ? args.slice(1) : args)], {
+    const { stdout } = await python(interpreter, ['-B', '-c', driver, action, ...(action === 'finish' ? args.slice(1) : args)], {
       cwd, timeout: 50_000, env: {
         ...process.env,
         SPRIX_BASE_URL: sprixTestOrigin,

@@ -6,6 +6,8 @@ description: "Desktop 在原生应用中运行 Harness 工作区。本参考文�
 
 [English](README.md) | 中文
 
+Sprix 桌面版使用测试站的短信登录、市场和支付接口。主进程在请求前核对登录账号，渠道密钥只保留在服务端。开发时从同级仓库的 `server/client` 或 `SPRIX_LEGACY_CLIENT_DIR` 加载 Python 客户端。打包时将桌面入口及依赖模块复制到 `sprix-client`，运行时使用内置解释器。
+
 ## 概述
 
 Desktop 在原生应用中运行 Harness 工作区。本参考文档说明应用行为、开发与集成；打包、Windows 签名和发布指南分别维护构建与发布操作。

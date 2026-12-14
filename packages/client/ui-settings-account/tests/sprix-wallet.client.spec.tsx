@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import { SprixRecharge } from '../src/client/SprixRecharge.tsx'
 import { sprixMarket, SprixWallet } from '../src/client/SprixWallet.tsx'
 import { SprixReceivingAccount } from '../src/client/SprixReceivingAccount.tsx'
 import { SprixJobEligibility } from '../src/client/SprixJobEligibility.tsx'
@@ -375,4 +376,24 @@ it('continues an unbound account after confirmed identity and the eligibility ag
   await screen.findByRole('textbox', { name: '支付宝账户' })
   expect(invoke).toHaveBeenLastCalledWith('openJobEligibility', { accountId, verificationId: 'identity-verification', agreed: 'yes' })
   expect(onBound).not.toHaveBeenCalled()
+})
+
+it('waits for the same paid order before refreshing wallet points', async () => {
+  const paid = vi.fn()
+  const plan = { code: 'P', amountCny: 10, points: 100 }
+  const call = vi.fn(async (action: string) => {
+    if (action === 'rechargeOptions') return { plans: [plan], paymentProviders: [{ provider: 'ALIPAY', name: '支付宝', available: true }] }
+    return { ...plan, id: 'order', status: action === 'refreshRecharge' ? 'PAID' : 'PENDING',
+      qrCodeImage: 'data:image/png;base64,AA==', expiresAt: new Date(Date.now() + 60000).toISOString() }
+  })
+  vi.stubGlobal('sprixTestMarket', { call })
+  render(<SprixRecharge market={sprixMarket()!} accountId="buyer" close={vi.fn()} paid={paid} t={t} />)
+  fireEvent.click(await screen.findByRole('button', { name: /¥10/ }))
+  expect(screen.queryByText(zh.sprixTestRecharge)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: zh.sprixOrder }))
+  await screen.findByRole('img', { name: zh.sprixScanPay })
+  expect(paid).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: zh.sprixCheckPayment }))
+  await waitFor(() => expect(paid).toHaveBeenCalledTimes(1))
+  expect(call.mock.calls.map(([name]) => name)).toEqual(['rechargeOptions', 'createRecharge', 'refreshRecharge'])
 })

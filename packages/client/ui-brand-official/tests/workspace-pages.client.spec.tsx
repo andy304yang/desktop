@@ -148,3 +148,78 @@ it('keeps the previous groups and current search if a rescan fails, then replace
   await waitFor(() => expect(screen.queryByText('release-check')).toBeNull())
   expect(screen.queryByRole('alert')).toBeNull()
 })
+
+it('uses server quota, deduplicates pages and requires confirmation for eligible claims', async () => {
+  const listing = { id: 'task', title: '撰写摘要', remaining: 1, rewardCny: 5, match: { status: 'ELIGIBLE' } }
+  const call = vi.fn(async (action: string, input?: Record<string, string>) => {
+    if (action === 'accountProfile') return { id: 'user' }
+    if (action === 'claim') return { title: listing.title, status: 'WAITING' }
+    if (action === 'claims') return { items: [{ ...listing, status: 'WAITING' }] }
+    if (action === 'cancelClaim') return { title: listing.title, status: 'CANCELLED' }
+    return { items: [listing, { ...listing, title: '已领完', id: 'closed', remaining: 0 }],
+      hasMore: input?.page === '1', points: 0, quota: { remaining: 1, dailyLimit: 3 } }
+  })
+  vi.stubGlobal('sprixTestMarket', { call })
+  render(<WorkspacePage page={workspacePages.find(page => page.id === 'sprix-market')!} t={t}/>)
+  const click = async (key: Parameters<TaskFlowTranslate>[0]) => fireEvent.click(await screen.findByRole('button', { name: zh[key] }))
+  await screen.findByText(zh['market.balance'] + ' · 0')
+  await click('market.next')
+  await waitFor(() => expect(screen.queryByText(zh['market.next'])).toBeNull())
+  expect(screen.getAllByText(listing.title)).toHaveLength(1)
+  await click('market.claim')
+  expect(call.mock.calls.some(([action]) => action === 'claim')).toBe(false)
+  await click('market.confirm')
+  await screen.findByText(listing.title + ' · ' + zh['market.wait'])
+  await click('market.claims')
+  await click('market.cancel')
+  await click('market.confirmCancel')
+  await screen.findByText(listing.title + ' · ' + zh['market.cancelled'])
+  expect(call).toHaveBeenCalledWith('claim', { accountId: 'user', id: 'task', reward: '5', title: listing.title, confirmed: 'yes' })
+})
+
+it('searches the current public directory and drops previous results', async () => {
+  const call = vi.fn(async (action: string, input?: Record<string, string>) => action === 'accountProfile'
+    ? { id: 'user' } : action === 'desktopCatalog'
+      ? { campaigns: [{ title: '设计周', description: '作品征集', keyword: '活动' }] }
+      : { items: [{ agentId: 'a', name: input?.keyword || '原服务', introduction: '按件制作' }] })
+  vi.stubGlobal('sprixTestMarket', { call })
+  const delegate = vi.fn()
+  render(<WorkspacePage page={workspacePages.find(page => page.id === 'sprix-discovery')!} t={t} onDelegate={delegate}/>)
+  await screen.findByText('原服务')
+  fireEvent.click(await screen.findByRole('button', { name: '查看活动服务' }))
+  await screen.findByRole('heading', { name: '活动' })
+  fireEvent.click(screen.getByRole('button', { name: '委托该 Agent' }))
+  expect(delegate).toHaveBeenCalledExactlyOnceWith('a')
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '  海报  ' } })
+  fireEvent.click(screen.getByRole('button', { name: zh['market.search'] }))
+  await screen.findByRole('heading', { name: '海报' })
+  expect(screen.queryByText('原服务')).toBeNull()
+})
+
+it('appends a directory page on scroll and ignores callbacks from an earlier search', async () => {
+  const visible: (() => void)[] = []
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(readonly callback: (rows: { isIntersecting: boolean }[]) => void) {}
+    observe() { visible.push(() => this.callback([{ isIntersecting: true }])) }
+    disconnect() {}
+  })
+  const call = vi.fn(async (action: string, input?: Record<string, string>) => {
+    if (action === 'accountProfile') return { id: 'user' }
+    if (action === 'desktopCatalog') return { campaigns: [] }
+    const name = (input?.keyword || '服务') + input?.page
+    return { items: [{ agentId: name, name }], hasMore: input?.page === '1' }
+  })
+  vi.stubGlobal('sprixTestMarket', { call })
+  render(<WorkspacePage page={workspacePages.find(page => page.id === 'sprix-discovery')!} t={t}/>)
+  await waitFor(() => expect(visible.length).toBeGreaterThan(0))
+  const first = visible[0]!
+  act(first)
+  await screen.findByText('服务2')
+  expect(screen.getByText('服务1')).toBeTruthy()
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '海报' } })
+  fireEvent.click(screen.getByRole('button', { name: zh['market.search'] }))
+  await screen.findByText('海报1')
+  act(first)
+  expect(screen.queryByText('服务2')).toBeNull()
+  expect(call.mock.calls.filter(([action]) => action === 'discover')).toHaveLength(3)
+})
