@@ -957,23 +957,23 @@ export function createMarketClient(onBrowserAccountChange: (accountId: string | 
       }
       case 'agentStatus': {
         const account = await authorized('/api/auth/me')
-        const status = await legacyAgent('status')
+        const status = await legacyAgent('status', account.id)
         return { authorized: status.authorized === true && status.userId === account.id }
       }
       case 'agentPreview': {
         const account = await authorized('/api/auth/me')
-        const current = await legacyAgent('status')
-        if (current.authorized) {
-          if (current.userId !== account.id) throw new Error('现有 MCP 授权属于另一个测试账号')
-          return { authorized: true }
-        }
-        const login = await legacyAgent('begin')
+        const current = await legacyAgent('status', account.id)
+        requireOriginalSession()
+        if (current.authorized && current.userId === account.id) return { authorized: true }
+        const login = await legacyAgent('begin', account.id)
+        requireOriginalSession()
         const url = new URL(login.loginUrl)
         if (url.origin !== sprixTestOrigin || !/^\/oauth\/connect\/device\/[A-Z0-9-]+$/.test(url.pathname)) {
           throw new Error('测试 Agent 授权地址无效')
         }
         const userCode = url.pathname.slice(url.pathname.lastIndexOf('/') + 1)
         const preview = await authorized('/api/auth/oauth/session', { userCode })
+        requireOriginalSession()
         const replacementRequired = Boolean(preview.replacementRequired || preview.accountSwitchRequired)
         const impacts = (preview.taskImpacts || []).map((impact: { message?: string }) => impact.message).filter(Boolean)
         const id = randomUUID()
@@ -1002,8 +1002,10 @@ export function createMarketClient(onBrowserAccountChange: (accountId: string | 
           return reopen
         }
         if (!approval.approved) throw new Error('测试站尚未批准 Agent 授权')
-        await legacyAgent('finish', pending.loginId)
-        const status = await legacyAgent('status')
+        requireOriginalSession()
+        await legacyAgent('finish', account.id, pending.loginId)
+        const status = await legacyAgent('status', account.id)
+        requireOriginalSession()
         if (!status.authorized || status.userId !== account.id) throw new Error('Agent 授权尚未生效，请重试')
         if (pendingAgent === pending) pendingAgent = undefined
         return { authorized: true }

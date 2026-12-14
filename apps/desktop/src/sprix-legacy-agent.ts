@@ -1,4 +1,6 @@
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -40,15 +42,21 @@ print(json.dumps(r, ensure_ascii=False))
 `
 
 export async function legacyAgent(action: 'status' | 'begin' | 'finish' | 'participation' | 'runtime', ...args: string[]) {
+  const [accountId] = args
+  if (!accountId) throw new Error('请先登录桌面测试账号。')
+  // Preserve existing CLI credentials. A new desktop grant gets a separate store per account.
+  const scoped = join(homedir(), '.sprix-test', 'desktop-' + createHash('sha256').update(accountId).digest('hex') + '.db')
+  const state = action === 'begin' || action === 'finish' || existsSync(scoped)
+    ? scoped : join(homedir(), '.sprix-test/codex-state.db')
   const cwd = process.env.SPRIX_LEGACY_CLIENT_DIR || join(homedir(), 'Documents/ChatGPT/agent-new/sprix_ai_server-local-mcp/client')
   try {
-    const { stdout } = await python(process.env.SPRIX_LEGACY_PYTHON || '/opt/homebrew/bin/python3', ['-c', driver, action, ...args], {
+    const { stdout } = await python(process.env.SPRIX_LEGACY_PYTHON || '/opt/homebrew/bin/python3', ['-c', driver, action, ...(action === 'finish' ? args.slice(1) : args)], {
       cwd, timeout: 50_000, env: {
         ...process.env,
         SPRIX_BASE_URL: sprixTestOrigin,
         SPRIX_BROWSER_ORIGIN: '',
         SPRIX_AGENT_TYPE: 'CODEX',
-        SPRIX_STATE_DB: join(homedir(), '.sprix-test/codex-state.db'),
+        SPRIX_STATE_DB: state,
       },
     })
     return JSON.parse(stdout)

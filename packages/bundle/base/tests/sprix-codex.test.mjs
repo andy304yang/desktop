@@ -63,7 +63,13 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     switch (name) {
       case 'sprix_auth_status':
         if (scenario === 'disconnected') return result(id, { authorized: false });
+        if (scenario === 'low-balance') return result(id, { authorized: true, user: { id: 'local-fixture-account', points: 2 },
+          agent: { id: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' } });
         return result(id, { authorized: true, user: { id: 'local-fixture-account' } });
+      case 'sprix_resolve_executor_by_id':
+        return result(id, { agentId: scenario === 'other-agent' ? 'other' : args.agent_id, eligible: true });
+      case 'sprix_prepare_task_confirmation':
+        return result(id, { id: publication.id, status: 'PENDING', quotedPoints: 12 });
       case 'sprix_get_participation':
         if (scenario === 'receiving-closed') return result(id, { jobEligibilityStatus: 'OPEN', acceptingEnabled: false });
         return result(id, { jobEligibilityStatus: scenario === 'eligibility' && !fs.existsSync(reportPath) ? 'NOT_OPEN' : 'OPEN' });
@@ -71,6 +77,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
         if (args.confirmation_id !== 'draft-fixture') throw new Error('wrong draft');
         return result(id, { id: scenario === 'draft-wrong-receipt' ? 'different-draft' : 'draft-fixture', status: 'CANCELLED' });
       case 'sprix_list_task_confirmations':
+        if (scenario === 'expired-read') return result(id, [{ id: publication.id, status: 'EXPIRED' }]);
         if (scenario.startsWith('draft-revision-')) {
           return result(id, [{ id: 'draft-fixture', status: 'PENDING', title: '原委托',
             description: '提交两段正文。', quotedPoints: 100 }]);
@@ -576,6 +583,21 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
       }
     })
 
+    await suite.test('single client guides, blocks self assignment and clears only verified expired quotes', async () => {
+      const ask = text => completion([message(text)], 'single-client')
+      await reset('low-balance')
+      assert.match(await ask('怎么发单？'), /确认发布.*开启接单/s)
+      assert.deepEqual(names(await tools()), [])
+      assert.match(await ask('发单：@aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee 欢迎语'), /不能指定当前/)
+      assert.deepEqual(names(await tools()), ['sprix_auth_status'])
+      assert.match(await ask('发单：欢迎语'), /可用 2 测试积分，还差 10/)
+      assert.equal(names(await tools()).includes('sprix_confirm_task_confirmation'), false)
+      await reset('expired-read')
+      assert.match(await ask('查看待确认报价'), /报价已过期/)
+      assert.match(await ask('确认发布'), /没有待确认报价/)
+      assert.equal(names(await tools()).includes('sprix_confirm_task_confirmation'), false)
+    })
+
     await suite.test('a lost publish response recovers the group without resubmitting and keeps the original workspace', async () => {
       const confirmationId = '10000000-0000-4000-8000-000000000011'
       const key = value => createHash('sha256').update(JSON.stringify(['local-fixture-account', value])).digest('hex')
@@ -878,7 +900,7 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
       const key = createHash('sha256').update(JSON.stringify(['local-fixture-account', sessionId])).digest('hex')
       const directory = join(root, 'sprix-market-drafts')
       const path = join(directory, key + '.json')
-      const revise = [message('请委托其他 Bot 执行：提交三段带标题的正文。')]
+      const revise = [message('发单：提交三段带标题的正文。')]
       await mkdir(directory, { recursive: true })
       await writeFile(path, JSON.stringify({ id: 'draft-fixture', description: '提交两段正文。' }))
       try {
@@ -1045,7 +1067,7 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
 
     await suite.test('a yielded listener resumes on the same MCP connection until a terminal reply', async () => {
       await reset('yield')
-      const iterator = stream([message('帮我开启自动接单')])
+      const iterator = stream([message('开启接单')])
       assert.equal((await iterator.next()).value.type, 'block-start')
       assert.match((await iterator.next()).value.text, /正在等待匹配/)
       const rest = await Array.fromAsync(iterator)
@@ -1271,7 +1293,7 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
         workspaceId = 'now-displayed-workspace'
         const chunks = await Array.fromAsync(stream([message('提交交付：真实结果')], 'receiving-source-chat'))
         const updates = chunks.filter(item => item.type === 'text-delta').map(item => item.text)
-        assert.match(updates[0], /交付回执：COMPLETED/)
+        assert.match(updates[0], /交付回执：COMPLETED.*本单已完成。正在等待下一单/s)
         assert.match(updates[1], /SPX-T-NEXT/)
         const next = JSON.parse(await readFile(join(root, 'sprix-market-claims', nextKey + '.json'), 'utf8'))
         assert.equal(next.sessionId, 'receiving-source-chat')
@@ -1511,11 +1533,24 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
       assert.deepEqual(names(calls), ['sprix_enable_accepting', 'sprix_wait_for_auto_task'])
     })
 
+    await suite.test('directed quotes require a verified executor and never publish on prepare', async () => {
+      const target = '10000000-0000-4000-8000-000000000097'
+      const command = [message('发单：@' + target + ' 写三行欢迎词')]
+      await reset('other-agent')
+      assert.match(await completion(command, 'no-fallback'), /已停止发单/)
+      assert.ok(!names(await tools()).includes('sprix_prepare_task_confirmation'))
+      await reset('direct-quote')
+      assert.match(await completion(command, 'direct-quote'), new RegExp(target))
+      const calls = await tools()
+      assert.deepEqual(calls.at(-1).params.arguments, { delivery_format: 'TEXT', description: '写三行欢迎词', executor_agent_id: target })
+      assert.ok(!names(calls).includes('sprix_confirm_task_confirmation'))
+    })
+
     await suite.test('a disconnected desktop gives the reconnect instruction for each market entry point', async () => {
       await reset('disconnected')
       const before = probes
       for (const command of ['开启自动接单', '确认发布', '提交交付：结果', '查看测试订单 SPX-G-LOCAL']) {
-        assert.match(await completion([message(command)], 'disconnected-chat'), /我的 Agent → 连接外部 Agent/)
+        assert.match(await completion([message(command)], 'disconnected-chat'), /连接市场/)
       }
       assert.equal(probes, before)
       assert.deepEqual(names(await tools()), Array(4).fill('sprix_auth_status'))

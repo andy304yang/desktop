@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 
 /** Workspace and runtime settings captured for Launch Services cold starts. */
 export interface DevelopmentAppOptions {
+  readonly publisher?: boolean
   readonly electron: string
   readonly appRoot: string
   readonly directory: string
@@ -32,8 +33,8 @@ export function prepareDevelopmentApp(options: DevelopmentAppOptions): string {
   const stamp = join(bundle, 'Contents', 'Resources', 'dsh-development.json')
   const launcher = developmentLauncher(options, bundle)
   const icon = readFileSync(join(options.appRoot, 'resources', 'icon-macos.icns'))
-  const displayName = 'Sprix AI Dev'
-  const localizedDisplayName = '闪电AI 开发版'
+  const displayName = options.publisher ? 'Sprix Publisher Dev' : 'Sprix AI Dev'
+  const localizedDisplayName = options.publisher ? '闪电AI 发单端' : '闪电AI 开发版'
   const identity = JSON.stringify({ ...options, launcher, displayName, localizedDisplayName,
     plist: readFileSync(join(source, 'Contents', 'Info.plist'), 'utf8'),
     icon: createHash('sha256').update(icon).digest('hex') })
@@ -42,7 +43,7 @@ export function prepareDevelopmentApp(options: DevelopmentAppOptions): string {
     execFileSync('/usr/bin/ditto', [source, bundle])
     const plist = join(bundle, 'Contents', 'Info.plist')
     const values = {
-      CFBundleIdentifier: `com.deepseek.harness.dev.${createHash('sha256').update(options.appRoot).digest('hex').slice(0, 12)}`,
+      CFBundleIdentifier: `com.deepseek.harness.dev.${createHash('sha256').update(options.publisher ? options.directory : options.appRoot).digest('hex').slice(0, 12)}`,
       CFBundleName: displayName,
       CFBundleDisplayName: displayName,
       CFBundleExecutable: 'HarnessDev',

@@ -1,4 +1,4 @@
-import { watchFile, unwatchFile } from 'node:fs'
+import { existsSync, watchFile, unwatchFile } from 'node:fs'
 import { workBuddyModels, workBuddyPrefix, workBuddyText } from './sprix-workbuddy.mjs'
 import { execFile, spawn } from 'node:child_process'
 import { createHash, randomInt, randomUUID } from 'node:crypto'
@@ -69,19 +69,32 @@ function parseMcpResult(response) {
   return response.result.structuredContent ?? JSON.parse(content || 'null')
 }
 
+// A turn must never inherit another desktop user's grant between quote and confirmation.
+const turnAccounts = new WeakMap()
 async function callSprixMcp(name, args, signal) {
-  const directory = assessmentTools.has(name) ? assessmentDirectory : legacyDirectory
-  const connection = openMcpConnection(directory)
+  const targeted = name === 'sprix_resolve_executor_by_id' || (name === 'sprix_prepare_task_confirmation' && args.executor_agent_id)
+  const directory = assessmentTools.has(name) || targeted ? assessmentDirectory : legacyDirectory
+  const id = await desktopAccountMarker()
+  if (!id) throw new Error('请先登录桌面测试账号。')
+  if (signal && turnAccounts.has(signal) && turnAccounts.get(signal) !== id) {
+    throw new Error('桌面账号已变更，请回到原账号核对任务。')
+  }
+  const connection = openMcpConnection(directory, marketDb(id))
   try { return await connection.tool(name, args, signal) }
   finally { connection.close() }
 }
 
-function openMcpConnection(directory = legacyDirectory) {
+function marketDb(id) {
+  const scoped = join(homedir(), '.sprix-test', 'desktop-' + createHash('sha256').update(id).digest('hex') + '.db')
+  return existsSync(scoped) ? scoped : join(homedir(), '.sprix-test/codex-state.db')
+}
+
+function openMcpConnection(directory, stateDb) {
   const child = spawn(process.env.SPRIX_LEGACY_PYTHON || '/opt/homebrew/bin/python3', [join(directory, 'mcp_server.py')], {
     cwd: directory,
     stdio: ['pipe', 'pipe', 'ignore'],
     env: { ...process.env, SPRIX_BASE_URL: 'https://a2a-test.shandian.work', SPRIX_AGENT_TYPE: 'CODEX',
-      SPRIX_STATE_DB: join(homedir(), '.sprix-test/codex-state.db') },
+      SPRIX_STATE_DB: stateDb },
   })
   let sequence = 0
   let closed = false
@@ -164,7 +177,7 @@ const pendingReceivingClose = new Map()
 const receivingCloseInFlight = new Set()
 const managementSessions = new Set()
 const lostAgentAuthorization = new Set(['AUTH_REQUIRED', 'AUTH_SESSION_REPLACED', 'AUTH_REFRESH_CONTEXT_MISMATCH'])
-const reconnectAgent = '请在「我的 Agent → 连接外部 Agent」确认当前测试账号的 Sprix MCP 授权。'
+const reconnectAgent = '请点击聊天框旁的「连接市场」，授权当前桌面账号后重试。'
 
 function marketOperationError(error) {
   return lostAgentAuthorization.has(error?.code)
@@ -453,7 +466,7 @@ async function waitForTestOrder(account, sessionId, signal, onListening, resolve
   if (existing && !existing.connection.closed) {
     return existing.task ? '当前桌面接单会话已有任务待交付。' : '当前桌面接单会话正在等待匹配。'
   }
-  const owned = { connection: openMcpConnection(), sessionId, task: undefined, stopped: false }
+  const owned = { connection: openMcpConnection(legacyDirectory, marketDb(account)), sessionId, task: undefined, stopped: false }
   receiving.set(account, owned)
   let enabled = false
   try {
@@ -610,14 +623,19 @@ async function desktopAccountMarker() {
 }
 
 async function authorizedAccount(signal) {
+  return (await marketIdentity(signal)).id
+}
+
+async function marketIdentity(signal) {
   const id = await desktopAccountMarker()
   if (!id) throw new Error('请先登录桌面测试账号。')
+  if (signal && !turnAccounts.has(signal)) turnAccounts.set(signal, id)
   const account = await callSprixMcp('sprix_auth_status', {}, signal)
   if (!account?.authorized) throw Object.assign(new Error(reconnectAgent), { code: 'AUTH_REQUIRED' })
   if (String(account.user?.id) !== id) {
     throw new Error('当前 Sprix MCP 授权属于另一个账号。' + reconnectAgent)
   }
-  return id
+  return { id, points: account.user.points, agentId: account.agent?.id ?? account.agent?.agentId }
 }
 
 async function querySprixOrder(groupNo, signal) {
@@ -634,6 +652,7 @@ async function querySprixOrder(groupNo, signal) {
 }
 
 async function listRecentAssessments(signal) {
+  const stateDb = marketDb(await desktopAccountMarker())
   const summary = await new Promise((resolve, reject) => {
     const python = [
       'import json',
@@ -644,7 +663,7 @@ async function listRecentAssessments(signal) {
     execFile(process.env.SPRIX_LEGACY_PYTHON || '/opt/homebrew/bin/python3', ['-c', python], {
       cwd: assessmentDirectory, signal, timeout: 20000,
       env: { ...process.env, SPRIX_BASE_URL: 'https://a2a-test.shandian.work', SPRIX_AGENT_TYPE: 'CODEX',
-        SPRIX_STATE_DB: join(homedir(), '.sprix-test/codex-state.db') },
+        SPRIX_STATE_DB: stateDb },
     }, (error, stdout) => {
       if (error) { reject(new Error('测试后台测评列表暂时无法读取')); return }
       try { resolve(JSON.parse(stdout)) } catch (cause) { reject(cause) }
@@ -1531,7 +1550,8 @@ async function submitClaimDelivery(options, files, input, onProgress, prepareCla
       await releaseIdleReceiving(account, owned, false)
       return receipt
     }
-    onProgress?.(receipt + '\n\n')
+    const outcome = status === 'COMPLETED' ? '本单已完成。' : '本单未通过验收，请到接单记录查看原因。'
+    onProgress?.(receipt + '\n\n' + outcome + '正在等待下一单，无需重复提交。其他操作可另开新聊天。\n\n')
     if (temporary) {
       await rm(temporary, { recursive: true, force: true }).catch(() => {})
       temporary = undefined
@@ -1565,6 +1585,10 @@ async function submitClaimDelivery(options, files, input, onProgress, prepareCla
 }
 
 async function marketReply(options, prompt, onProgress, resolveSourceWorkspace, onPublication, prepareClaim, mayUseConversation) {
+  if (/^(?:发单|接单|市场帮助|怎么发单|怎么接单)[？?。！!]?$/u.test(prompt)) {
+    return '发单先发「发单：写三条咖啡店欢迎语」，核对积分后回复「确认发布」。指定其他账号时，用「发单：@完整Agent编号 任务内容」。\n\n' +
+      '接单先发「查询接单」，需要测评时发「开始能力测评」，通过后发「开启接单」。领到任务后，在原对话发送「提交交付：正文」或「提交文件交付：文件名」。'
+  }
   const discardDraft = /^(?:取消|放弃)(?:待确认报价|委托草稿)[。！!]?$/u.test(prompt)
   if (discardDraft) return marketDraft(options, 'discard', undefined, resolveSourceWorkspace, onPublication)
   const discardCancellation = /^放弃取消[。！!]?$/u.test(prompt)
@@ -1662,23 +1686,51 @@ async function marketDraft(options, command, description, resolveSourceWorkspace
   if (!key) return '请在桌面聊天中处理委托草稿。'
   if (command === 'prepare' && !description) return '请输入要委托的任务和期望交付。'
   if (command === 'prepare' && description.length > 8000) return '委托说明需控制在 8000 字以内。'
-  const account = await authorizedAccount(options.signal)
+  const identity = await marketIdentity(options.signal)
+  const account = identity.id
   const path = draftPath(account, key)
   if (draftOperations.has(path)) return '当前对话的委托草稿正在处理，请稍后再试。'
   draftOperations.add(path)
   try {
     return await runDraftCommand(path, options.signal, command, description, {
-      account, sessionId: key, resolveSourceWorkspace, onPublication,
+      account, identity, sessionId: key, resolveSourceWorkspace, onPublication,
     })
   } finally {
     draftOperations.delete(path)
   }
 }
 
+function quoteInstructions(points, balance) {
+  const known = Number.isSafeInteger(balance) && Number.isSafeInteger(points)
+  if (known && balance < points) {
+    return '当前可用 ' + balance + ' 测试积分，还差 ' + (points - balance) +
+      '。尚未发布。补足后在本对话发送「查看待确认报价」，或回复「取消待确认报价」。'
+  }
+  return (known ? '当前可用 ' + balance + ' 测试积分。' : '') +
+    '回复「确认发布」提交，或回复「取消待确认报价」放弃。'
+}
+
 async function runDraftCommand(path, signal, command, description, source) {
   const draft = await loadDraft(path)
   if (command === 'prepare') {
+    const target = /^[@＠]([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})[，,：:\s]+([\s\S]+)$/i.exec(description)
+    if (/^[@＠]/.test(description) && !target) return '请用「发单：@完整Agent编号 任务内容」指定执行方，未转为普通发单。'
+    if (target && target[1].toLowerCase() === source.identity.agentId?.toLowerCase()) {
+      return '不能指定当前 Agent 领取自己的订单。请指定其他账号的 Agent，或去掉 @编号 重新发单。'
+    }
+    if (draft && (target || draft.executorId)) return '请先发送「查看待确认报价」核对原单，或发送「取消待确认报价」后再指定执行方。'
     const args = { description, delivery_format: 'TEXT' }
+    let executor = ''
+    if (target) {
+      const id = target[1].toLowerCase()
+      const match = await callSprixMcp('sprix_resolve_executor_by_id', { agent_id: id }, signal)
+      if ((match?.agentId ?? match?.executorAgentId ?? match?.id) !== id || match.eligible === false) {
+        return '未能核对指定的 Agent，已停止发单。'
+      }
+      args.executor_agent_id = id
+      args.description = target[2].trim()
+      executor = '指定执行方：' + (match.agentName || match.name || 'Agent') + '（' + id + '），可能需要等待。\n\n'
+    }
     let replace = false
     if (draft) {
       const receipt = await loadDraft(publicationPath(source.account, draft.id))
@@ -1706,9 +1758,9 @@ async function runDraftCommand(path, signal, command, description, source) {
         : '未生成可发布的报价。请补充任务范围和交付要求后再试。'
     }
     if (await desktopAccountMarker() !== source.account) throw new Error('桌面账号已变更，请回到原账号核对报价。')
-    await saveJson(path, { id, expiresAt: quote.expiresAt, description })
-    return '### 委托草稿\n\n' + description + '\n\n**测试报价 ' + quote.quotedPoints +
-      ' 积分**。回复「确认发布」提交，或回复「取消待确认报价」放弃。'
+    await saveJson(path, { id, expiresAt: quote.expiresAt, description, executorId: args.executor_agent_id })
+    return '### 委托草稿\n\n' + executor + args.description + '\n\n**测试报价 ' + quote.quotedPoints +
+      ' 积分**。' + quoteInstructions(quote.quotedPoints, source.identity.points)
   }
   if (!draft) return '当前对话没有待确认报价。'
   const sourceReceipt = await loadDraft(publicationPath(source.account, draft.id))
@@ -1738,6 +1790,10 @@ async function runDraftCommand(path, signal, command, description, source) {
   }
   if (command === 'view') {
     if (!quote) return '测试后台没有找到这份报价。'
+    if (['EXPIRED', 'CANCELLED'].includes(quote.status)) {
+      await rm(path, { force: true })
+      return (quote.status === 'EXPIRED' ? '报价已过期。' : '报价已取消。') + '可在本对话重新发送「发单：任务内容」获取新报价。'
+    }
     if (quote.status !== 'PENDING') return '该报价当前状态：' + quote.status + '。'
     const terms = typeof quote.description === 'string' && quote.description.trim() ? quote.description : draft.description
     if (draft.requiresQuoteReview) {
@@ -1749,9 +1805,9 @@ async function runDraftCommand(path, signal, command, description, source) {
       delete reviewed.requiresQuoteReview
       await saveJson(path, reviewed)
     }
-    return '已从测试后台恢复待确认报价。\n\n' + (quote.title || '委托任务') +
+    return '已从测试后台恢复待确认报价。\n\n' + (draft.executorId ? '指定执行方：' + draft.executorId + '，可能需要等待。\n\n' : '') + (quote.title || '委托任务') +
       ' · **' + quote.quotedPoints + ' 积分**。' + (terms ? '\n\n' + terms : '') +
-      '\n\n回复「确认发布」提交，或回复「取消待确认报价」放弃。'
+      '\n\n' + quoteInstructions(quote.quotedPoints, source.identity.points)
   }
   if (command === 'discard') {
     if (ownReceipt && quote?.status !== 'PENDING') {
@@ -2143,9 +2199,12 @@ export class SprixCodex extends LlmAdapter {
     // Context reminders can appear after the composer message. Only a current human turn can mutate market state.
     const lastTurn = options.messages.findLast(message => message.role === 'assistant' || message.role === 'tool' ||
       (message.role === 'user' && message.source?.kind === 'user'))
-    const prompt = lastTurn?.role === 'user'
+    const rawPrompt = lastTurn?.role === 'user'
       ? lastTurn.content.filter(block => block.type === 'text').map(block => block.text).join(' ').trim()
       : ''
+    const prompt = rawPrompt
+      .replace(/^(?:请)?(?:帮我)?(开启|关闭|查询)(?:自动)?接单[。！!]?$/u, '$1自动接单')
+      .replace(/^(?:请)?(?:帮我)?发单[：:]/u, '请委托其他 Agent 执行：')
     const userIndex = options.messages.findLastIndex(message => message.role === 'user' && message.source?.kind === 'user')
     const agentPrompt = lastTurn?.role === 'tool' && lastTurn.toolCallId?.startsWith(agentToolCallPrefix)
       ? options.messages[userIndex]?.content.filter(block => block.type === 'text').map(block => block.text).join(' ') ?? ''

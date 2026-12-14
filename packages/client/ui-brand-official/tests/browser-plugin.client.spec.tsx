@@ -143,6 +143,24 @@ describe('official browser-brand plugin', () => {
     expect(view.queryByRole('status')).toBeNull()
   })
 
+  it('previews the market grant before approving and leaves the draft intact', async () => {
+    const call = vi.fn(async (action: string) => {
+      if (action === 'agentPreview') return { previewId: 'grant', replacementRequired: true, nickname: '测试用户' }
+      if (action === 'agentApprove') return { authorized: true }
+      return {}
+    })
+    vi.stubGlobal('sprixTestMarket', { call })
+    const view = shortcuts('草稿')
+    fireEvent.click(view.getByRole('button', { name: '连接市场' }))
+    const approve = await view.findByRole('button', { name: '替换并授权' })
+    expect(call.mock.calls.some(([action]) => action === 'agentApprove')).toBe(false)
+    fireEvent.click(approve)
+    await view.findByText('市场已连接')
+    expect(call).toHaveBeenCalledWith('agentApprove', { previewId: 'grant', replace: 'yes' })
+    expect(view.inputActions.setDraft).not.toHaveBeenCalled()
+    expect(view.inputActions.submit).not.toHaveBeenCalled()
+  })
+
   it('queries an unverified receiving state and asks before replacing an existing draft', () => {
     const view = shortcuts('仍在编辑的草稿', ['attachment'])
     fireEvent.click(view.getByRole('button', { name: '查询接单状态' }))

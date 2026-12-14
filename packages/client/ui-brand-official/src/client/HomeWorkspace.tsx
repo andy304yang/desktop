@@ -6,7 +6,7 @@ import {
   IconListPenOutlineRegular, IconSendOutlineRegular, IconSparkleRegular, Modal, Tag,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import css from './HomeWorkspace.module.css'
-import { marketSessionChanged } from './MarketBridge.ts'
+import { callMarket, marketError, marketSessionChanged } from './MarketBridge.ts'
 import type { TaskFlowTranslate } from './locales.ts'
 
 type TestMarketApi = { call<T>(action: string): Promise<T> }
@@ -126,6 +126,56 @@ function useParticipation(): ReceivingState {
 
 const delegationPrefix = '请委托其他 Bot 执行：'
 
+interface MarketGrant {
+  authorized: boolean
+  previewId?: string
+  nickname?: string
+  replacementRequired?: boolean
+  impacts?: string[]
+  message?: string
+}
+
+function ConnectMarket() {
+  const [grant, setGrant] = useState<MarketGrant>()
+  const [busy, setBusy] = useState(false)
+  async function connect(preview?: MarketGrant) {
+    if (busy) return
+    setBusy(true)
+    try {
+      const next = preview?.previewId
+        ? await callMarket<MarketGrant>('agentApprove', {
+          previewId: preview.previewId, replace: preview.replacementRequired ? 'yes' : 'no',
+        })
+        : await callMarket<MarketGrant>('agentPreview')
+      setGrant(next)
+      if (next.authorized) window.dispatchEvent(new Event(participationEvent))
+    } catch (error) {
+      setGrant({ authorized: false, message: marketError(error) })
+    } finally {
+      setBusy(false)
+    }
+  }
+  const dismiss = () => { if (!busy) setGrant(undefined) }
+  return <>
+    <Button variant="outline" size="sm" disabled={busy} onClick={() => void connect()}>
+      {busy ? '连接中…' : '连接市场'}
+    </Button>
+    {grant && <Modal open title={grant.authorized ? '市场已连接' : '连接测试市场'} closeLabel="关闭授权提示" onClose={dismiss}
+      description={grant.authorized ? '可以在聊天中发送「开启接单」或「发单：任务内容」。发单需确认报价后才会发布。'
+        : grant.message || [
+          '授权本机 Codex Agent 使用「' + (grant.nickname || '当前账号') + '」在测试市场发单和接单。',
+          grant.replacementRequired && '继续将替换已有 Agent 绑定。',
+          ...(grant.impacts || []),
+        ].filter(Boolean).join(' ')}
+      footer={<div className={css.draftActions}>
+        <Button variant="outline" disabled={busy} onClick={dismiss}>{grant.authorized ? '知道了' : '取消'}</Button>
+        {!grant.authorized && <Button variant="primary" disabled={busy} onClick={() => void connect(grant)}>
+          {busy ? '处理中…' : !grant.previewId ? '重试' : grant.replacementRequired ? '替换并授权' : '确认授权'}
+        </Button>}
+      </div>} />}
+  </>
+}
+
 function WorkspaceActions({ inputActions, useInput, compact, t }:
 Pick<PropsRuntime<'conversation.hero.actions'>, 'inputActions' | 'useInput'> & { compact: boolean; t: TaskFlowTranslate }) {
   const participation = useParticipation()
@@ -160,6 +210,7 @@ Pick<PropsRuntime<'conversation.hero.actions'>, 'inputActions' | 'useInput'> & {
   return <>
     <div className={compact ? css.quickActions : css.heroActions} data-sprix-hero-actions={!compact || undefined}
       role="group" aria-label="对话快捷操作">
+      {productDesktop() && enabled === undefined && <ConnectMarket />}
       <Button variant={compact || desktopRows ? 'ghost' : 'outline'} size="sm" disabled={blocked}
         aria-label={t('delegation.action')} title={t('delegation.hint')} icon={<IconSendOutlineRegular />} onClick={prefillDelegation}>
         <span>{t('delegation.action')}</span>

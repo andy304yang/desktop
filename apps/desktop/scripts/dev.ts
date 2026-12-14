@@ -15,7 +15,8 @@ import { preparePrimaryRuntime } from './prepare-primary-runtime.ts'
 const APP_ROOT = resolve(import.meta.dirname, '..')
 const REPOSITORY_ROOT = resolve(APP_ROOT, '..', '..')
 const BUILD_ROOT = join(APP_ROOT, '.desktop-build')
-const DEVELOPMENT_ROOT = join(BUILD_ROOT, 'development')
+const publisher = process.env.SPRIX_DESKTOP_ROLE === 'publisher'
+const DEVELOPMENT_ROOT = join(BUILD_ROOT, publisher ? 'development-publisher' : 'development')
 
 interface PackageManifest {
   readonly version?: string
@@ -60,14 +61,15 @@ async function launchElectron(): Promise<void> {
   const require = createRequire(import.meta.url)
   const electron: unknown = require('electron')
   if (typeof electron !== 'string') throw new Error('desktop development: electron executable is unavailable')
-  const mainPort = debugPort('DSH_DESKTOP_MAIN_INSPECT_PORT', 9229)
-  const rendererPort = debugPort('DSH_DESKTOP_RENDERER_DEBUG_PORT', 9222)
-  const hostPort = debugPort('DSH_DESKTOP_HOST_INSPECT_PORT', 9230)
-  const home = resolve(process.env.DSH_HOME ?? join(DEVELOPMENT_ROOT, 'home'))
-  const userData = resolve(process.env.DSH_DESKTOP_USER_DATA_DIR ?? join(DEVELOPMENT_ROOT, 'electron-user-data'))
+  const mainPort = debugPort('DSH_DESKTOP_MAIN_INSPECT_PORT', publisher ? 9329 : 9229)
+  const rendererPort = debugPort('DSH_DESKTOP_RENDERER_DEBUG_PORT', publisher ? 9322 : 9222)
+  const hostPort = debugPort('DSH_DESKTOP_HOST_INSPECT_PORT', publisher ? 9330 : 9230)
+  const home = resolve((publisher ? undefined : process.env.DSH_HOME) ?? join(DEVELOPMENT_ROOT, 'home'))
+  const userData = resolve((publisher ? undefined : process.env.DSH_DESKTOP_USER_DATA_DIR) ?? join(DEVELOPMENT_ROOT, 'electron-user-data'))
   const primaryRuntimeDir = process.env.DSH_DESKTOP_PRIMARY_RUNTIME_DIR ?? developmentRuntimeDirectory()
   const environment: NodeJS.ProcessEnv = {
     ...process.env,
+    ...(publisher ? { DSH_DESKTOP_DSH_DIR: join(DEVELOPMENT_ROOT, 'project') } : {}),
     DSH_HOME: home,
     DSH_DESKTOP_PRIMARY_RUNTIME_DIR: primaryRuntimeDir,
     DSH_DESKTOP_HOST_INSPECT_PORT: String(hostPort),
@@ -78,7 +80,8 @@ async function launchElectron(): Promise<void> {
   console.log(`desktop development: userData=${userData}`)
   console.log(`desktop development: inspectors main=${String(mainPort)}, renderer=${String(rendererPort)}, host=${String(hostPort)}`)
   if (process.platform === 'darwin') {
-    const executable = prepareDevelopmentApp({ electron, appRoot: APP_ROOT, directory: DEVELOPMENT_ROOT, home, userData, primaryRuntimeDir,
+    const executable = prepareDevelopmentApp({
+      publisher, electron, appRoot: APP_ROOT, directory: DEVELOPMENT_ROOT, home, userData, primaryRuntimeDir,
       mainPort, rendererPort, hostPort, openDevtools: environment.DSH_DESKTOP_OPEN_DEVTOOLS! })
     await run(executable, [], APP_ROOT, environment)
     return

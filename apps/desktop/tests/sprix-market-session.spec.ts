@@ -83,7 +83,7 @@ it('reads only the evaluation still attached to the verified account and linked 
   expect(getEvaluation).toHaveBeenCalledTimes(2)
 })
 
-it.each(['identity', 'refresh'] as const)('clears desktop credentials on a confirmed %s rejection only', async rejectedCheck => {
+it.each(['identity', 'refresh'] as const)('clears desktop credentials on a confirmed %s rejection only', async (rejectedCheck) => {
   fixture.userData = await mkdtemp(join(tmpdir(), 'sprix-session-fixture-'))
   const credentials = join(fixture.userData, 'sprix-test-session.bin')
   const accountMarker = join(fixture.userData, 'sprix-test-chat-account')
@@ -807,4 +807,34 @@ it('resumes only the current chat eligibility request and never overrides a canc
   await rm(path + '.' + id + '.result')
   await expect(client.request('resumeChatEligibility', { sessionId, id })).resolves.toBe(true)
   expect(await readFile(path + '.' + id + '.result', 'utf8')).toBe('opened')
+})
+
+it('authorizes the desktop account separately and requires explicit replacement consent', async () => {
+  fixture.userData = await mkdtemp(join(tmpdir(), 'sprix-grant-'))
+  await writeFile(join(fixture.userData, 'sprix-test-session.bin'), JSON.stringify({
+    accessToken: 'fixture', refreshToken: 'fixture-refresh',
+    accessExpiresAt: new Date(Date.now() + 600_000).toISOString(),
+  }))
+  const id = '1000000001'
+  let approved = false
+  vi.stubGlobal('fetch', async (url: URL) => {
+    if (url.pathname === '/api/auth/me') return Response.json({ id })
+    if (url.pathname === '/api/auth/oauth/session') return Response.json({ replacementRequired: true, confirmationToken: 'preview' })
+    if (url.pathname === '/api/auth/oauth/confirm') {
+      approved = true
+      return Response.json({ approved })
+    }
+    throw new Error(url.pathname)
+  })
+  fixture.legacyAgent.mockImplementation(async (action, accountId) => {
+    expect(accountId).toBe(id)
+    if (action === 'begin') return { loginId: 'test', loginUrl: 'https://a2a-test.shandian.work/oauth/connect/device/TEST-CODE' }
+    return { authorized: true, userId: approved ? id : 'different' }
+  })
+  const client = createMarketClient()
+  const { previewId } = await client.request('agentPreview', {})
+  await expect(client.request('agentApprove', { previewId })).rejects.toThrow('请确认是否替换')
+  expect(approved).toBe(false)
+  await expect(client.request('agentApprove', { previewId, replace: 'yes' })).resolves.toEqual({ authorized: true })
+  expect(fixture.legacyAgent).toHaveBeenCalledWith('finish', id, 'test')
 })
