@@ -35,6 +35,8 @@ The shipped Web and Desktop compositions already mount this plugin. Home feedbac
 
 ### Desktop workspace chrome
 
+On the 闪电AI desktop, Workbench opens accepted orders for the verified account. A separate, skippable example explains delivery and review without creating a conversation or a paid task. Workbench reuses the record page’s file permissions, status rules and preview bridge. Completed orders with a positive reward after review show unverified earnings until the wallet confirms a credit. Only Workbench can show a previously verified amount for the same attempt, labeled as historical. The list and detail panel show the same attempt and outcome. File permissions from a completed delivery supersede restrictions from before review. If the detail request fails, only a receipt for that attempt from the current list refresh can confirm earnings. If both requests fail offline, the completed delivery stays visible with unverified earnings. If access ends, the list keeps the latest attempt summary and the detail panel hides the task contents and closes the affected file tabs. A file restriction in the list also disables preview and download in an open detail panel, even when the detail request fails. A later attempt moves the record to its new acceptance date. If the selected order changes agents, the list clears an incompatible agent filter.
+
 The 闪电AI workspace pages share a macOS drag strip in the existing top clearance. It sits outside the scrollable content and leaves room for the native resize edge and column handles. The page controls and content do not move the window.
 
 ### Home feedback

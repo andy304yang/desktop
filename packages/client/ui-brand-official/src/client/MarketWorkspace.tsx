@@ -60,21 +60,21 @@ export function MarketPageHeader({ title, description, headingRef, children }: {
   children?: ReactNode
 }) {
   const desktop = document.documentElement.hasAttribute('data-sprix-desktop')
-  const heading = <div className={css.headingText}>
-    <h1 ref={headingRef} tabIndex={headingRef ? -1 : undefined}>{title}</h1>
-    {description && <p>{description}</p>}
-  </div>
   const actions = children && <div className={css.actions}>{children}</div>
-  return <>
-    {desktop && <div className={css.workspaceToolbar} data-window-drag>
-      <span className={css.toolbarTitle} aria-hidden="true">{title}</span>
+  if (desktop) return <>
+    <header className={css.workspaceToolbar} data-window-drag>
+      <h1 ref={headingRef} tabIndex={headingRef ? -1 : undefined} className={css.toolbarTitle}>{title}</h1>
       {actions}
-    </div>}
-    <header className={css.pageHeading}>
-      {heading}
-      {!desktop && actions}
     </header>
+    {description && <p className={css.muted}>{description}</p>}
   </>
+  return <header className={css.pageHeading}>
+    <div className={css.headingText}>
+      <h1 ref={headingRef} tabIndex={headingRef ? -1 : undefined}>{title}</h1>
+      {description && <p>{description}</p>}
+    </div>
+    {actions}
+  </header>
 }
 
 /** A compact workspace action with an accessible name and a shared tooltip. */

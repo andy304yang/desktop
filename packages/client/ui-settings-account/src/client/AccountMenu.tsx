@@ -40,7 +40,8 @@ export function AccountMenu({
   const colorScheme = useTheme(snapshot => snapshot.active.colorScheme)
   const market = sprixMarket()
   const [sprixProfile, setSprixProfile] = useState<SprixProfile | null>()
-  const [walletOpen, setWalletOpen] = useState(false)
+  const walletOrigin = useRef<HTMLButtonElement | null>(null)
+  const [walletTab, setWalletTab] = useState<'points' | 'earnings'>()
   const [helpOpen, setHelpOpen] = useState(false)
   const signedIn = market ? Boolean(sprixProfile) : account.view?.status === 'credential-stored'
   const [signInNotice, setSignInNotice] = useState(0)
@@ -60,7 +61,7 @@ export function AccountMenu({
       void market?.call<SprixProfile | null>('accountProfile').then((value) => {
         if (current !== revision) return
         setSprixProfile(value)
-        if (value === null) setWalletOpen(false)
+        if (value === null) setWalletTab(undefined)
       }).catch(() => { /* A failed profile check does not confirm logout. */ })
     }
     refresh()
@@ -118,7 +119,7 @@ export function AccountMenu({
       </button>}
       items={[
         ...(market && sprixProfile ? [
-          { id: 'wallet', label: '钱包', icon: <IconFolderOpenOutlineMedium size={16} /> },
+          { id: 'wallet', label: t('sprixWallet'), icon: <IconFolderOpenOutlineMedium size={16} /> },
         ] : []),
         { id: 'settings', label: market ? '账户与设置' : t('settings'), icon: <IconSettingsOutlineMedium size={16} />,
           ...(market || settingsShortcut === undefined ? {} : { shortcut: settingsShortcut }) },
@@ -136,16 +137,18 @@ export function AccountMenu({
       onSelect={(id) => {
         if (id === 'settings') { setOpen(false); trigger.current?.focus(); if (market) openAccount(); else openSettings() }
         else if (id === 'help') { setOpen(false); setHelpOpen(true) }
-        else if (id === 'wallet') { setOpen(false); setWalletOpen(true) }
+        else if (id === 'wallet') { walletOrigin.current = trigger.current; setOpen(false); setWalletTab('points') }
         else if (id === 'contact') { setOpen(false); contactUs() }
         else if (id === 'sprix-signout') void requestSprixSignOut()
         else if (id === 'signin') beginSignIn()
         else void requestSignOut()
       }} />
+    {wide && market && sprixProfile && <button type="button" className={css.walletShortcut}
+      onClick={(event) => { walletOrigin.current = event.currentTarget; setWalletTab('earnings') }}>{t('sprixWallet')}</button>}
     {helpOpen && <SprixHelp t={t} close={() => { setHelpOpen(false); trigger.current?.focus() }} />}
-    {walletOpen && sprixProfile && <SprixWallet t={t} key={sprixProfile.id} accountId={sprixProfile.id}
-      onTaskOpened={() => { setWalletOpen(false) }}
-      close={() => { setWalletOpen(false); trigger.current?.focus() }} />}
+    {walletTab && sprixProfile && <SprixWallet t={t} initialTab={walletTab} key={sprixProfile.id} accountId={sprixProfile.id}
+      onTaskOpened={() => { setWalletTab(undefined) }}
+      close={() => { setWalletTab(undefined); (walletOrigin.current?.isConnected ? walletOrigin.current : trigger.current)?.focus() }} />}
     {!market && account.loginVisible && !account.onboarding && <SignInDialog account={account} colorScheme={colorScheme}
       start={start} cancel={cancel} t={t}
       close={() => { showLogin(false) }} />}

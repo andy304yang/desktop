@@ -1,8 +1,9 @@
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
-import { Button, Checkbox, Input } from '@deepseek-ai/dsh-client-ui-primitives'
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { Button, IconLightOutlineRegular, IconDarkOutlineRegular, Checkbox, Input } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { marketSessionChanged } from './MarketBridge.ts'
 import { useMarketFocusHandoff } from './MarketWorkspace.tsx'
+import { FirstOrder, type OrderGuide } from './FirstOrder.tsx'
 import { OfficialBrandMark } from './Brand.tsx'
 import { zh, type TaskFlowTranslate } from './locales.ts'
 import css from './WorkspacePages.module.css'
@@ -45,7 +46,95 @@ function message(error: unknown) {
   return text.replace(/^(?:Error: )?(?:Error invoking remote method 'sprix:market': )?(?:Error: )?/, '')
 }
 
-export function DesktopLogin({ t }: { t: TaskFlowTranslate }) {
+interface LoginTheme {
+  scheme: 'light' | 'dark'
+  set: (scheme: 'light' | 'dark') => void
+}
+
+function ThemeButton({ theme, t }: { theme: LoginTheme; t: TaskFlowTranslate }) {
+  const dark = theme.scheme === 'dark'
+  const Icon = dark ? IconLightOutlineRegular : IconDarkOutlineRegular
+  const label = t(dark ? 'login.light' : 'login.dark')
+  return <Button variant="ghost" aria-label={label} title={label} icon={<Icon size={16} aria-hidden />}
+    onClick={() => theme.set(dark ? 'light' : 'dark')} />
+}
+
+interface WelcomeProps {
+  t: TaskFlowTranslate
+  guide: OrderGuide
+  canAutoShow: () => boolean
+}
+
+function Welcome({ api, guide: { open, show, close }, canAutoShow, t }: WelcomeProps & { api: Bridge }) {
+  const seen = useRef(false)
+  const resume = useRef<() => void>()
+  const onShown = useCallback(() => {
+    seen.current = true
+    resume.current?.()
+  }, [])
+  useEffect(() => {
+    let active = true
+    let sessionId: string | undefined
+    let sending = false
+    let retry = false
+    let complete = false
+    // Any interaction while the initial reservation is pending takes priority over onboarding.
+    const pending = new AbortController()
+    const dismiss = () => pending.abort()
+    for (const name of ['pointerdown', 'click', 'keydown', 'wheel']) {
+      window.addEventListener(name, dismiss, { capture: true, passive: true, signal: pending.signal })
+    }
+    async function sync() {
+      if (!active || complete) return
+      if (sending) {
+        // A manual opening or reconnection can precede a slow failure.
+        retry = true
+        return
+      }
+      sending = true
+      retry = false
+      try {
+        if (!sessionId) {
+          sessionId = await api.call<string | undefined>('gettingStarted')
+          if (!active) return
+          if (!sessionId) {
+            complete = true
+            return
+          }
+          if (!seen.current && !pending.signal.aborted && canAutoShow() && !document.querySelector('dialog[open]')) show()
+        }
+        if (!seen.current) return
+        retry = false
+        await api.call('gettingStartedShown', { sessionId })
+        complete = true
+      } catch (error) {
+        if (!active) return
+        if (!retry) console.warn('Sprix welcome could not be recorded', error)
+      } finally {
+        dismiss()
+        sending = false
+        if (retry && seen.current && !complete && active) void sync()
+      }
+    }
+    const recover = () => { if (seen.current) void sync() }
+    resume.current = recover
+    window.addEventListener('online', recover)
+    void sync()
+    return () => {
+      active = false
+      resume.current = undefined
+      dismiss()
+      window.removeEventListener('online', recover)
+      close()
+    }
+  }, [api, show, close, canAutoShow])
+  return open ? <FirstOrder t={t} close={close} onShown={onShown} /> : null
+}
+
+export function DesktopLogin({ t, onReady, guide, canAutoShow, theme }: WelcomeProps & {
+  onReady?: () => void
+  theme?: LoginTheme
+}) {
   const api = bridge()
   const [ready, setReady] = useState<boolean>()
   const [verifyFailed, setVerifyFailed] = useState(false)
@@ -56,7 +145,6 @@ export function DesktopLogin({ t }: { t: TaskFlowTranslate }) {
   const retryButton = useRef<HTMLButtonElement>(null)
   const formHeading = useRef<HTMLHeadingElement>(null)
   const handoffFocus = useMarketFocusHandoff()
-  const codeId = useId()
   const termsId = useId()
   const [phone, setPhone] = useState('')
   const [code, setCode] = useState('')
@@ -112,13 +200,8 @@ export function DesktopLogin({ t }: { t: TaskFlowTranslate }) {
   }), [api])
 
   useEffect(() => {
-    if (!api || !ready) return
-    let active = true
-    void api.call<string | undefined>('gettingStarted').then((sessionId) => {
-      if (active && sessionId) window.dispatchEvent(new CustomEvent('sprix:open-getting-started', { detail: sessionId }))
-    }).catch((error) => { console.warn('闪电AI welcome could not be opened', error) })
-    return () => { active = false }
-  }, [api, ready])
+    if (api && ready) onReady?.()
+  }, [api, ready, onReady])
 
   useLayoutEffect(() => {
     const element = dialog.current
@@ -134,7 +217,8 @@ export function DesktopLogin({ t }: { t: TaskFlowTranslate }) {
     }, 500)
     return () => clearInterval(timer)
   }, [resendAt])
-  if (!api || ready) return null
+  if (!api) return null
+  if (ready) return <Welcome api={api} guide={guide} canAutoShow={canAutoShow} t={t} />
   async function submit(action: LoginAction) {
     if (pending) return
     setPendingAction(action)
@@ -177,7 +261,8 @@ export function DesktopLogin({ t }: { t: TaskFlowTranslate }) {
   return <dialog ref={dialog} className={css.login} aria-label={title}
     onCancel={event => event.preventDefault()}>
     <header className={css.loginHeader} data-window-drag>
-      <OfficialBrandMark size={23}/><strong>闪电AI</strong><small>{t('login.testEnvironment')}</small>
+      <OfficialBrandMark size={22} /><strong>{t('login.brand')}</strong><small>{t('login.testEnvironment')}</small>
+      {theme && <ThemeButton theme={theme} t={t} />}
     </header>
     {ready === undefined ? <form onSubmit={(event) => {
       event.preventDefault()
@@ -190,7 +275,6 @@ export function DesktopLogin({ t }: { t: TaskFlowTranslate }) {
       {verifyFailed && <>{!verifying && <p role="status">{feedback}</p>}
         <Button ref={retryButton} type="submit" variant="primary" className={css.submit} loading={verifying}>{t('login.retry')}</Button></>}
     </form> : needsActivation ? <form onSubmit={(event) => { event.preventDefault(); void submit('activate') }}>
-      <div className={css.mark}><OfficialBrandMark size={39}/></div>
       <h1 ref={formHeading} tabIndex={-1}>{title}</h1><p>{t('login.phoneVerified')}</p>
       <label className={css.formField}>{t('login.invitationCode')}<span className={css.fieldRow}><Input className={css.loginInput ?? ''} autoComplete="off" value={invitationCode} maxLength={64}
         disabled={pending} onChange={event => setInvitationCode(event.target.value)}/></span></label>
@@ -202,21 +286,25 @@ export function DesktopLogin({ t }: { t: TaskFlowTranslate }) {
           disabled={pendingAction === 'cancelActivation' || !invitationCode.trim()}>{t('login.activate')}</Button>
       </div>
     </form> : <form onSubmit={(e) => { e.preventDefault(); void submit('login') }}>
-      <div className={css.mark}><OfficialBrandMark size={39}/></div>
       <h1 ref={formHeading} tabIndex={-1}>{title}</h1>
-      <label className={css.formField}>{t('login.phoneNumber')}<span className={css.fieldRow}><span className={css.countryCode}>+86</span><Input className={css.loginInput ?? ''} autoComplete="tel-national" inputMode="tel" value={phone} maxLength={11} disabled={pending}
-        aria-invalid={phone.length > 0 && !valid} onChange={(e) => { setPhone(e.target.value.replace(/\D/g,'')); setCode(''); setFeedback(undefined) }}/></span></label>
+      <label className={css.fieldRow}>
+        <span className={css.countryCode}>+86</span>
+        <Input className={css.loginInput ?? ''} aria-label={t('login.phoneNumber')} placeholder={t('login.phoneNumber')}
+          autoFocus={revision === 0} autoComplete="tel-national" inputMode="tel" value={phone} maxLength={11} disabled={pending}
+          aria-invalid={phone.length > 0 && !valid} onChange={(event) => {
+            setPhone(event.target.value.replace(/\D/g, ''))
+            setCode('')
+            setFeedback(undefined)
+          }} />
+      </label>
       {phone.length > 0 && !valid && <p role="status">{t('login.invalidPhoneNumber')}</p>}
-      <div className={css.formField}>
-        <label htmlFor={codeId}>{t('login.smsCode')}</label>
-        <span className={css.fieldRow}>
-          <Input id={codeId} className={css.loginInput ?? ''} autoComplete="one-time-code" inputMode="numeric"
-            placeholder={t('login.codeFormat')} value={code} maxLength={6} disabled={pending} onChange={e => setCode(e.target.value.replace(/\D/g,''))} />
-          <Button variant="outline" loading={pendingAction === 'sms'}
-            disabled={!valid || pendingAction === 'login' || remaining > 0} onClick={() => void submit('sms')}>
-            {remaining ? t('login.resendCountdown', { seconds: remaining }) : t(sentCode ? 'login.resendCode' : 'login.sendCode')}
-          </Button>
-        </span>
+      <div className={css.fieldRow}>
+        <Input aria-label={t('login.smsCode')} className={css.loginInput ?? ''} autoComplete="one-time-code" inputMode="numeric"
+          placeholder={t('login.smsCode')} value={code} maxLength={6} disabled={pending} onChange={e => setCode(e.target.value.replace(/\D/g, ''))} />
+        <Button variant="ghost" loading={pendingAction === 'sms'}
+          disabled={!valid || pendingAction === 'login' || remaining > 0} onClick={() => void submit('sms')}>
+          {remaining ? t('login.resendCountdown', { seconds: remaining }) : t(sentCode ? 'login.resendCode' : 'login.sendCode')}
+        </Button>
       </div>
       <label className={css.formField}>{t('login.optionalInvitation')}<Input maxLength={64} autoComplete="off"
         disabled={pending} value={invitationCode} onChange={e => setInvitationCode(e.target.value)} /></label>

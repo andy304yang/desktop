@@ -22,8 +22,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import clsx from 'clsx'
 import {
   FishLogo, IconAppsAddOutlineRegular, IconNewChatOutlineMedium, IconNewChatOutlineRegular,
-  IconPanelLeftOutlineRegular, IconPinFillRegular, focusWithoutRing, isBehindModal, isDarwinDesktop, Menu, ShortcutKeys, Toast,
-  Tooltip, useModalLayer, writeClipboard,
+  IconPanelLeftOutlineRegular, IconPinFillRegular, focusWithoutRing, isBehindModal, isDarwinDesktop, Menu, MenuItemButton,
+  ShortcutKeys, Toast, Tooltip, useModalLayer, writeClipboard,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace, PropsRenderFactories, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {
@@ -123,10 +123,10 @@ type PanelMoreMenuProps =
   & Omit<SidebarPanelActionsOwnerProps, 'onDismiss'>
   & PropsRenderSlots<'sidebar.panellist.actions'>
   & Pick<InjectFace<SidebarRootInjected>, 'trackEntryClick'>
-  & { readonly label: string }
+  & { readonly label: string; readonly secondary: readonly SidebarPanelMetadata[] }
 
 /** The panel list's More launcher: a panel-row button whose menu rows come from `sidebar.panellist.actions`. */
-function PanelMoreMenu({ wide, label, entries, onOpen, onPinnedChange, trackEntryClick, renderSlot }: PanelMoreMenuProps) {
+function PanelMoreMenu({ wide, label, secondary, entries, onOpen, onPinnedChange, trackEntryClick, renderSlot }: PanelMoreMenuProps) {
   const [open, setOpen] = useState(false)
   const onDismiss = (): void => { setOpen(false) }
   return (
@@ -143,7 +143,11 @@ function PanelMoreMenu({ wide, label, entries, onOpen, onPinnedChange, trackEntr
           </button>
         </Tooltip>
       )}>
-      {renderSlot('sidebar.panellist.actions', { entries, onOpen, onPinnedChange, onDismiss })}
+      {secondary.map(({ id, label }) => <MenuItemButton key={id} onSelect={() => {
+        onDismiss()
+        onOpen(id)
+      }}>{label}</MenuItemButton>)}
+      {entries.length > 0 && renderSlot('sidebar.panellist.actions', { entries, onOpen, onPinnedChange, onDismiss })}
     </Menu>
   )
 }
@@ -310,10 +314,14 @@ export function SidebarRoot({
   )
 
   const sprixDesktop = document.documentElement.hasAttribute('data-sprix-desktop')
+  const secondary = panels.filter(({ id }) => sprixDesktop && id !== activePanelId
+    && (id === 'sprix-skills' || id === 'sprix-discovery'))
+  const visiblePanels = panels.filter(panel => !secondary.includes(panel)
+    && (isFixedPanel(panel.id) || !hasEntryActions || !unpinned.includes(panel.id)))
   const panelNavigation = panels.length > 0 && (
     <nav className={css.panelList} aria-label={t(sprixDesktop ? 'panels.sprix' : 'panels.label')}>
       {sprixDesktop && wide && <div className={css.panelCaption} aria-hidden="true">{t('panels.sprix')}</div>}
-      {panels.filter(({ id }) => isFixedPanel(id) || !hasEntryActions || !unpinned.includes(id)).map(({ id, label }) => (
+      {visiblePanels.map(({ id, label }) => (
         <PanelRow
           key={id}
           id={id}
@@ -329,8 +337,9 @@ export function SidebarRoot({
           renderFactorySlot={renderFactorySlot}
         />
       ))}
-      {hasEntryActions && panels.some(({ id }) => !isFixedPanel(id)) && (
+      {(secondary.length > 0 || (hasEntryActions && panels.some(({ id }) => !isFixedPanel(id)))) && (
         <PanelMoreMenu
+          secondary={secondary}
           wide={wide}
           label={t('panels.more')}
           entries={panels.filter(({ id }) => !isFixedPanel(id))

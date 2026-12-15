@@ -72,3 +72,6 @@
   font: var(--sprix-font-ui-medium);
   white-space: nowrap;
 }
+
+:global(html[data-sprix-desktop]) .group + .group { margin-block-start: var(--space-32); }
+:global(html[data-sprix-desktop]) .rowTitle { font: var(--sprix-font-ui-medium); }

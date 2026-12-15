@@ -8,7 +8,26 @@ interface GuideRecord {
   readonly shown: boolean
 }
 
-/** One welcome per desktop installation, with an account-owned conversation reservation. */
+// A cancelled logout or phone change leaves the same workspace open. Recheck its
+// owner before continuing, and never report a skipped write as a successful receipt.
+export async function welcomeAccount(
+  verify: () => Promise<string | undefined>,
+  sessionEnd: () => Promise<boolean> | undefined,
+) {
+  for (;;) {
+    const pending = sessionEnd()
+    if (pending) {
+      if (await pending) throw new Error('Desktop session ended')
+      continue
+    }
+    const id = await verify()
+    if (sessionEnd()) continue
+    if (!id) throw new Error('Desktop welcome account unavailable')
+    return id
+  }
+}
+
+/** One welcome per desktop installation, with an account-owned reservation. */
 export function desktopGettingStarted(userData: string) {
   const path = join(userData, 'sprix-getting-started.json')
   let operations = Promise.resolve()
@@ -54,9 +73,10 @@ export function desktopGettingStarted(userData: string) {
     displayed(accountId: string, sessionId: string) {
       return ordered(async () => {
         const current = await read()
-        if (current && !current.shown && current.accountId === accountId && current.sessionId === sessionId) {
-          await write({ ...current, shown: true })
+        if (!current || current.accountId !== accountId || current.sessionId !== sessionId) {
+          throw new Error('Desktop welcome reservation does not match')
         }
+        if (!current.shown) await write({ ...current, shown: true })
       })
     },
   }

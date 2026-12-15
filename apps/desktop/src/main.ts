@@ -45,7 +45,7 @@ import { analyzeExternalAgentSource, isExternalAgentSource } from './external-ag
 import { marketRuntime } from './sprix-legacy-agent.ts'
 import { createMarketClient } from './sprix-market.ts'
 import { completeDesktopModel } from './sprix-model.ts'
-import { desktopGettingStarted } from './sprix-getting-started.ts'
+import { desktopGettingStarted, welcomeAccount } from './sprix-getting-started.ts'
 import { createExternalBotConnection } from './sprix-external-bot.ts'
 import { DESKTOP_IPC, SCHEME, assertDesktopSender, type DesktopUpdateState } from './ipc.ts'
 import { readDeviceInfo } from './device-info.ts'
@@ -1077,24 +1077,27 @@ async function main(): Promise<void> {
     if (action === 'openExternalBot') return externalBotConnection.open(input?.host)
     if (action === 'gettingStarted' || action === 'gettingStartedShown') {
       const host = backend.host
-      if (!host || sprixLogout || sprixPhoneChange || isQuitting()) return undefined
       const home = workspaceHome
-      const current = () => !sprixLogout && !sprixPhoneChange && !isQuitting()
+      const current = () => host && !sprixLogout && !sprixPhoneChange && !isQuitting()
         && home === workspaceHome && host === backend.host
-      const account = async () => {
-        const id = await marketClient.verifiedWorkspaceAccount()
-        return id && current() && await workspaceHomes.forAccount(id) === home && current() ? id : undefined
+      const checkWorkspace = () => {
+        if (!current()) throw new Error('Desktop welcome workspace unavailable')
       }
+      const account = () => welcomeAccount(async () => {
+        checkWorkspace()
+        const id = await marketClient.verifiedWorkspaceAccount()
+        return id && current() && await workspaceHomes.forAccount(id) === home ? id : undefined
+      }, () => sprixLogout ?? sprixPhoneChange)
       if (action === 'gettingStartedShown') return account().then((id) => {
-        if (id && typeof input?.sessionId === 'string' && current()) return gettingStarted.displayed(id, input.sessionId)
+        checkWorkspace()
+        return gettingStarted.displayed(id, input?.sessionId)
       })
       creatingGuide ??= (async () => {
         const id = await account()
-        if (!id) return undefined
+        checkWorkspace()
         const sessionId = await gettingStarted.reserve(id)
-        if (!sessionId || !current()) return undefined
-        await host.createGettingStarted(sessionId)
-        return current() ? sessionId : undefined
+        checkWorkspace()
+        return sessionId
       })().finally(() => { creatingGuide = undefined })
       return creatingGuide
     }

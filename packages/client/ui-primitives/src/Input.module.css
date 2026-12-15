@@ -35,3 +35,18 @@
 .input::placeholder {
   color: var(--dsw-alias-label-dimmed);
 }
+
+:global(html[data-sprix-desktop]) .wrap:has(input[type='search']) {
+  box-sizing: border-box;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  height: var(--control-h-md);
+  gap: var(--space-8);
+  padding-inline: var(--space-10);
+  border-color: var(--border-control);
+  background: var(--bg-canvas);
+}
+:global(html[data-sprix-desktop]) .wrap:has(input[type='search']:focus-visible) {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 1px;
+}

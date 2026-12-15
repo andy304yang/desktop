@@ -1,14 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { Context } from '@deepseek-ai/cordis'
 import { OfficeKit, OfficeKitError, OfficeSourceKey } from '@deepseek-ai/dsh-office-kit'
-import type { OfficeExtension } from '@deepseek-ai/dsh-office-kit'
+import type { OfficeImageInputExtension } from '@deepseek-ai/dsh-office-kit'
 
-const extensions = new Set<string>(['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'])
+const extensions = new Set<string>(['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'pdf'])
 const outputBytes = 16 * 1024 * 1024
 
-export function officeFileExtension(fileName?: string): OfficeExtension | undefined {
+export function officeFileExtension(fileName?: string): OfficeImageInputExtension | undefined {
   const extension = /\.([a-z0-9]+)$/i.exec(fileName ?? '')?.[1]?.toLowerCase()
-  if (extension && extensions.has(extension)) return extension as OfficeExtension
+  if (extension && extensions.has(extension)) return extension as OfficeImageInputExtension
 }
 
 export function createSprixOfficePreview(outputDirectory: string, maxInputBytes: number) {
@@ -21,7 +21,11 @@ export function createSprixOfficePreview(outputDirectory: string, maxInputBytes:
     maxReaders: 5,
   }))
   return {
-    async render(extension: OfficeExtension, signal: AbortSignal, read: (signal: AbortSignal, maxBytes: number) => Promise<Uint8Array>) {
+    async render(
+      extension: OfficeImageInputExtension,
+      signal: AbortSignal,
+      read: (signal: AbortSignal, maxBytes: number) => Promise<Uint8Array>,
+    ) {
       await ready
       const version = randomUUID()
       try {

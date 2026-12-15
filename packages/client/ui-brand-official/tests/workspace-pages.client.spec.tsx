@@ -36,15 +36,16 @@ it.each(workspacePages)('keeps window dragging outside the scrollable content of
   expect(strip?.parentElement).toBe(content.parentElement?.parentElement)
 })
 
-it.each(workspacePages)('keeps the 闪电AI toolbar outside the heading of $label so it can stick while scrolling', (page) => {
+it.each(workspacePages)('keeps one title for $label in the sticky toolbar outside any additional heading wrapper', (page) => {
   document.documentElement.setAttribute('data-sprix-desktop', '')
   try {
     render(<WorkspacePage page={page} t={t}/>)
     const main = screen.getByRole('main')
     const toolbar = main.querySelector('[data-window-drag]')
-    expect(toolbar?.closest('header')).toBeNull()
-    const heading = screen.getByRole('heading', { level: 1, name: page.label }).closest('header')
-    expect(toolbar?.nextElementSibling).toBe(heading)
+    expect(toolbar?.parentElement?.closest('header')).toBeNull()
+    const heading = screen.getByRole('heading', { level: 1, name: page.label })
+    expect(toolbar?.contains(heading)).toBe(true)
+    expect(within(main).getAllByText(page.label)).toHaveLength(1)
   } finally {
     document.documentElement.removeAttribute('data-sprix-desktop')
   }

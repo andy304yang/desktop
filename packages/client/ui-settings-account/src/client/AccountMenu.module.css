@@ -6,7 +6,9 @@
 .trigger[data-signed-out='false']:not([data-collapsed='true']) { padding: var(--dsw-space-6); border-inline: 0; background-clip: border-box; }
 .trigger[data-collapsed='true'] { box-sizing: border-box; width: 36px; height: 36px; justify-content: center; gap: 0; padding: 0; border-inline: 0; background-clip: border-box; }
 @media (hover: hover) {
+@media (hover: hover) {
   .trigger:hover { background-color: var(--dsw-alias-interactive-bg-hover); }
+}
 }
 .avatar { display: flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 24px; border-radius: 50%;
   corner-shape: round; background: var(--dsw-alias-bg-skeleton); color: var(--dsw-alias-label-tertiary); }
@@ -39,3 +41,23 @@
 .signedOutMenu [role='menuitem'] > span:first-child:not(:last-child) svg { width: 16px; height: 16px; }
 
 .sprixMenu[role='menu'] { inline-size: 220px; max-inline-size: calc(100vi - 24px); }
+
+.root:has(.walletShortcut) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  border-top: var(--dsh-hairline-width, .5px) solid var(--border-hairline);
+}
+.walletShortcut {
+  min-height: var(--control-h-md);
+  padding-inline: var(--space-10);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font: var(--sprix-font-ui);
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .walletShortcut:hover { color: var(--text-primary); background: var(--bg-interactive-hover); }
+}

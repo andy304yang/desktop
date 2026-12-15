@@ -383,3 +383,15 @@
   .panel[data-sprix-settings] .navTitle { padding-inline-start: var(--dsw-space-16); }
   .panel[data-sprix-settings] .options { padding-inline: var(--dsw-space-16); }
 }
+
+:global(html[data-sprix-desktop]) .panel[data-sprix-settings] {
+  background: var(--bg-canvas);
+  border-radius: var(--radius-lg);
+  font: var(--sprix-font-ui);
+}
+:global(html[data-sprix-desktop]) .panel[data-sprix-settings] .navCell {
+  font: var(--sprix-font-ui);
+  min-height: var(--control-h-lg);
+  border-radius: var(--radius-md);
+}
+:global(html[data-sprix-desktop]) .panel[data-sprix-settings] .navTitle { font: var(--sprix-font-section); }

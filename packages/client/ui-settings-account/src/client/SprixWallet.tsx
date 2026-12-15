@@ -188,7 +188,8 @@ function WithdrawForm({ wallet, accountId, onBack, onSubmitted, onBusy, onRecove
   </form>
 }
 
-export function SprixWallet({ close, accountId, onTaskOpened, t }: {
+export function SprixWallet({ close, accountId, onTaskOpened, t, initialTab = 'points' }: {
+  initialTab?: 'points' | 'earnings'
   t: AccountTranslate
   close: () => void
   accountId: string
@@ -196,7 +197,7 @@ export function SprixWallet({ close, accountId, onTaskOpened, t }: {
 }) {
   const [recharging, recharge] = useState(false)
   const [paid, setPaid] = useState(false)
-  const [tab, setTab] = useState<Tab>('points')
+  const [tab, setTab] = useState<Tab>(initialTab)
   const [page, setPage] = useState(1)
   const [request, retry] = useState(0)
   const [loaded, setLoaded] = useState<{ accountId: string; tab: Tab; page: number; request: number; wallet: SprixWalletOverview | null }>()

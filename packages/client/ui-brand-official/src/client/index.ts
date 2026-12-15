@@ -4,11 +4,14 @@ import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
-import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type {} from '@deepseek-ai/dsh-client-ui-theme/client'
+import type { InputState } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import { registerLocalAgentMention } from './LocalAgentMention.ts'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import { createElement } from 'react'
+import { createOrderGuideStore } from './FirstOrder.tsx'
+import { Workbench } from './Workbench.tsx'
 import { DesktopLogin } from './DesktopMarket.tsx'
 import { WorkspacePage, workspacePages } from './WorkspacePages.tsx'
 import { ChatTaskDetail, ChatTaskFile, ChatTaskFileTitle, chatTaskDetail, chatTaskFile, chatTaskFileDefinition, requestWalletRecord } from './TaskRecordsPage.tsx'
@@ -33,9 +36,42 @@ declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
  */
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(taskFlowNamespace, { en, zh }), 'sprix: task flow dictionaries')
+  const guideStore = createOrderGuideStore()
+  const canAutoShow = () => ctx.get('layout')?.panelInfo.getSnapshot().activePanelId === 'sprix-workbench'
+  const loginInjected = () => {
+    const service = ctx.get('theme')
+    return {
+      hooks: {
+        loginScheme: {
+          subscribe: (notify: () => void) => ctx.on('theme/change', notify),
+          getSnapshot: () => service?.getTheme().active.colorScheme,
+        },
+      },
+      setScheme: (scheme: 'light' | 'dark') => service?.setTheme(scheme),
+    }
+  }
+  const openWorkbench = () => {
+    const layout = ctx.get('layout')
+    if (!layout || layout.panelInfo.getSnapshot().activePanelId) return
+    // The workspace may have restored its default blank chat while sign-in was pending.
+    const current = ctx.get('uiSession')?.adapter.current.getSnapshot()
+    if (current?.key) {
+      const sessions = ctx.get('sessions')?.list.getSnapshot().byId
+      const summary = sessions && Object.values(sessions).find(item => item.id === current.key)
+      const input = current.hooks.input?.getSnapshot() as InputState | undefined
+      if (!summary?.blank || !input || input.phase !== 'plain' || input.draft || input.attachmentIds.length) return
+    }
+    layout.selectPanel('sprix-workbench' as Parameters<typeof layout.selectPanel>[0])
+  }
   ctx.slots.inject('shell.overlay', () => ctx.slots.register({
-    name: 'shell.overlay', id: 'sprix-login', locale: taskFlowNamespace,
-  }, DesktopLogin))
+    name: 'shell.overlay', id: 'sprix-login', locale: taskFlowNamespace, store: guideStore, inject: loginInjected,
+  }, ({ t, useStore, actions, useLoginScheme, setScheme }) => {
+    const scheme = useLoginScheme(value => value)
+    const guide = { open: useStore(state => state.open), show: actions.show, close: actions.close }
+    return createElement(DesktopLogin, {
+      t, guide, canAutoShow, onReady: openWorkbench, ...(scheme && { theme: { scheme, set: setScheme } }),
+    })
+  }))
   for (const [order, page] of workspacePages.entries()) {
     ctx.slots.inject('main', () => ctx.slots.register({
       name: 'main', key: page.id, locale: taskFlowNamespace,
@@ -59,12 +95,28 @@ export function apply(ctx: ClientContext): void {
     }, ({ size }) => createElement(WorkspaceNavIcon, { id: page.id, size })))
   }
   if (productDesktop()) {
+    ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+      name: 'sidebar.panellist', id: 'sprix-workbench', order: -10,
+      label: () => ctx.locale.bind(taskFlowNamespace)('desk.title'),
+    }, ({ size }) => createElement(WorkspaceNavIcon, { id: 'sprix-workbench', size })))
+    ctx.slots.inject('main', () => ctx.slots.register({
+      name: 'main', key: 'sprix-workbench', locale: taskFlowNamespace, store: guideStore,
+    }, ({ t, useRemoteAccess, useStore, actions }) => {
+      const guide = { open: useStore(state => state.open), show: actions.show, close: actions.close }
+      const layout = ctx.get('layout')
+      const navigation = ctx.get('uiWorkspace')
+      const canStartSession = useRemoteAccess('session/create')
+      return createElement(Workbench, { t, guide,
+        onOpenChat: navigation && canStartSession ? () => { navigation.startSession() } : undefined,
+        navigate: id => layout?.selectPanel(id as Parameters<typeof layout.selectPanel>[0]),
+      })
+    }))
     ctx.inject(['inputTriggers', 'uiConversation'], registerLocalAgentMention)
     ctx.inject(['sidebarRight', 'sidebarRightTabs'], (scope) => {
       scope.effect(() => scope.sidebarRightTabs.register({ id: chatTaskDetail, kind: chatTaskDetail, title: () => '任务详情' }))
       scope.effect(() => scope.sidebarRightTabs.register(chatTaskFileDefinition))
       scope.slots.inject('sidebar.right.pane.tab', () => scope.slots.register({
-        name: 'sidebar.right.pane.tab', key: chatTaskDetail,
+        name: 'sidebar.right.pane.tab', key: chatTaskDetail, locale: taskFlowNamespace,
       }, ChatTaskDetail))
       scope.slots.inject('sidebar.right.pane.tab', () => scope.slots.register({
         name: 'sidebar.right.pane.tab', key: chatTaskFile, locale: taskFlowNamespace,

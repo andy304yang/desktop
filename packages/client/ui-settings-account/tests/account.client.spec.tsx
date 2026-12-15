@@ -220,6 +220,21 @@ it('opens a concise 闪电AI account menu without requesting wallet balances unt
   expect(menu.getAllByRole('menuitem')).toHaveLength(4)
   expect(menu.queryByText(/138|剩余积分|可提现/)).toBeNull()
   expect(call.mock.calls.map(([name]) => name)).not.toContain('walletOverview')
+  const trigger = screen.getByRole('button', { name: zh.menu })
+  const shortcut = screen.getByRole('button', { name: '钱包' })
+  for (const [entry, tab, origin] of [
+    [menu.getByRole('menuitem', { name: '钱包' }), 'points', trigger],
+    [shortcut, 'earnings', shortcut],
+  ] as const) {
+    call.mockClear()
+    fireEvent.click(entry)
+    const close = await screen.findByRole('button', { name: '关闭钱包' })
+    expect(call.mock.calls.filter(([name]) => name === 'walletOverview')).toEqual([
+      ['walletOverview', { accountId: 'sprix-menu-user', tab, page: '1' }],
+    ])
+    fireEvent.click(close)
+    expect(document.activeElement).toBe(origin)
+  }
 })
 
 it.each([en, zh])('offers settings, contact and sign-in from the signed-out account menu', async (copy) => {

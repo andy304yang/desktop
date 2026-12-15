@@ -402,7 +402,7 @@
 :global(html[data-sprix-desktop]) .frame .centerCol {
   margin: var(--shell-inset) var(--shell-inset) var(--shell-inset) 0;
   border: var(--dsh-hairline-width, .5px) solid var(--border-hairline);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--bg-canvas);
 }
 
@@ -424,7 +424,7 @@
   overflow: clip;
   border: var(--dsh-hairline-width, .5px) solid var(--border-hairline);
   border-inline-start: none;
-  border-start-end-radius: var(--radius-md);
-  border-end-end-radius: var(--radius-md);
+  border-start-end-radius: var(--radius-lg);
+  border-end-end-radius: var(--radius-lg);
   background: var(--bg-canvas);
 }

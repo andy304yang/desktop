@@ -511,3 +511,19 @@ describe('sidebar entry click analytics', () => {
     expect(layout.selectPanel).not.toHaveBeenCalled()
   })
 })
+
+it.each([false, true])('opens secondary Sprix tools from More without a customization provider, collapsed=%s', async (collapsed) => {
+  document.documentElement.setAttribute('data-sprix-desktop', '')
+  try {
+    const { runtime, view } = await bench(collapsed)
+    await mountPanel(runtime, { id: 'sprix-skills' as MainPanelId, label: 'External skills', heading: 'Skills' })
+    await mountPanel(runtime, { id: 'sprix-discovery' as MainPanelId, label: 'Discover', heading: 'Directory' })
+    expect(view.queryByRole('button', { name: 'External skills' })).toBeNull()
+    fireEvent.click(await view.findByRole('button', { name: 'More' }))
+    fireEvent.click(await view.findByRole('menuitem', { name: 'External skills' }))
+    await view.findByRole('heading', { name: 'Skills' })
+    expect(view.getByRole('button', { name: 'External skills' }).getAttribute('aria-current')).toBe('page')
+  } finally {
+    document.documentElement.removeAttribute('data-sprix-desktop')
+  }
+})

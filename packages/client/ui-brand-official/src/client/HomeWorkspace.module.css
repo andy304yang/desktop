@@ -8,13 +8,14 @@
 .heroActions { display: flex; flex-wrap: wrap; gap: var(--dsw-space-8); margin-block: var(--dsw-space-4) var(--dsw-space-4); }
 
 :global(html[data-sprix-desktop]) .heroActions {
-  display: grid;
-  gap: var(--space-4);
+  display: flex;
+  gap: var(--space-12);
   margin: 0;
 }
 
 :global(html[data-sprix-desktop]) .heroActions button {
   justify-content: flex-start;
+  color: var(--text-secondary);
   min-height: var(--control-h-md);
   font: var(--sprix-font-ui);
 }

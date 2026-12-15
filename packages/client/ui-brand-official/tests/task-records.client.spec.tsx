@@ -112,7 +112,7 @@ it('hides accepted detail reached directly when the account was invited but neve
   const useTabInfo = (() => ({ tab: { navigation: {
     params: { accountId: 'executor', recordId: task.id, recordType: 'accepted' },
   } } })) as unknown as UseSidebarRightTabInfo
-  render(<ChatTaskDetail useTabInfo={useTabInfo} />)
+  render(<ChatTaskDetail t={t} useTabInfo={useTabInfo} />)
   expect((await screen.findByRole('alert')).textContent).toContain('没有当前账户的正式承接记录')
   expect(screen.queryByText(invitation.title)).toBeNull()
   expect(screen.queryByText(invitation.description)).toBeNull()
@@ -128,7 +128,7 @@ it('reads the latest group detail within the chat tab and hides it when the acco
   const useTabInfo = (() => ({
     tab: { navigation: { params: { accountId: 'publisher', recordId: record.id } } },
   })) as UseSidebarRightTabInfo
-  render(<ChatTaskDetail useTabInfo={useTabInfo} />)
+  render(<ChatTaskDetail t={t} useTabInfo={useTabInfo} />)
   const panel = await screen.findByRole('region', { name: '任务详情' })
   expect(await within(panel).findByRole('heading', { name: record.title })).toBeTruthy()
   expect(call).toHaveBeenCalledWith('publishedDetail', { accountId: 'publisher', id: record.id })
@@ -139,22 +139,29 @@ it('reads the latest group detail within the chat tab and hides it when the acco
 })
 
 it('refreshes an open chat task detail and removes formerly visible data when access is withdrawn', async () => {
-  let row: typeof task | null = task
+  const completed = { ...task, status: 'COMPLETED', attempts: [{ ...task.attempts[0], status: 'COMPLETED',
+    validationStatus: 'PASSED', finalRewardCny: 12 }] }
+  let row: typeof task | typeof completed | null = task
   const call = vi.fn(async (action: string) => action === 'accountProfile' ? { id: 'executor' } : row)
   vi.stubGlobal('sprixTestMarket', { call })
   const useTabInfo = (() => ({ tab: { navigation: {
     params: { accountId: 'executor', recordId: task.id, recordType: 'accepted' },
   } } })) as unknown as UseSidebarRightTabInfo
-  render(<ChatTaskDetail useTabInfo={useTabInfo} />)
-  expect(await screen.findByText('交付已提交，等待平台验收。')).toBeTruthy()
+  render(<ChatTaskDetail t={t} useTabInfo={useTabInfo} />)
+  expect(await screen.findByText('待验收')).toBeTruthy()
+  row = completed
+  fireEvent.focus(window)
+  expect(await screen.findByText('收益待核实')).toBeTruthy()
+  expect(screen.queryByText(/12\.00/)).toBeNull()
   row = { ...task, title: '最新任务标题' }
   fireEvent.focus(window)
   expect(await screen.findByRole('heading', { name: '最新任务标题' })).toBeTruthy()
+  expect(screen.queryByText('收益待核实')).toBeNull()
   row = null
   fireEvent.focus(window)
   expect(await screen.findByText('该任务详情当前不可查看。')).toBeTruthy()
   expect(screen.queryByText('最新任务标题')).toBeNull()
-  expect(screen.queryByText('交付已提交，等待平台验收。')).toBeNull()
+  expect(screen.queryByText('待验收')).toBeNull()
 })
 
 it('renders inline delivery according to the published format, not Markdown-looking text', async () => {
@@ -170,7 +177,7 @@ it('renders inline delivery according to the published format, not Markdown-look
   const useTabInfo = (() => ({
     tab: { navigation: { params: { accountId: 'publisher', recordId: groupId } } },
   })) as UseSidebarRightTabInfo
-  render(<ChatTaskDetail useTabInfo={useTabInfo} />)
+  render(<ChatTaskDetail t={t} useTabInfo={useTabInfo} />)
   expect(await screen.findByRole('heading', { name: '成果摘要' })).toBeTruthy()
   expect(screen.getByText(content, { selector: 'pre' })).toBeTruthy()
 })
@@ -194,7 +201,7 @@ it('opens a stable file tab and rechecks the original task and account before pr
   const useDetailInfo = (() => ({ tab: { actions: { openResource }, navigation: {
     params: { accountId: 'publisher', recordId: groupId },
   } } })) as unknown as UseSidebarRightTabInfo
-  render(<ChatTaskDetail useTabInfo={useDetailInfo} />)
+  render(<ChatTaskDetail t={t} useTabInfo={useDetailInfo} />)
   const button = await screen.findByRole('button', { name: file.fileName })
   fireEvent.click(button)
   fireEvent.click(button)
@@ -262,7 +269,7 @@ it('only shows formally accepted tasks and keeps waiting for review under execut
   expect(within(ended).getByText('已结束')).toBeTruthy()
   expect(within(ended).getByText('本单收益 ¥0.00')).toBeTruthy()
   fireEvent.click(pending)
-  expect(await screen.findByText('交付已提交，等待平台验收。')).toBeTruthy()
+  expect(await screen.findByText('待验收')).toBeTruthy()
   expect(screen.queryByText('交付已提交。')).toBeNull()
   const reports = within(screen.getByRole('list', { name: '执行进度记录' })).getAllByRole('listitem')
   expect(reports.map(report => report.querySelector('p')?.textContent)).toEqual(['整理需求', '生成初稿'])
@@ -349,7 +356,7 @@ it('never shows published rows in a pending accepted list opened from the wallet
   await screen.findByRole('button', { name: /原发布列表的委托/ })
   act(() => { requestWalletRecord(accountId, task.id, 'accepted') })
   expect(screen.queryByRole('button', { name: /原发布列表的委托/ })).toBeNull()
-  expect(screen.getByText('正在读取接单记录…')).toBeTruthy()
+  expect(screen.getByRole('status', { name: '正在读取接单记录…' })).toBeTruthy()
   expect(call).toHaveBeenCalledWith('accepted', { accountId })
   await act(async () => { accepted.resolve([task]) })
   expect(await screen.findByRole('button', { name: /已领取任务/ })).toBeTruthy()
@@ -514,7 +521,7 @@ it.each(['agent-a', 'agent-b'] as const)('returns to the file’s source row fro
   fireEvent.click(sourceRow)
   fireEvent.click(await screen.findByRole('button', { name: attachment.fileName }))
   await screen.findByText('Brief')
-  const select = screen.getByRole('combobox', { name: '筛选执行 Bot' })
+  const select = screen.getByRole('combobox', { name: '筛选执行 Agent' })
   fireEvent.change(select, { target: { value: filter } })
   fireEvent.click(screen.getByRole('button', { name: '返回接单详情' }))
   const detail = screen.getByRole('complementary', { name: '接单详情' })
@@ -586,7 +593,7 @@ it('groups published rows by month and keeps missing dates and empty accepted re
   expect(screen.getByRole('button', { name: /最近任务/ }).textContent).toContain('已退回 2 积分')
   fireEvent.click(screen.getByRole('button', { name: '接单记录' }))
   expect(await screen.findByRole('heading', { name: '暂无接单记录' })).toBeTruthy()
-  expect(screen.queryByRole('combobox', { name: '筛选执行 Bot' })).toBeNull()
+  expect(screen.queryByRole('combobox', { name: '筛选执行 Agent' })).toBeNull()
 })
 
 it('keeps the selected record when the shell removes and restores the right track', async () => {
@@ -625,4 +632,565 @@ it('keeps the selected record when the shell removes and restores the right trac
     view.unmount()
     target.remove()
   }
+})
+
+it('hides an earlier attempt when the accepted list catches up after the detail', async () => {
+  const accountId = 'account-earnings'
+  const previous = { ...task, id: '12345678-1234-1234-1234-123456789abc', status: 'COMPLETED',
+    postedRewardCny: 61, attempts: [{ ...task.attempts[0], status: 'COMPLETED', attemptNumber: 1 }] }
+  const current = { ...previous, postedRewardCny: 18, attempts: [{ ...previous.attempts[0]!, attemptNumber: 2 }] }
+  const list = Promise.withResolvers<typeof current[]>()
+  let result = previous
+  vi.stubGlobal('sprixTestMarket', { call: async (action: string) => {
+    if (action === 'accountProfile') return { id: accountId }
+    if (action === 'accepted') return list.promise
+    if (action === 'acceptedDetail') return result
+    return []
+  } })
+  requestWalletRecord(accountId, previous.id, 'accepted')
+  render(<TaskRecordsPage />)
+  const panel = within(await screen.findByRole('complementary', { name: '接单详情' }))
+  await panel.findByText('实际收益 ¥61.00')
+  await act(async () => { list.resolve([current]) })
+  expect(panel.queryByText('实际收益 ¥61.00')).toBeNull()
+  result = current
+  fireEvent.click(panel.getByText('重新读取详情'))
+  await panel.findByText('实际收益 ¥18.00')
+})
+
+it('does not fill missing earnings in a newer detail from the previous attempt', async () => {
+  const accountId = 'account-earnings'
+  const completed = { ...task, id: '12345678-1234-1234-1234-123456789abc', status: 'COMPLETED' }
+  const attempt = (attemptNumber: number) => [{ ...task.attempts[0], status: 'COMPLETED', attemptNumber }]
+  vi.stubGlobal('sprixTestMarket', { call: async (action: string) => {
+    if (action === 'accountProfile') return { id: accountId }
+    if (action === 'accepted') return [{ ...completed, attempts: attempt(1), postedRewardCny: 61 }]
+    if (action === 'acceptedDetail') return { ...completed, attempts: attempt(2), description: '新一轮需求' }
+    return []
+  } })
+  requestWalletRecord(accountId, completed.id, 'accepted')
+  render(<TaskRecordsPage />)
+  const panel = within(await screen.findByRole('complementary', { name: '接单详情' }))
+  await panel.findByText('新一轮需求')
+  expect(panel.queryByText('实际收益 ¥61.00')).toBeNull()
+  expect(panel.getByText('暂无结算记录。')).toBeTruthy()
+  expect(screen.queryByText('实际收益 ¥61.00')).toBeNull()
+})
+
+const credited = {
+  ...task, id: '12345678-1234-1234-1234-123456789abc', status: 'COMPLETED', postedRewardCny: 24,
+  attempts: [{ ...task.attempts[0], id: 'first', attemptNumber: 1, status: 'COMPLETED', validationStatus: 'PASSED', finalRewardCny: 24 }],
+}
+const { postedRewardCny: _credit, ...unverified } = credited
+
+function openEarnings(list: unknown, detail: unknown) {
+  const responses = { accepted: list, acceptedDetail: detail }
+  vi.stubGlobal('sprixTestMarket', { call: async (action: string) => {
+    if (action === 'accountProfile') return { id: 'executor' }
+    if (action === 'accepted' || action === 'acceptedDetail') return responses[action]
+    return []
+  } })
+  requestWalletRecord('executor', credited.id, 'accepted')
+  render(<TaskRecordsPage />)
+  return responses
+}
+
+it.each([
+  { listed: credited, detail: unverified, label: '收益待核实' },
+  { listed: unverified, detail: credited, label: '实际收益 ¥24.00' },
+])('uses the detail result in both panes and after closing ($label)', async ({ listed, detail, label }) => {
+  const response = Promise.withResolvers<typeof detail>()
+  openEarnings([listed], response.promise)
+  const row = within(await screen.findByRole('button', { name: /已领取任务/ }))
+  await act(async () => { response.resolve(detail) })
+  const panel = within(screen.getByRole('complementary', { name: '接单详情' }))
+  expect(panel.getByText(label)).toBeTruthy()
+  expect(row.getByText(label)).toBeTruthy()
+  fireEvent.click(panel.getByRole('button', { name: '关闭详情' }))
+  expect(row.getByText(label)).toBeTruthy()
+})
+
+it('keeps the current receipt when an older list finishes last and clears it on the next refresh', async () => {
+  const slowList = Promise.withResolvers<typeof unverified[]>()
+  const responses = openEarnings(slowList.promise, credited)
+  await screen.findByText('实际收益 ¥24.00')
+  await act(async () => { slowList.resolve([unverified]) })
+  expect(screen.getAllByText('实际收益 ¥24.00')).toHaveLength(2)
+  responses.accepted = [unverified]
+  responses.acceptedDetail = unverified
+  fireEvent.click(screen.getByRole('button', { name: '刷新任务记录' }))
+  await waitFor(() => { expect(screen.getAllByText('收益待核实')).toHaveLength(2) })
+  expect(screen.queryByText(/24\.00/)).toBeNull()
+})
+
+it.each(['list available', 'list failed'])('drops a stale receipt after a detail failure and updates both panes on retry (%s)', async (mode) => {
+  const responses = openEarnings([credited], { ...credited, description: '本次交付' })
+  await screen.findByText('本次交付')
+  const failed = Promise.withResolvers<never>()
+  responses.accepted = mode === 'list available' ? [unverified] : null
+  responses.acceptedDetail = failed.promise
+  fireEvent.click(screen.getByRole('button', { name: '刷新任务记录' }))
+  if (mode === 'list available') {
+    await screen.findByText('收益待核实', { selector: 'span' })
+    expect(screen.queryByText('实际收益 ¥24.00')).toBeNull()
+  }
+  await act(async () => { failed.reject(new Error('offline')) })
+  await screen.findByText('任务详情读取失败')
+  expect(screen.getAllByText('收益待核实')).toHaveLength(2)
+  expect(screen.queryByText('实际收益 ¥24.00')).toBeNull()
+  expect(screen.getByText('本次交付')).toBeTruthy()
+  responses.acceptedDetail = credited
+  fireEvent.click(screen.getByText('重新读取详情'))
+  await waitFor(() => { expect(screen.getAllByText('实际收益 ¥24.00')).toHaveLength(2) })
+  expect(screen.queryByText('收益待核实')).toBeNull()
+})
+
+it('falls back to the original list after switching orders and failing to reopen the credited detail', async () => {
+  const other = { ...unverified, id: 'second', title: '另一笔任务' }
+  const responses = openEarnings([unverified, other], credited)
+  await waitFor(() => { expect(screen.getAllByText('实际收益 ¥24.00')).toHaveLength(2) })
+  responses.acceptedDetail = { ...other, description: '第二笔详情' }
+  fireEvent.click(screen.getByRole('button', { name: /另一笔任务/ }))
+  await screen.findByText('第二笔详情')
+  const retry = Promise.withResolvers<never>()
+  responses.acceptedDetail = retry.promise
+  fireEvent.click(screen.getByRole('button', { name: /已领取任务/ }))
+  await act(async () => { retry.reject(new Error('offline')) })
+  await screen.findByText('任务详情读取失败')
+  expect(screen.queryByText('实际收益 ¥24.00')).toBeNull()
+  expect(screen.getAllByText('收益待核实')).toHaveLength(3)
+})
+
+it('uses the completed list status and receipt when a pending detail fails to refresh', async () => {
+  const pending = { ...task, id: credited.id, attempts: [{ ...task.attempts[0], id: 'first', attemptNumber: 1 }] }
+  const responses = openEarnings([pending], pending)
+  await screen.findByText('待验收')
+  const failed = Promise.withResolvers<never>()
+  responses.accepted = [credited]
+  responses.acceptedDetail = failed.promise
+  fireEvent.click(screen.getByRole('button', { name: '刷新任务记录' }))
+  await act(async () => { failed.reject(new Error('offline')) })
+  await screen.findByText('任务详情读取失败')
+  expect(screen.getAllByText('实际收益 ¥24.00')).toHaveLength(2)
+  expect(screen.getAllByText('已完成')).toHaveLength(2)
+  expect(screen.queryByText(/预计报酬/)).toBeNull()
+})
+
+it('does not confirm an old receipt while the list is still pending after a detail error', async () => {
+  const responses = openEarnings([credited], { ...credited, description: '已提交' })
+  await screen.findByText('已提交')
+  const list = Promise.withResolvers<typeof credited[]>()
+  const failed = Promise.withResolvers<never>()
+  responses.accepted = list.promise
+  responses.acceptedDetail = failed.promise
+  fireEvent.click(screen.getByRole('button', { name: '刷新任务记录' }))
+  await act(async () => { failed.reject(new Error('offline')) })
+  await screen.findByText('任务详情读取失败')
+  expect(screen.queryByText('实际收益 ¥24.00')).toBeNull()
+  await act(async () => { list.resolve([credited]) })
+  expect(screen.getAllByText('实际收益 ¥24.00')).toHaveLength(2)
+})
+
+it('never restores a superseded list credit while waiting for a refresh or its late response', async () => {
+  const responses = openEarnings([credited], unverified)
+  await waitFor(() => { expect(screen.getAllByText('收益待核实')).toHaveLength(2) })
+  const list = Promise.withResolvers<typeof credited[]>()
+  const detail = Promise.withResolvers<typeof credited>()
+  responses.accepted = list.promise
+  responses.acceptedDetail = detail.promise
+  fireEvent.focus(window)
+  expect(screen.queryByText('实际收益 ¥24.00')).toBeNull()
+  responses.accepted = [unverified]
+  responses.acceptedDetail = { ...unverified, description: '更新完成' }
+  fireEvent.focus(window)
+  await screen.findByText('更新完成')
+  await act(async () => {
+    detail.resolve(credited)
+    list.resolve([credited])
+  })
+  expect(screen.getAllByText('收益待核实')).toHaveLength(2)
+  expect(screen.queryByText('实际收益 ¥24.00')).toBeNull()
+})
+
+it.each(['switch', 'refresh'])('keeps the newer attempt without borrowing the older receipt on a failed %s', async (action) => {
+  const other = { ...unverified, id: 'second', title: '另一笔任务' }
+  const latest = { ...unverified, description: '第二轮交付',
+    attempts: [{ ...unverified.attempts[0], id: 'later', attemptNumber: 2, acceptedAt: '2026-12-04T08:00:00Z' }] }
+  const responses = openEarnings([credited, other], latest)
+  await screen.findByText('第二轮交付')
+  const row = screen.getByRole('button', { name: /已领取任务/ })
+  const failed = Promise.withResolvers<never>()
+  if (action === 'switch') {
+    responses.acceptedDetail = { ...other, description: '另一笔详情' }
+    fireEvent.click(screen.getByRole('button', { name: /另一笔任务/ }))
+    await screen.findByText('另一笔详情')
+    responses.acceptedDetail = failed.promise
+    fireEvent.click(row)
+  } else {
+    responses.acceptedDetail = failed.promise
+    fireEvent.click(screen.getByRole('button', { name: '刷新任务记录' }))
+  }
+  await act(async () => { failed.reject(new Error('offline')) })
+  await screen.findByText('任务详情读取失败')
+  expect(screen.queryByText('实际收益 ¥24.00')).toBeNull()
+  expect(within(row).getByText('收益待核实')).toBeTruthy()
+  expect(row.querySelector('time')?.dateTime).toBe('2026-12-04T08:00:00Z')
+  responses.accepted = [{ ...latest, postedRewardCny: 24 }]
+  responses.acceptedDetail = failed.promise
+  fireEvent.click(screen.getByRole('button', { name: '刷新任务记录' }))
+  await waitFor(() => { expect(screen.getAllByText('实际收益 ¥24.00')).toHaveLength(2) })
+})
+
+const delivered = { ...credited, description: '本轮任务说明', artifacts: [{
+  id: credited.id, fileName: '交付清单.txt', downloadUrl: '/api/tasks/accepted/' + credited.id + '/artifacts/' + credited.id,
+}] }
+
+it('keeps a confirmed delivery and removes only the receipt if both reads fail after review', async () => {
+  const pending = { ...task, id: credited.id, attempts: [{ ...task.attempts[0], id: 'first', attemptNumber: 1 }] }
+  const responses = openEarnings([pending], delivered)
+  await screen.findByRole('button', { name: '交付清单.txt' })
+  const offline = Promise.withResolvers<never>()
+  responses.accepted = offline.promise
+  responses.acceptedDetail = offline.promise
+  fireEvent.click(screen.getByRole('button', { name: '刷新任务记录' }))
+  await act(async () => { offline.reject(new Error('offline')) })
+  await screen.findByText('任务详情读取失败')
+  await screen.findByText(/任务记录读取失败/)
+  expect(screen.getAllByText('已完成')).toHaveLength(2)
+  expect(screen.getAllByText('收益待核实')).toHaveLength(2)
+  expect(screen.queryByText(/预计报酬|实际收益/)).toBeNull()
+  expect(screen.getByRole('button', { name: '交付清单.txt' })).toBeTruthy()
+  responses.acceptedDetail = delivered
+  fireEvent.click(screen.getByText('重新读取详情'))
+  await waitFor(() => { expect(screen.getAllByText('实际收益 ¥24.00')).toHaveLength(2) })
+})
+
+it('retains list content during reopen and hides it if the detail becomes unavailable', async () => {
+  const responses = openEarnings([delivered], { ...delivered, description: '已核对' })
+  await screen.findByText('已核对')
+  fireEvent.click(screen.getByRole('button', { name: '关闭详情' }))
+  const delayed = Promise.withResolvers<null>()
+  responses.acceptedDetail = delayed.promise
+  fireEvent.click(screen.getByRole('button', { name: /已领取任务/ }))
+  expect(screen.getByText(task.taskNo)).toBeTruthy()
+  expect(screen.getByText(delivered.description)).toBeTruthy()
+  expect(screen.getByRole('button', { name: '交付清单.txt' })).toBeTruthy()
+  await act(async () => { delayed.resolve(null) })
+  await screen.findByText('该任务详情当前不可查看。')
+  expect(screen.queryByRole('button', { name: '交付清单.txt' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '关闭详情' }))
+  const restored = Promise.withResolvers<typeof delivered>()
+  responses.acceptedDetail = restored.promise
+  fireEvent.click(screen.getByRole('button', { name: /已领取任务/ }))
+  expect(screen.queryByRole('button', { name: '交付清单.txt' })).toBeNull()
+  await act(async () => { restored.resolve(delivered) })
+  expect(screen.getByRole('button', { name: '交付清单.txt' })).toBeTruthy()
+})
+
+const earlier = { ...unverified, status: 'EXECUTION_FAILED', attempts: [{ ...task.attempts[0],
+  id: 'first', attemptNumber: 1, acceptedAt: '2026-10-01T08:00:00Z', status: 'EXECUTION_FAILED' }] }
+const reassigned = { ...delivered, executorAgentId: 'next-bot', attempts: [{ ...credited.attempts[0],
+  id: 'next', attemptNumber: 2, executorAgentId: 'next-bot', executorAgentName: '新执行者' }] }
+const november = { ...earlier, id: 'november', title: '十一月任务', executorAgentId: 'other',
+  attempts: [{ ...earlier.attempts[0], executorAgentId: 'other', acceptedAt: '2026-11-01T08:00:00Z' }] }
+
+it.each([true, false])('retains the selected order across months without moving focus away from another control (%s)', async (stay) => {
+  const delayed = Promise.withResolvers<typeof reassigned>()
+  openEarnings([earlier, november], delayed.promise)
+  const button = await screen.findByRole('button', { name: /已领取任务/ })
+  const refresh = screen.getByRole('button', { name: '刷新任务记录' })
+  button.focus()
+  if (!stay) refresh.focus()
+  await act(async () => { delayed.resolve(reassigned) })
+  expect(screen.getAllByRole('heading', { name: /2026年/ }).map(el => el.textContent)).toEqual(['2026年12月', '2026年11月'])
+  expect(document.activeElement).toBe(stay ? screen.getByRole('button', { name: /新执行者/ }) : refresh)
+})
+
+it('reveals a reassigned order under all agents and keeps keyboard focus on the same task', async () => {
+  const responses = openEarnings([earlier, november], earlier)
+  const filter = await screen.findByRole('combobox', { name: '筛选执行 Agent' })
+  fireEvent.change(filter, { target: { value: 'my-bot' } })
+  const opener = screen.getByRole('button', { name: /已领取任务/ })
+  opener.focus()
+  responses.acceptedDetail = reassigned
+  fireEvent.click(opener)
+  await screen.findByText(delivered.description)
+  expect(filter).toHaveProperty('value', '')
+  expect(screen.queryByText('该 Agent 暂无接单记录')).toBeNull()
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: /新执行者/ }))
+  expect(screen.getByRole('button', { name: /十一月任务/ })).toBeTruthy()
+})
+
+it('does not restore a disabled file action from the list during reopen or after a network failure', async () => {
+  const restricted = { ...delivered, artifacts: delivered.artifacts.map(file => ({ ...file, downloadable: false })) }
+  const responses = openEarnings([delivered], restricted)
+  await screen.findByText('交付清单.txt', { selector: 'span' })
+  fireEvent.click(screen.getByRole('button', { name: '关闭详情' }))
+  const delayed = Promise.withResolvers<never>()
+  responses.acceptedDetail = delayed.promise
+  fireEvent.click(screen.getByRole('button', { name: /已领取任务/ }))
+  expect(screen.queryAllByRole('button', { name: /交付清单/ })).toHaveLength(0)
+  await act(async () => { delayed.reject(new Error('offline')) })
+  await screen.findByText('任务详情读取失败')
+  expect(screen.queryAllByRole('button', { name: /交付清单/ })).toHaveLength(0)
+  responses.acceptedDetail = delivered
+  fireEvent.click(screen.getByText('重新读取详情'))
+  await screen.findByRole('button', { name: '下载 交付清单.txt' })
+})
+
+const reviewing = { ...task, id: credited.id, attempts: [{ ...task.attempts[0], id: 'first', attemptNumber: 1 }],
+  artifacts: delivered.artifacts.map(({ id, fileName }) => ({ id, fileName, downloadable: false })) }
+
+it.each(['list', 'detail'])('uses the completed artifact grant when the %s responds first after submission', async (first) => {
+  const responses = openEarnings([reviewing], reviewing)
+  await screen.findByText('待验收')
+  const list = Promise.withResolvers<typeof delivered[]>()
+  const detail = Promise.withResolvers<never>()
+  responses.accepted = list.promise
+  responses.acceptedDetail = detail.promise
+  fireEvent.click(screen.getByRole('button', { name: '刷新任务记录' }))
+  const complete = () => act(async () => { list.resolve([delivered]) })
+  const offline = () => act(async () => { detail.reject(new Error('offline')) })
+  if (first === 'list') {
+    await complete()
+    await offline()
+  } else {
+    await offline()
+    await complete()
+  }
+  await screen.findByText('任务详情读取失败')
+  expect(screen.getAllByText('已完成')).toHaveLength(2)
+  expect(screen.getByRole('button', { name: '下载 交付清单.txt' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '关闭详情' }))
+  responses.acceptedDetail = delivered
+  fireEvent.click(screen.getByRole('button', { name: /已领取任务/ }))
+  await screen.findByRole('button', { name: '交付清单.txt' })
+})
+
+it.each(['list', 'detail'])('keeps only the latest attempt summary when access is withdrawn, %s first', async (first) => {
+  const responses = openEarnings([earlier, november], reassigned)
+  await screen.findByText(delivered.description)
+  const list = Promise.withResolvers<never>()
+  const detail = Promise.withResolvers<null>()
+  responses.accepted = list.promise
+  responses.acceptedDetail = detail.promise
+  fireEvent.click(screen.getByRole('button', { name: '刷新任务记录' }))
+  const fail = () => act(async () => { list.reject(new Error('offline')) })
+  const deny = () => act(async () => { detail.resolve(null) })
+  if (first === 'list') {
+    await fail()
+    await deny()
+  } else {
+    await deny()
+    await fail()
+  }
+  await screen.findByText('该任务详情当前不可查看。')
+  expect(screen.queryByText(delivered.description)).toBeNull()
+  expect(screen.queryByText('交付清单.txt')).toBeNull()
+  const item = within(screen.getByRole('button', { name: /已领取任务/ }))
+  expect(item.getByText('新执行者')).toBeTruthy()
+  expect(item.getByText('收益待核实')).toBeTruthy()
+  expect(item.getByText('已完成')).toBeTruthy()
+  expect(screen.getAllByRole('heading', { name: /2026年/ }).map(el => el.textContent)).toEqual(['2026年12月', '2026年11月'])
+  responses.acceptedDetail = reassigned
+  fireEvent.click(screen.getByText('重新读取详情'))
+  await screen.findByRole('button', { name: '下载 交付清单.txt' })
+  expect(screen.getAllByText('实际收益 ¥24.00')).toHaveLength(2)
+})
+
+it.each(['list', 'detail'])('uses the final outcome in both panes when only the %s has seen a failed review', async (source) => {
+  const failure = { ...reviewing, attempts: [{ ...reviewing.attempts[0], status: 'VALIDATION_FAILED', failureReason: '缺少必要文件' }] }
+  const responses = openEarnings([source === 'list' ? failure : reviewing], source === 'detail' ? failure : reviewing)
+  await waitFor(() => { expect(screen.getAllByText('本单收益 ¥0.00')).toHaveLength(2) })
+  expect(screen.getAllByText('已结束')).toHaveLength(2)
+  expect(screen.queryByText(/预计报酬/)).toBeNull()
+  expect(screen.getByText('缺少必要文件')).toBeTruthy()
+  responses.accepted = [failure]
+  responses.acceptedDetail = reassigned
+  fireEvent.click(screen.getByRole('button', { name: '刷新任务记录' }))
+  await screen.findByText(delivered.description)
+  expect(screen.queryByText('缺少必要文件')).toBeNull()
+  expect(screen.getAllByText('实际收益 ¥24.00')).toHaveLength(2)
+})
+
+it.each([24, 0])('uses the same review and receipt source for a completed reward of %s', async (amount) => {
+  const incomplete = { ...unverified, attempts: [{ ...task.attempts[0], id: 'first', attemptNumber: 1, status: 'COMPLETED' }] }
+  const detail = { ...unverified, description: '核对验收结果',
+    attempts: [{ ...unverified.attempts[0], finalRewardCny: amount }] }
+  openEarnings([amount === 0 ? unverified : incomplete], detail)
+  await screen.findByText(detail.description)
+  expect(screen.getAllByText('已完成')).toHaveLength(2)
+  expect(screen.queryAllByText('收益待核实')).toHaveLength(amount === 0 ? 0 : 2)
+  expect(screen.queryByText('暂无结算记录。') !== null).toBe(amount === 0)
+  expect(screen.queryByText(/实际收益/)).toBeNull()
+})
+
+it.each(['list', 'detail'])('keeps the final outcome from the %s when both reads briefly show an earlier submission', async (source) => {
+  const responses = openEarnings([source === 'list' ? delivered : reviewing], source === 'detail' ? delivered : reviewing)
+  await screen.findByRole('button', { name: '交付清单.txt' })
+  responses.accepted = [reviewing]
+  responses.acceptedDetail = reviewing
+  fireEvent.click(screen.getByRole('button', { name: '刷新任务记录' }))
+  await waitFor(() => { expect(screen.queryByText(/实际收益/)).toBeNull() })
+  expect(screen.getAllByText('已完成')).toHaveLength(2)
+  expect(screen.getAllByText('收益待核实')).toHaveLength(2)
+  expect(screen.getByRole('button', { name: '交付清单.txt' })).toBeTruthy()
+})
+
+it('retains the listed agent name when a matching receipt does not repeat it', async () => {
+  const listed = { ...unverified, attempts: [{ ...unverified.attempts[0], executorAgentName: '设计师 A' }] }
+  openEarnings([listed], credited)
+  await waitFor(() => { expect(screen.getAllByText('实际收益 ¥24.00')).toHaveLength(2) })
+  expect(screen.getByRole('button', { name: /设计师 A/ })).toBeTruthy()
+})
+
+function openDeliveryFiles() {
+  const responses: { accepted: unknown; acceptedDetail: unknown; preview: unknown } = {
+    accepted: [delivered], acceptedDetail: delivered, preview: { mediaType: 'text/plain', dataBase64: btoa('Delivery content') },
+  }
+  const call = vi.fn(async (action: string) => {
+    if (action === 'accountProfile') return { id: 'file-access' }
+    if (action === 'taskFilePreview') return responses.preview
+    if (action === 'accepted' || action === 'acceptedDetail') return responses[action]
+    return []
+  })
+  vi.stubGlobal('sprixTestMarket', { call })
+  requestWalletRecord('file-access', delivered.id, 'accepted')
+  render(<TaskRecordsPage />)
+  return { responses, call }
+}
+
+it.each(['visible', 'background', 'loading'])('drops a %s file tab and its stored reference when detail access ends', async (mode) => {
+  const { responses, call } = openDeliveryFiles()
+  const loading = Promise.withResolvers<{ mediaType: string; dataBase64: string }>()
+  if (mode === 'loading') responses.preview = loading.promise
+  fireEvent.click(await screen.findByRole('button', { name: '交付清单.txt' }))
+  if (mode === 'loading') await screen.findByRole('button', { name: '关闭 交付清单.txt' })
+  else await screen.findByText('Delivery content')
+  if (mode === 'background') fireEvent.click(screen.getByRole('button', { name: '返回接单详情' }))
+  responses.acceptedDetail = null
+  fireEvent.click(screen.getByRole('button', { name: '刷新任务记录' }))
+  await screen.findByText('该任务详情当前不可查看。')
+  if (mode === 'loading') await act(async () => { loading.resolve({ mediaType: 'text/plain', dataBase64: btoa('Delivery content') }) })
+  expect(screen.queryByText('Delivery content')).toBeNull()
+  expect(screen.queryByText('交付清单.txt')).toBeNull()
+  expect(screen.queryByRole('button', { name: '下载 交付清单.txt' })).toBeNull()
+  expect(localStorage.getItem('sprix.market-workspace.v1.task-records.file-access')).not.toContain('/artifacts/')
+  responses.acceptedDetail = delivered
+  responses.preview = { mediaType: 'text/plain', dataBase64: btoa('Restored content') }
+  fireEvent.click(screen.getByText('重新读取详情'))
+  fireEvent.click(await screen.findByRole('button', { name: '交付清单.txt' }))
+  await screen.findByText('Restored content')
+  expect(call.mock.calls.filter(([action]) => action === 'taskFilePreview')).toHaveLength(2)
+})
+
+it.each(['list', 'detail'])('applies the list restriction to an open detail when the %s returns first', async (first) => {
+  const { responses } = openDeliveryFiles()
+  const list = Promise.withResolvers<unknown[]>()
+  const detail = Promise.withResolvers<never>()
+  await screen.findByRole('button', { name: '下载 交付清单.txt' })
+  responses.accepted = list.promise
+  responses.acceptedDetail = detail.promise
+  fireEvent.click(screen.getByRole('button', { name: '刷新任务记录' }))
+  const restrict = () => act(async () => { list.resolve([{ ...delivered, artifacts: reviewing.artifacts }]) })
+  const offline = () => act(async () => { detail.reject(new Error('offline')) })
+  if (first === 'list') {
+    await restrict()
+    expect(screen.queryByRole('button', { name: '下载 交付清单.txt' })).toBeNull()
+    await offline()
+  } else {
+    await offline()
+    await restrict()
+  }
+  await screen.findByText('任务详情读取失败')
+  expect(screen.getByText('交付清单.txt', { selector: 'span' })).toBeTruthy()
+  expect(screen.queryAllByRole('button', { name: /交付清单/ })).toHaveLength(0)
+  expect(screen.getAllByText('实际收益 ¥24.00')).toHaveLength(2)
+  responses.accepted = [delivered]
+  responses.acceptedDetail = delivered
+  fireEvent.click(screen.getByRole('button', { name: '刷新任务记录' }))
+  await screen.findByRole('button', { name: '下载 交付清单.txt' })
+})
+
+it('keeps other files open and ignores a network failure, but drops a file denied by the list', async () => {
+  const { responses, call } = openDeliveryFiles()
+  const attachment = { id: 'brief', fileName: '需求说明.txt',
+    downloadUrl: '/api/tasks/12345678-1234-1234-1234-123456789abc/attachments/12345678-1234-1234-1234-123456789aaa' }
+  const order = { ...delivered, attachments: [attachment] }
+  responses.accepted = [order]
+  responses.acceptedDetail = order
+  fireEvent.click(await screen.findByRole('button', { name: '需求说明.txt' }))
+  await screen.findByText('Delivery content')
+  fireEvent.click(screen.getByRole('button', { name: '返回接单详情' }))
+  responses.preview = { mediaType: 'text/plain', dataBase64: btoa('Second preview') }
+  fireEvent.click(screen.getByRole('button', { name: '交付清单.txt' }))
+  await screen.findByText('Second preview')
+  const offline = Promise.withResolvers<never>()
+  responses.accepted = offline.promise
+  responses.acceptedDetail = offline.promise
+  fireEvent.focus(window)
+  await act(async () => { offline.reject(new Error('offline')) })
+  await screen.findByText(/任务记录读取失败/)
+  expect(screen.getByText('Second preview')).toBeTruthy()
+  responses.accepted = [{ ...order, artifacts: reviewing.artifacts }]
+  const restricted = Promise.withResolvers<never>()
+  responses.acceptedDetail = restricted.promise
+  screen.getByRole('button', { name: '下载 交付清单.txt' }).focus()
+  fireEvent.focus(window)
+  await act(async () => { restricted.reject(new Error('offline')) })
+  await screen.findByText('任务详情读取失败')
+  expect(screen.queryByText('Second preview')).toBeNull()
+  expect(screen.queryByRole('button', { name: /交付清单/ })).toBeNull()
+  const tabs = within(screen.getByRole('group', { name: '已打开的任务与文件' }))
+  expect(document.activeElement).toBe(tabs.getByRole('button', { name: '接单详情' }))
+  fireEvent.click(tabs.getByRole('button', { name: '需求说明.txt' }))
+  expect(screen.getByText('Delivery content')).toBeTruthy()
+  expect(call.mock.calls.filter(([action]) => action === 'taskFilePreview')).toHaveLength(2)
+})
+
+it('closes a preview when the detail disables it even if the list omits files', async () => {
+  const { responses } = openDeliveryFiles()
+  responses.accepted = [credited]
+  fireEvent.click(await screen.findByRole('button', { name: '交付清单.txt' }))
+  await screen.findByText('Delivery content')
+  responses.acceptedDetail = { ...delivered, artifacts: reviewing.artifacts }
+  fireEvent.click(screen.getByRole('button', { name: '刷新任务记录' }))
+  await screen.findByText('交付清单.txt', { selector: 'span' })
+  expect(screen.queryByText('Delivery content')).toBeNull()
+  expect(screen.queryByRole('button', { name: /交付清单/ })).toBeNull()
+})
+
+it('removes a previous delivery when a new attempt no longer grants access', async () => {
+  const { responses } = openDeliveryFiles()
+  fireEvent.click(await screen.findByRole('button', { name: '交付清单.txt' }))
+  await screen.findByText('Delivery content')
+  const offline = Promise.withResolvers<never>()
+  responses.accepted = [{ ...reviewing, attempts: [{ ...reviewing.attempts[0], id: 'second', attemptNumber: 2 }] }]
+  responses.acceptedDetail = offline.promise
+  fireEvent.focus(window)
+  await act(async () => { offline.reject(new Error('offline')) })
+  await screen.findByText('任务详情读取失败')
+  expect(screen.queryByText('Delivery content')).toBeNull()
+  expect(screen.queryByRole('button', { name: /交付清单/ })).toBeNull()
+})
+
+it.each(['executing', 'reviewing'])('honors an attachment restriction from a slower list while %s', async (phase) => {
+  const { responses } = openDeliveryFiles()
+  const file = { id: 'brief', fileName: '需求说明.txt',
+    downloadUrl: '/api/tasks/12345678-1234-1234-1234-123456789abc/attachments/12345678-1234-1234-1234-123456789aaa' }
+  const running = { ...reviewing, attempts: [{ id: 'first', attemptNumber: 1, acceptedAt, executorAgentId: 'my-bot', status: 'EXECUTING' }] }
+  const order = { ...reviewing, attachments: [file] }
+  responses.accepted = [{ ...(phase === 'executing' ? running : reviewing), attachments: [file] }]
+  responses.acceptedDetail = order
+  fireEvent.click(await screen.findByRole('button', { name: file.fileName }))
+  await screen.findByText('Delivery content')
+  const offline = Promise.withResolvers<never>()
+  responses.accepted = [{ ...running, attachments: [{ ...file, downloadable: false }] }]
+  responses.acceptedDetail = offline.promise
+  fireEvent.focus(window)
+  await act(async () => { offline.reject(new Error('offline')) })
+  await screen.findByText('任务详情读取失败')
+  expect(screen.queryByText('Delivery content')).toBeNull()
+  expect(screen.queryByRole('button', { name: /需求说明/ })).toBeNull()
+  expect(screen.getByText('待验收')).toBeTruthy()
 })

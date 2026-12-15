@@ -262,9 +262,6 @@ pre.deliveryText { white-space: pre-wrap; }
 .detailTabButton.detailTabButton[aria-pressed='true'] { color: var(--dsw-alias-label-primary); }
 .detailTabStrip :is(.detailTabButton, .panelIcon):focus-visible { outline-offset: -2px; }
 .detailTabContent:not([hidden]) { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; }
-.previewHeading { display: flex; flex-wrap: wrap; gap: var(--dsw-space-6); align-items: center; }
-.previewHeading h3 { min-width: 0; flex: 1; margin: 0; font: var(--dsw-font-l-20); overflow-wrap: anywhere; }
-.previewHeading [role='status'], .previewHeading [role='alert'] { flex-basis: 100%; }
 .previewImage { display: block; max-width: 100%; height: auto; margin-block-start: var(--dsw-space-12); border-radius: var(--dsw-radius-sm); }
 .previewError { margin-block: var(--dsw-space-8); }
 
@@ -386,7 +383,7 @@ pre.deliveryText { white-space: pre-wrap; }
 
 :global(html[data-sprix-desktop]) .splitPage {
   container-type: inline-size;
-  --sprix-workbench-content-max: var(--content-max-w);
+  --sprix-workbench-content-max: calc(var(--content-max-w) + var(--space-40));
   --sprix-workbench-row-min: var(--row-h-double);
   --sprix-workbench-row-compact: var(--row-h-single);
   --market-line: var(--border-hairline);
@@ -449,7 +446,7 @@ pre.deliveryText { white-space: pre-wrap; }
   justify-content: space-between;
   align-items: center;
   min-height: var(--shell-titlebar-h);
-  margin: 0 calc(-1 * var(--sprix-workbench-inline-padding)) var(--space-24);
+  margin: 0 calc(-1 * var(--sprix-workbench-inline-padding)) var(--space-32);
   padding: 0 var(--space-20);
   gap: var(--space-8);
   border-bottom: var(--sprix-workbench-rule) solid var(--border-hairline);
@@ -457,10 +454,11 @@ pre.deliveryText { white-space: pre-wrap; }
 }
 
 .toolbarTitle {
+  margin: 0;
   min-width: 0;
   overflow: hidden;
   color: var(--text-primary);
-  font: var(--sprix-font-ui-medium);
+  font: var(--dsw-font-s-strong-14);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -473,7 +471,7 @@ pre.deliveryText { white-space: pre-wrap; }
 }
 
 :global(html[data-sprix-desktop]) .panelTitle h2 {
-  font: var(--sprix-font-ui-medium);
+  font: var(--dsw-font-s-strong-14);
 }
 
 :global(html[data-sprix-desktop]) .panelIcon.panelIcon {
@@ -505,4 +503,10 @@ pre.deliveryText { white-space: pre-wrap; }
     padding-inline: var(--space-16);
     margin-block-end: var(--space-16);
   }
+}
+
+.resultsState {
+  display: grid;
+  place-items: center;
+  min-block-size: clamp(calc(var(--dsw-space-48) * 3), 36dvh, calc(var(--dsw-space-48) * 6));
 }

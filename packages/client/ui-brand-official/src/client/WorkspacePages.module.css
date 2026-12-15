@@ -104,29 +104,82 @@
   align-items: center;
   gap: var(--dsw-space-8);
   padding-inline: 82px var(--dsw-space-20);
+  border-bottom: var(--dsh-hairline-width, 0.5px) solid var(--border-hairline);
+  font: var(--sprix-font-ui-medium);
+}
+.loginHeader strong { font: var(--sprix-font-section); }
+.loginHeader small { margin-inline-start: var(--space-4); font: var(--sprix-font-meta); }
+.loginHeader > button {
+  width: var(--control-h-md);
+  padding: 0;
+  margin-inline-start: auto;
+  color: var(--text-secondary);
 }
 .login form {
   box-sizing: border-box;
-  width: min(calc(100% - 48px), 400px);
+  width: min(calc(100% - var(--space-48)), 312px);
   margin: auto;
-  padding: var(--dsw-space-24);
-  border-radius: var(--dsw-radius-xl);
-  background: var(--dsw-alias-bg-layer-1);
-  box-shadow: var(--dsw-elevation-panel);
+  padding-block: var(--space-24) calc(var(--space-24) + var(--space-48));
 }
-.mark { display: flex; margin-block-end: var(--dsw-space-12); }
 .login small, .login p { color: var(--dsw-alias-label-secondary); }
-.login h1 { margin: 0 0 var(--dsw-space-8); font: var(--dsw-font-ui-page); }
-.login p { margin: 0 0 var(--dsw-space-16); font: var(--dsw-font-xs-13); }
-.formField { display: grid; gap: var(--dsw-gap-label); margin-block: var(--dsw-space-16); font: var(--dsw-font-s-14); }
-.fieldRow { display: flex; min-width: 0; align-items: center; gap: var(--dsw-space-8); }
-.loginInput { box-sizing: border-box; height: 36px; min-width: 0; flex: 1; }
-.loginInput input::placeholder { color: var(--dsw-alias-label-secondary); }
-.fieldRow > button { flex: none; white-space: nowrap; }
-.countryCode { padding-inline: var(--dsw-inset-row); color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
-.agree { display: flex; flex-wrap: wrap; align-items: center; gap: var(--dsw-space-4) var(--dsw-space-6); margin-block: var(--dsw-space-16); }
-.agree a { color: var(--dsw-alias-link); text-underline-offset: 2px; }
-.submit { width: 100%; }
+.login h1 { margin: 0 0 var(--space-24); font: var(--dsw-font-ui-page); }
+.login p { margin: var(--space-8) 0; font: var(--sprix-font-meta); }
+.formField { display: grid; gap: var(--dsw-gap-label); margin-block: var(--space-16); font: var(--sprix-font-ui-medium); }
+.fieldRow {
+  display: flex;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 42px;
+  align-items: center;
+  padding-inline: var(--space-12) var(--space-4);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+}
+.fieldRow + .fieldRow { margin-block-start: var(--space-12); }
+.fieldRow:has(input:focus-visible) {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 1px;
+}
+.fieldRow .loginInput {
+  box-sizing: border-box;
+  height: var(--control-h-lg);
+  min-width: 0;
+  flex: 1;
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+.loginInput input::placeholder { color: var(--text-tertiary); }
+.fieldRow > button { flex: none; padding-inline: var(--space-10); font: var(--sprix-font-ui-medium); white-space: nowrap; }
+.countryCode {
+  margin-inline-end: var(--space-10);
+  padding-inline-end: var(--space-12);
+  border-inline-end: 1px solid var(--border-hairline);
+  color: var(--text-secondary);
+  font: var(--sprix-font-ui);
+  font-variant-numeric: tabular-nums;
+}
+.agree {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-6);
+  margin-block: var(--space-24);
+  font: var(--sprix-font-meta);
+  color: var(--text-secondary);
+}
+.agree label { font: inherit; color: inherit; }
+.agree label input { width: 14px; height: 14px; }
+.agree a { color: var(--text-primary); text-decoration: none; text-underline-offset: 2px; }
+@media (hover: hover) {
+  .agree a:hover { text-decoration: underline; }
+}
+:global(html[data-sprix-desktop]) .login .submit { width: 100%; height: var(--control-h-lg); }
+.login .submit:disabled:not([data-loading]) {
+  opacity: 1;
+  background: var(--bg-surface-muted);
+  color: var(--text-secondary);
+}
 .loginActions { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--dsw-space-8); }
 
 :global(html[data-sprix-desktop]) .workspaceFrame .workspaceDragStrip {
@@ -164,23 +217,21 @@
 }
 
 :global(html[data-sprix-desktop]) .login {
-  background: var(--bg-app-shell);
+  background: var(--bg-canvas);
 }
 
 :global(html[data-sprix-desktop]) .loginHeader {
-  justify-content: flex-end;
-  min-height: var(--shell-titlebar-h);
+  min-height: max(60px, var(--dsh-frame-top-clearance, 49px));
+}
+:global(html:not([data-platform='darwin'])) .loginHeader,
+:global(html[data-fullscreen]) .loginHeader {
+  padding-inline-start: var(--space-24);
 }
 
-:global(html[data-sprix-desktop]) .loginHeader > :not(small) {
-  display: none;
+:global(html[data-sprix-desktop]) .skillList li {
+  display: flex;
+  align-items: center;
+  border-bottom: var(--sprix-workbench-rule) solid var(--border-hairline);
+  font: var(--sprix-font-ui);
 }
-
-:global(html[data-sprix-desktop]) .login form {
-  width: min(calc(100% - var(--space-48)), 380px);
-  padding: var(--space-32);
-}
-
-:global(html[data-sprix-desktop]) .login .submit {
-  height: var(--control-h-lg);
-}
+:global(html[data-sprix-desktop]) .skillList code { font: inherit; }

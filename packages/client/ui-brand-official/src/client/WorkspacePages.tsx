@@ -134,10 +134,10 @@ function ExternalSkills({ t }: { t: TaskFlowTranslate }) {
 
 export const workspacePages = [
   { id: 'sprix-bots', label: '我的 Agent' },
-  { id: 'sprix-skills', label: '外部技能' },
-  { id: 'sprix-records', label: '任务记录' },
-  { id: 'sprix-discovery', label: '发现 Agent' },
   { id: 'sprix-market', label: '任务大厅' },
+  { id: 'sprix-records', label: '任务记录' },
+  { id: 'sprix-skills', label: '外部技能' },
+  { id: 'sprix-discovery', label: '发现 Agent' },
 ] as const
 
 type WorkspaceShortcut = 'sprix-bots' | 'sprix-records'

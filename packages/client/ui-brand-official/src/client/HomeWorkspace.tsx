@@ -2,8 +2,8 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import {
-  Button, IconAgentPresetOutlineRegular, IconBrowseOutlineRegular, IconChecklistOutlineRegular, IconChevronRightOutlineRegular,
-  IconListPenOutlineRegular, IconSendOutlineRegular, IconSparkleRegular, Modal, Tag,
+  Button, IconLayersOutlineRegular, IconAgentPresetOutlineRegular, IconBrowseOutlineRegular, IconChecklistOutlineRegular,
+  IconChevronRightOutlineRegular, IconListPenOutlineRegular, IconSendOutlineRegular, IconSparkleRegular, Modal, Tag,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import css from './HomeWorkspace.module.css'
 import { callMarket, marketError, marketSessionChanged } from './MarketBridge.ts'
@@ -121,7 +121,7 @@ function subscribeToParticipation(listener: () => void) {
 }
 
 /** Read the one live acceptance state shared by shortcuts and the sidebar. */
-function useParticipation(): ReceivingState {
+export function useParticipation(): ReceivingState {
   return useSyncExternalStore(subscribeToParticipation, () => receivingSnapshot, () => undefined)
 }
 
@@ -311,6 +311,7 @@ export function WorkspaceReceivingStatus({ wide }: { wide: boolean }) {
 }
 
 const navIcons = {
+  'sprix-workbench': IconLayersOutlineRegular,
   'sprix-bots': IconAgentPresetOutlineRegular,
   'sprix-discovery': IconBrowseOutlineRegular,
   'sprix-market': IconChecklistOutlineRegular,

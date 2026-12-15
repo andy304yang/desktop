@@ -909,8 +909,8 @@
 }
 
 :global(html[data-sprix-desktop]) .root .panelRow {
-  height: var(--control-h-icon);
-  min-height: var(--control-h-icon);
+  height: var(--control-h-lg);
+  min-height: var(--control-h-lg);
   font: var(--sprix-font-ui);
 }
 
@@ -922,4 +922,20 @@
 
 :global(html[data-sprix-desktop]) .root:has(:global([data-sprix-sidebar-brand])) .panelEntryActive {
   background: transparent;
+}
+
+:global(html[data-sprix-desktop]) .brandName { font: var(--sprix-font-section); }
+:global(html[data-sprix-desktop]) .root:not(.collapsed) .newSession {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  font: var(--sprix-font-ui);
+}
+@media (hover: hover) {
+  :global(html[data-sprix-desktop]) .root:not(.collapsed) .newSession:hover { background: var(--bg-interactive-hover); }
+}
+:global(html[data-sprix-desktop]) .root > .panelList { max-height: 46vh; overflow: auto; }
+:global(html[data-sprix-desktop]) .root > .panelList > * { flex-shrink: 0; }
+@media (max-height: 680px) {
+  :global(html[data-sprix-desktop]) .root .panelRow { height: var(--control-h-md); min-height: var(--control-h-md); }
 }

@@ -3,6 +3,8 @@ import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { bindSnapshotSelector } from '@deepseek-ai/dsh-client-ui-renderer/src/client/bind.ts'
+import type { createOrderGuideStore } from '../src/client/FirstOrder.tsx'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { apply, inject } from '../src/client/index.ts'
 import { OfficialBrandMark } from '../src/client/Brand.tsx'
@@ -34,8 +36,8 @@ async function bench(declare = true) {
   const slots = ctx.get('slots') as SlotRegistry
   const declareHoles = () => slots.register({
     name: 'root',
-    children: Object.fromEntries([...HOLES, HERO_FRAME, 'sidebar.brand.name', 'main'].map(name => [name, {
-      kind: name === HERO_FRAME ? 'hoc' : name === 'main' ? 'keyed' : 'single',
+    children: Object.fromEntries([...HOLES, HERO_FRAME, 'sidebar.brand.name', 'main', 'shell.overlay'].map(name => [name, {
+      kind: name === 'shell.overlay' ? 'list' : name === HERO_FRAME ? 'hoc' : name === 'main' ? 'keyed' : 'single',
       scope: 'root',
     }])),
   } as never, () => null)
@@ -305,4 +307,213 @@ describe('official browser-brand plugin', () => {
     expect(icon?.getAttribute('width')).toBe('24')
     expect(icon?.getAttribute('height')).toBe('24')
   })
+})
+
+function desktopEntries(slots: SlotRegistry) {
+  const overlay = slots.entries('shell.overlay').find(entry => entry.options.id === 'sprix-login')!
+  const workspace = slots.entries('main').find(entry => entry.options.key === 'sprix-workbench')!
+  expect(overlay.store).toBe(workspace.store)
+  const store = (overlay.store as ReturnType<typeof createOrderGuideStore>).create()
+  const shared = { useStore: bindSnapshotSelector(store), actions: store.actions }
+  const injected = overlay.inject!() as {
+    hooks: { loginScheme: { subscribe: (notify: () => void) => () => void; getSnapshot: () => 'light' | 'dark' | undefined } }
+    setScheme: (scheme: 'light' | 'dark') => void
+  }
+  const theme = { useLoginScheme: bindSnapshotSelector(injected.hooks.loginScheme), setScheme: injected.setScheme }
+  const Overlay = overlay.component as React.ComponentType<typeof shared & typeof theme & { t: TaskFlowTranslate }>
+  const Workspace = workspace.component as React.ComponentType<typeof shared & MainProps>
+  return {
+    Login: () => <Overlay {...shared} {...theme} t={t} />,
+    Main: () => <Workspace {...shared} t={t} useRemoteAccess={() => false} />,
+  }
+}
+
+it.each([
+  { blank: true, draft: '', panel: undefined, opens: true },
+  { blank: false, draft: '', panel: undefined, opens: false },
+  { blank: true, draft: '保留草稿', panel: undefined, opens: false },
+  { blank: true, draft: '', panel: 'sprix-market', opens: false },
+])('chooses the signed-in landing panel after session restoration %j', async ({ blank, draft, panel, opens }) => {
+  const { ctx, slots } = await bench()
+  const selectPanel = vi.fn()
+  const checked = vi.fn()
+  vi.stubGlobal('sprixTestMarket', { call: async (action: string) => action === 'session' ? true : checked() })
+  ctx.provide('layout', { panelInfo: { getSnapshot: () => ({ activePanelId: panel }) }, selectPanel } as never)
+  ctx.provide('sessions', { list: { getSnapshot: () => ({ byId: { restored: { id: 'restored', blank } } }) } } as never)
+  ctx.provide('uiSession', { adapter: { current: { getSnapshot: () => ({ key: 'restored', hooks: {
+    input: { getSnapshot: () => ({ draft, phase: 'plain', attachmentIds: [] }) },
+  } }) } } } as never)
+  await ctx.plugin({ inject, apply }).await()
+  const { Login } = desktopEntries(slots)
+  await act(async () => { render(<Login />) })
+  expect(checked).toHaveBeenCalled()
+  if (opens) expect(selectPanel).toHaveBeenCalledExactlyOnceWith('sprix-workbench')
+  else expect(selectPanel).not.toHaveBeenCalled()
+})
+
+it.each([false, true])('merges delayed automatic onboarding with the manual example (dismissed %s)', async (dismissed) => {
+  const { ctx, slots } = await bench()
+  let release!: (id: string) => void
+  const reservation = new Promise<string>((resolve) => { release = resolve })
+  const call = vi.fn(async (action: string) => {
+    if (action === 'session') return true
+    if (action === 'gettingStarted') return reservation
+    if (action === 'accountProfile') return { id: 'owner' }
+    if (action === 'accepted') return []
+  })
+  vi.stubGlobal('sprixTestMarket', { call })
+  await ctx.plugin({ inject, apply }).await()
+  const { Login, Main } = desktopEntries(slots)
+  const show = HTMLDialogElement.prototype.showModal
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  try {
+    const view = render(<><Login /><Main /></>)
+    fireEvent.click(await view.findByText('查看接单示例'))
+    fireEvent.click(view.getByText('查看交付作品'))
+    if (dismissed) fireEvent.click(view.getByText('跳过'))
+    await act(async () => { release('reservation') })
+    expect(view.queryAllByRole('dialog')).toHaveLength(dismissed ? 0 : 1)
+    expect(!!view.queryByText('查看验收结果')).toBe(!dismissed)
+    expect(call.mock.calls.filter(([action]) => action === 'gettingStartedShown')).toHaveLength(1)
+  } finally {
+    HTMLDialogElement.prototype.showModal = show
+  }
+})
+
+it('switches the installed theme from the login overlay without requiring an injected property', async () => {
+  const { ctx, slots } = await bench()
+  vi.stubGlobal('sprixTestMarket', { call: async () => false })
+  let colorScheme = 'light'
+  const setTheme = vi.fn((value: string) => {
+    colorScheme = value
+    ctx.emit('theme/change', { active: { colorScheme } } as never)
+  })
+  ctx.provide('theme', { getTheme: () => ({ active: { colorScheme } }), setTheme } as never)
+  await ctx.plugin({ inject, apply }).await()
+  const { Login } = desktopEntries(slots)
+  const view = render(<Login />)
+  fireEvent.click(await view.findByLabelText('切换到深色模式'))
+  expect(setTheme).toHaveBeenCalledWith('dark')
+  fireEvent.click(await view.findByLabelText('切换到浅色模式'))
+  expect(setTheme).toHaveBeenCalledWith('light')
+})
+
+it.each(['preview', 'chat', 'interaction', 'retry'] as const)('respects work already in progress and records a shown example (%s)', async (scenario) => {
+  const { ctx, slots } = await bench()
+  let panel = 'sprix-workbench'
+  ctx.provide('layout', { panelInfo: { getSnapshot: () => ({ activePanelId: panel }) } } as never)
+  let release!: (id: string) => void
+  const reservation = new Promise<string>((resolve) => { release = resolve })
+  let acknowledgements = 0
+  const call = vi.fn(async (action: string) => {
+    if (action === 'session') return true
+    if (action === 'gettingStarted') return reservation
+    if (action === 'gettingStartedShown' && ++acknowledgements === 1 && scenario === 'retry') throw new Error('offline')
+    if (action === 'accountProfile') return { id: 'owner' }
+    if (action === 'accepted') return []
+  })
+  vi.stubGlobal('sprixTestMarket', { call })
+  await ctx.plugin({ inject, apply }).await()
+  const { Login, Main } = desktopEntries(slots)
+  const show = HTMLDialogElement.prototype.showModal
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  try {
+    const view = render(<><Login /><Main /></>)
+    const manual = await view.findByText('查看接单示例')
+    const preview = document.createElement('dialog')
+    if (scenario === 'preview') {
+      view.container.append(preview)
+      preview.showModal()
+    }
+    if (scenario === 'chat') panel = ''
+    if (scenario === 'interaction') fireEvent.keyDown(window, { key: 'Tab' })
+    await act(async () => { release('reservation') })
+    if (scenario === 'retry') {
+      fireEvent.click(view.getByText('跳过'))
+      expect(acknowledgements).toBe(1)
+    } else {
+      expect(view.queryByText('跳过')).toBeNull()
+      expect(acknowledgements).toBe(0)
+    }
+    preview.remove()
+    panel = 'sprix-workbench'
+    fireEvent.click(manual)
+    await view.findByText('跳过')
+    expect(acknowledgements).toBe(scenario === 'retry' ? 2 : 1)
+    await act(async () => { window.dispatchEvent(new Event('online')) })
+    expect(acknowledgements).toBe(scenario === 'retry' ? 2 : 1)
+    expect(call).toHaveBeenCalledWith('gettingStartedShown', { sessionId: 'reservation' })
+  } finally {
+    HTMLDialogElement.prototype.showModal = show
+  }
+})
+
+it.each(['reject', 'resolve', 'unmount'] as const)('coalesces recovery while a welcome receipt is pending (%s)', async (outcome) => {
+  const { ctx, slots } = await bench()
+  ctx.provide('layout', { panelInfo: { getSnapshot: () => ({ activePanelId: 'sprix-workbench' }) } } as never)
+  let finish!: () => void
+  let requests = 0
+  const call = vi.fn(async (action: string) => {
+    if (action === 'session') return true
+    if (action === 'gettingStarted') return 'reservation'
+    if (action === 'gettingStartedShown' && ++requests === 1) {
+      await new Promise<void>((resolve) => { finish = resolve })
+      if (outcome !== 'resolve') throw new Error('offline')
+    }
+  })
+  vi.stubGlobal('sprixTestMarket', { call })
+  await ctx.plugin({ inject, apply }).await()
+  const { Login } = desktopEntries(slots)
+  const show = HTMLDialogElement.prototype.showModal
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  try {
+    const view = render(<Login />)
+    await view.findByText('跳过')
+    window.dispatchEvent(new Event('online'))
+    window.dispatchEvent(new Event('online'))
+    expect(requests).toBe(1)
+    if (outcome === 'unmount') view.unmount()
+    await act(async () => { finish() })
+    expect(requests).toBe(outcome === 'reject' ? 2 : 1)
+  } finally {
+    HTMLDialogElement.prototype.showModal = show
+  }
+})
+
+it.each(['manual', 'online', 'pending'] as const)('records a manual example after an initial reservation failure (%s)', async (recovery) => {
+  const { ctx, slots } = await bench()
+  ctx.provide('layout', { panelInfo: { getSnapshot: () => ({ activePanelId: 'sprix-workbench' }) } } as never)
+  let requests = 0
+  let fail!: () => void
+  const call = vi.fn(async (action: string) => {
+    if (action === 'session') return true
+    if (action === 'accountProfile') return { id: 'owner' }
+    if (action === 'accepted') return []
+    if (action === 'gettingStarted') {
+      if (++requests === 1 && recovery === 'pending') await new Promise<void>((resolve) => { fail = resolve })
+      if (requests === 1 || (recovery === 'online' && requests === 2)) throw new Error('offline')
+      return 'reservation'
+    }
+  })
+  vi.stubGlobal('sprixTestMarket', { call })
+  await ctx.plugin({ inject, apply }).await()
+  const { Login, Main } = desktopEntries(slots)
+  const show = HTMLDialogElement.prototype.showModal
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  try {
+    const view = render(<><Login /><Main /></>)
+    const manual = await view.findByText('查看接单示例')
+    await act(async () => { fireEvent.click(manual) })
+    fireEvent.click(await view.findByText('跳过'))
+    await act(async () => {
+      if (recovery === 'pending') fail()
+      if (recovery === 'online') window.dispatchEvent(new Event('online'))
+    })
+    expect(call).toHaveBeenCalledWith('gettingStartedShown', { sessionId: 'reservation' })
+    await act(async () => { window.dispatchEvent(new Event('online')) })
+    expect(call.mock.calls.filter(([name]) => name === 'gettingStartedShown')).toHaveLength(1)
+    expect(view.queryByText('跳过')).toBeNull()
+  } finally {
+    HTMLDialogElement.prototype.showModal = show
+  }
 })

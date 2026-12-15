@@ -925,3 +925,25 @@ it('rechecks provider, price, identity and eligibility before server writes', as
   await expect(client.request('cancelClaim', { accountId, id, confirmed: 'yes' })).resolves.toMatchObject({ status: 'CANCELLED' })
   expect(writes).toHaveLength(5)
 })
+
+it('previews bounded video and CSV responses and rejects mislabeled or oversized downloads', async () => {
+  fixture.userData = await mkdtemp(join(tmpdir(), 'sprix-preview-'))
+  await writeFile(join(fixture.userData, 'sprix-test-session.bin'), JSON.stringify({
+    accessToken: 'fixture', refreshToken: 'fixture-refresh', accessExpiresAt: new Date(Date.now() + 600_000).toISOString(),
+  }))
+  const path = '/api/tasks/12345678-1234-1234-1234-123456789abc/artifacts/12345678-1234-1234-1234-123456789aaa'
+  const accountId = '1000000001'
+  let body = '0000ftypisom'
+  let size = 12
+  vi.stubGlobal('fetch', async (url: URL) => url.pathname === '/api/auth/me' ? Response.json({ id: accountId })
+    : new Response(body, { headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(size) } }))
+  const preview = createMarketClient().request
+  const input = { path, accountId, fileName: '成片.mp4' }
+  await expect(preview('taskFilePreview', input)).resolves.toMatchObject({ mediaType: 'video/mp4' })
+  size = 9 * 1024 * 1024
+  await expect(preview('taskFilePreview', input)).rejects.toThrow()
+  body = '名称,数量'
+  size = Buffer.byteLength(body)
+  await expect(preview('taskFilePreview', input)).rejects.toThrow()
+  await expect(preview('taskFilePreview', { ...input, fileName: '明细.csv' })).resolves.toMatchObject({ mediaType: 'text/csv' })
+})

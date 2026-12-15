@@ -1,9 +1,13 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { DesktopLogin } from '../src/client/DesktopMarket.tsx'
+import { DesktopLogin as Login } from '../src/client/DesktopMarket.tsx'
 import { marketSessionChanged } from '../src/client/MarketBridge.ts'
 import { taskFlowEn, taskFlowZh } from './task-flow-locale.client.ts'
+
+function DesktopLogin({ t }: Pick<React.ComponentProps<typeof Login>, 't'>) {
+  return <Login t={t} guide={{ open: false, show: vi.fn(), close: vi.fn() }} canAutoShow={() => false} />
+}
 
 afterEach(() => {
   cleanup()
@@ -32,7 +36,7 @@ it('uses the English locale for session recovery, sign-in, and activation', asyn
   expect(retry.getAttribute('aria-busy')).toBe('true')
   expect(document.activeElement).toBe(retry)
   const phone = await screen.findByLabelText(/^Phone number/)
-  const heading = screen.getByText('Sign in to your workspace', { selector: 'h1' })
+  const heading = screen.getByText('Sign in to 闪电AI', { selector: 'h1' })
   expect(heading.closest('dialog')?.getAttribute('aria-label')).toBe(heading.textContent)
   expect(document.activeElement).toBe(heading)
   expect(screen.getByText('Your phone number changed. Sign in again with your new number.')).toBeTruthy()
@@ -109,4 +113,14 @@ it('asks for an invitation after verifying the phone and signs in only after act
     ['activate', { invitationCode: 'bad-invitation' }],
     ['activate', { invitationCode: 'fixture-invitation' }],
   ])
+})
+
+it('keeps the brand in the header and the sign-in fields accessible without duplicate labels', async () => {
+  vi.stubGlobal('sprixTestMarket', { call: async () => false })
+  render(<DesktopLogin t={taskFlowZh} />)
+  await screen.findByText('登录闪电AI', { selector: 'h1' })
+  expect(screen.getByText('闪电AI').closest('header')).toBeTruthy()
+  expect(screen.getByLabelText('手机号')).toBe(screen.getByPlaceholderText('手机号'))
+  expect(screen.getByLabelText('短信验证码')).toBe(screen.getByPlaceholderText('短信验证码'))
+  expect(screen.getByText('登录').closest('button')).toHaveProperty('disabled', true)
 })

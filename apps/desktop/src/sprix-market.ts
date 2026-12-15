@@ -48,7 +48,7 @@ const paymentCodes = new Map([
 const validUuid = new RegExp('^' + uuid + '$', 'i')
 const withdrawalUncertain = '暂时无法确认结果，请查看提现记录或重试同一笔申请。'
 const taskFilePaths = new RegExp(`^/api/(?:(?:task-groups|tasks)/${uuid}/(?:attachments|artifacts)|tasks/accepted/${uuid}/artifacts)/${uuid}$`, 'i')
-const previewTypes = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'text/plain', 'text/markdown'])
+const previewTypes = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'text/plain', 'text/markdown', 'text/csv', 'video/mp4', 'video/webm'])
 const previewByteLimit = 8 * 1024 * 1024
 
 function acceptedProgress(value: unknown, taskId: string, attempt: AcceptedCardAttempt): AcceptedProgress[] | null {
@@ -178,19 +178,30 @@ async function fetchTaskFile(path: string, token: string, signal: AbortSignal) {
 
 async function previewTaskFile(path: string, token: string, fileName?: string) {
   const { body, mediaType, length } = await fetchTaskFile(path, token, AbortSignal.timeout(30000))
-  const genericMarkdown = (!mediaType || mediaType === 'application/octet-stream') && /\.(?:md|markdown)$/i.test(fileName ?? '')
-  if ((!genericMarkdown && !previewTypes.has(mediaType)) || length > previewByteLimit) {
+  let type = mediaType
+  if (!type || type === 'application/octet-stream') {
+    const name = fileName ?? ''
+    if (/\.(?:md|markdown)$/i.test(name)) type = 'text/markdown'
+    else if (/\.csv$/i.test(name)) type = 'text/csv'
+    else if (/\.mp4$/i.test(name)) type = 'video/mp4'
+    else if (/\.webm$/i.test(name)) type = 'video/webm'
+  }
+  if (!previewTypes.has(type) || length > previewByteLimit) {
     await body.cancel().catch(() => {})
-    throw new Error(previewTypes.has(mediaType) ? '文件太大，无法在线预览' : '此文件格式请下载后打开')
+    throw new Error(previewTypes.has(type) ? '文件太大，无法在线预览' : '此文件格式请下载后打开')
   }
   const bytes = await readPreviewBytes(body, previewByteLimit)
-  if (genericMarkdown) {
+  if ((type === 'video/mp4' && bytes.toString('ascii', 4, 8) !== 'ftyp')
+    || (type === 'video/webm' && bytes.subarray(0, 4).toString('hex') !== '1a45dfa3')) {
+    throw new Error('无法预览此视频，可以下载原文件。')
+  }
+  if (type === 'text/csv' || (type === 'text/markdown' && type !== mediaType)) {
     try {
       if (bytes.includes(0)) throw new Error('non-text bytes')
       new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-    } catch { throw new Error('无法读取此 Markdown 文件，可以下载原文件。') }
+    } catch { throw new Error(type === 'text/csv' ? '无法读取此 CSV 文件，可以下载原文件。' : '无法读取此 Markdown 文件，可以下载原文件。') }
   }
-  return { dataBase64: bytes.toString('base64'), mediaType: genericMarkdown ? 'text/markdown' : mediaType }
+  return { dataBase64: bytes.toString('base64'), mediaType: type }
 }
 
 async function readPreviewBytes(body: ReadableStream<Uint8Array>, maxBytes: number) {
