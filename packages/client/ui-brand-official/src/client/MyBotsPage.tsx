@@ -1,7 +1,8 @@
 import { DesktopMcpApps, type DesktopMcpRemote } from './DesktopMcpApps.tsx'
 import { DesktopBotSkills, type DesktopSkillsRemote } from './DesktopBotSkills.tsx'
 import {
-  Button, IconAgentPresetOutlineRegular, IconAppsAddOutlineRegular, IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular,
+  Button, ContentState, InlineFeedback, IconAgentPresetOutlineRegular, IconAppsAddOutlineRegular,
+  IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular,
   IconChevronRightOutlineRegular, IconPanelLeftOutlineRegular, IconRefreshOutlineRegular, Input, Menu, Modal,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref, type RefCallback } from 'react'
@@ -301,7 +302,8 @@ function MyBotsView({ accountId, rightWorkspace, mcp, skills, t, recoveryFocusRe
       data-app-settings={showAppSettings || showSkills ? true : undefined}>
       {showAppSettings ? <DesktopMcpApps
         remote={showAppSettings} agentName={agentName} onBack={backToOverview} onClose={closePanel} t={t}/>
-        : showSkills ? <DesktopBotSkills key={selection} remote={skills} profile={local} onBack={backToOverview} onClose={closePanel}/> : <>
+        : showSkills ? <DesktopBotSkills t={t} key={selection} remote={skills} profile={local}
+          onBack={backToOverview} onClose={closePanel}/> : <>
           <div className={agentCss.detailIdentity}>{identity}</div>
           {!linked && <p className={agentCss.summary}>{local?.duties ?? defaultDuties}</p>}
           {local && <div className={css.actions}>
@@ -313,7 +315,7 @@ function MyBotsView({ accountId, rightWorkspace, mcp, skills, t, recoveryFocusRe
             <p>{local.name} · {t('agent.history')}</p>
             {edit.name !== null && <Input maxLength={160} disabled={saving} aria-label={t('agent.rename')}
               value={edit.name} onChange={event => setEdit({ id: local.id, name: event.target.value })}/>}
-            {saveError && <p role="alert">{saveError}</p>}
+            {saveError && <InlineFeedback kind="error">{saveError}</InlineFeedback>}
             <div className={css.actions}>
               <Button disabled={saving} onClick={() => setEdit(undefined)}>{t('market.back')}</Button>
               <Button variant="primary" disabled={edit.name !== null && !edit.name.trim()} loading={saving} onClick={async () => {
@@ -357,7 +359,7 @@ function MyBotsView({ accountId, rightWorkspace, mcp, skills, t, recoveryFocusRe
             {linked.capabilityOverview && <section className={agentCss.detailGroup}>
               <h3 className={css.sectionTitle}>能力概览</h3><p className={agentCss.summary}>{linked.capabilityOverview}</p>
             </section>}
-            {linked.profilePreview?.evaluationId && <LinkedBotProfile
+            {linked.profilePreview?.evaluationId && <LinkedBotProfile t={t}
               key={linked.id + ':' + linked.profilePreview.evaluationId} accountId={accountId}
               agentId={linked.id} evaluationId={linked.profilePreview.evaluationId} />}
           </>}
@@ -417,10 +419,10 @@ function MyBotsView({ accountId, rightWorkspace, mcp, skills, t, recoveryFocusRe
               setConnecting(externalBotHosts[0].id)
             }}>{t('connect.title')}</Button>}
         </div>
-        {listState !== 'ready' && <p role="status" className={agentCss.notice}>
-          {t(listState === 'loading' ? 'agent.connectionLoading' : 'agent.connectionUnknown')}
-        </p>}
-        {listNotice && <p className={`${agentCss.notice} ${agentCss.failure}`} role="status">{listNotice}</p>}
+        {listState === 'loading' && <ContentState kind="loading" label={t('agent.connectionLoading')} />}
+        {listState === 'failed' && <InlineFeedback kind="error">
+          <span>{t('agent.connectionUnknown')}</span>{listNotice && <> · <span>{listNotice}</span></>}
+        </InlineFeedback>}
         <div className={`${agentCss.rows} ${css.listDivider}`}>
           {externalBotHosts.map((item) => {
             const agent = agents.find(value => value.agentType === item.type)
@@ -451,7 +453,7 @@ function MyBotsView({ accountId, rightWorkspace, mcp, skills, t, recoveryFocusRe
         setCreation(undefined)
         openDetail(id)
       }} onSave={() => { setDraftSaved(true) }} />}
-    {creation === 'import' && <AgentImportDialog accountId={accountId} close={closeCreation} onCreate={createFromScan}/>}
+    {creation === 'import' && <AgentImportDialog t={t} accountId={accountId} close={closeCreation} onCreate={createFromScan}/>}
     {connecting && <ExternalBotConnectDialog initialHost={connecting}
       chooseHost={!document.documentElement.hasAttribute('data-sprix-desktop') || connectTrigger.current === connectGroupTrigger.current}
       close={closeConnection} t={t} />}

@@ -3,7 +3,6 @@
 .secondary, .status, .notice { color: var(--market-muted); font: var(--dsw-font-xs-13); }
 .groupHeading .secondary, .rowTitle small { font: var(--dsw-font-xxs-12); }
 .notice { margin: 0 0 var(--dsw-space-8); }
-.failure { color: var(--dsw-alias-state-error-primary); }
 .notice:where([role='status']) { overflow-wrap: anywhere; }
 
 .rows { --sprix-workbench-divider-start: calc(var(--dsw-inset-row) + 28px); display: grid; min-width: 0; }

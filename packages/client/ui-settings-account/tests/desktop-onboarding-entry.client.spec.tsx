@@ -163,7 +163,7 @@ it.each([false, true])('covers the workspace until initial onboarding eligibilit
   const view = mount(done, true)
   expect(appRoot.inert).toBe(true)
   expect(appRoot.style.opacity).toBe('0')
-  expect(screen.getByRole('status').textContent).toBe(zh.onboardingLoading)
+  expect(screen.getByRole('status', { name: zh.onboardingLoading }).getAttribute('aria-busy')).toBe('true')
   view.resolve()
   expect(screen.queryByRole('status')).toBeNull()
   expect(appRoot.inert).toBe(!done)

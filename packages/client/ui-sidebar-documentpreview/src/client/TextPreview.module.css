@@ -194,30 +194,6 @@
   margin: 0;
 }
 
-/* A capsule holding the refresh glyph and the retry word. `flex: none` keeps
-   its height when the empty column runs out of room in a short panel. */
-.retry {
-  display: inline-flex;
-  flex: none;
-  gap: 6px;
-  align-items: center;
-  height: 32px;
-  padding: 0 14px 0 12px;
-  color: var(--dsw-alias-label-primary);
-  font-size: var(--dsh-content-font-size-secondary, 13px);
-  font-family: inherit;
-  background: transparent;
-  border: 0.5px solid var(--dsw-alias-border-l2);
-  border-radius: var(--dsw-radius-md);
-  cursor: pointer;
-}
-
-@media (hover: hover) {
-  .retry:hover {
-    background: var(--dsw-alias-interactive-bg-hover);
-  }
-}
-
 /* The type's 16px sheet before the chip's text; the chip's title row centres
    it on the text's line and spaces it. */
 .titleIcon {

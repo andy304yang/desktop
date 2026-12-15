@@ -43,7 +43,7 @@ it.each(['restored account', 'signed out', 'focus moved'] as const)(
     const retry = screen.getByRole('button', { name: '重试' })
     retry.focus()
     fireEvent.click(retry)
-    expect(await screen.findByText('正在核对当前账户…')).toBeTruthy()
+    expect((await screen.findByRole('status', { name: '正在核对当前账户…' })).getAttribute('aria-busy')).toBe('true')
     expect(document.activeElement).toBe(retry)
     expect(retry.getAttribute('aria-busy')).toBe('true')
     fireEvent.click(retry)

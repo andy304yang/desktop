@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { InlineFeedback, Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { SprixProfile, sprixMarket } from './SprixWallet.tsx'
 import css from './SprixWallet.module.css'
 import accountCss from './AccountSection.module.css'
@@ -97,7 +97,7 @@ export function SprixPhoneChange({ profile, market, onClose }: {
           {seconds > 0 ? seconds + ' 秒后重新获取' : sentTo === target ? '重新获取验证码' : '获取验证码'}
         </Button>
       </div>
-      {error && <p role="alert">{error}</p>}
+      {error && <InlineFeedback kind="error">{error}</InlineFeedback>}
       <div className={accountCss.actions}>
         <Button type="button" variant="outline" disabled={busy} onClick={close}>取消</Button>
         {verified && <Button type="button" variant="outline" disabled={busy} onClick={() => void run(async () => {

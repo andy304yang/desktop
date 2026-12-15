@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react'
-import { Button, Checkbox, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { InlineFeedback, Button, Checkbox, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { sprixMarket } from './SprixWallet.tsx'
 import { SprixJobEligibility, type JobEligibility } from './SprixJobEligibility.tsx'
 import type { AccountTranslate } from './locales.ts'
@@ -171,6 +171,6 @@ export function SprixReceivingAccount({ accountId, current, market, onClose, onB
           </div>
         </>}
       </>}
-    {error && <p role="alert">{error}</p>}
+    {error && <InlineFeedback kind="error">{error}</InlineFeedback>}
   </Modal>
 }

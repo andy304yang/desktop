@@ -1,7 +1,7 @@
 /** Coordinates onboarding navigation, transitions and the shared native recharge page. */
 import type { ProductEventMap } from '@deepseek-ai/dsh-client-product-analytics/client'
 import { useEffect, useRef, useState } from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { ContentState, InlineFeedback, RetryButton } from '@deepseek-ai/dsh-client-ui-primitives'
 import { hasOnboardingCredit } from './onboarding-balance.ts'
 import { OnboardingSurface } from './OnboardingSurface.tsx'
 import type { DesktopOnboardingProps } from './onboarding-contract.ts'
@@ -76,7 +76,7 @@ export function DesktopOnboarding({
     track?.('onboarding_popup_click', { popup_name: dialog === 'skip' ? 'skip_setting' : 'skip_charge', button_name })
   }
   if (state.visible && state.status === 'loading') return <OnboardingSurface>
-    <div className={css.loading} role="status">{t('onboardingLoading')}</div>
+    <div className={css.loading}><ContentState kind="loading" label={t('onboardingLoading')} /></div>
   </OnboardingSurface>
   if (!state.visible || pageName === undefined) return null
   const click = (button_name: ProductEventMap['onboarding_page_click']['button_name']) => {
@@ -111,7 +111,11 @@ export function DesktopOnboarding({
           onSelect={(purpose) => { void update({ purpose }) }} onContinue={() => { click('next'); purposeNext() }} />}
         {step === 'process' && <OnboardingProcessStep t={t} heading={heading} busy={busy} process={progress.process}
           onSelect={(process) => { void update({ process }) }} onComplete={() => { click('next'); void complete('completed') }} />}
-        {state.error !== null && <div className={css.status} role="alert">{t('onboardingSaveFailed')}<Button disabled={busy} onClick={() => { void retry() }}>{t('onboardingRetry')}</Button></div>}
+        {state.error !== null && <div className={css.status}>
+          <InlineFeedback kind="error" action={<RetryButton loading={busy} onClick={() => { void retry() }}>{t('onboardingRetry')}</RetryButton>}>
+            {t('onboardingSaveFailed')}
+          </InlineFeedback>
+        </div>}
         {step !== 'welcome' && <footer className={css.navigation}>
           <button type="button" disabled={busy} onClick={() => { click('back'); go(step === 'credit' ? 'welcome' : step === 'purpose' ? 'credit' : 'purpose') }}><span className={css.backIcon} style={{ maskImage: `url(${backIcon})` }} aria-hidden="true" />{t('onboardingBack')}</button>
           <button type="button" disabled={busy} onClick={() => { click('skip'); setDialog(step === 'credit' ? 'credit-skip' : 'skip') }}>{t('onboardingSkip')}</button>

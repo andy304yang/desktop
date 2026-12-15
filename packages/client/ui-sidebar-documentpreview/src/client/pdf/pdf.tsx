@@ -1,6 +1,6 @@
 /** PDF page presentation; binary content and tab information come from the document owner. */
 import { useCallback, useEffect, useRef, useState, type ComponentType, type CSSProperties, type ReactNode } from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { ContentState, RetryButton } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
 import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
 import type { DocumentPreviewProps } from '../document/contract.ts'
@@ -81,13 +81,11 @@ export function PdfBody(props: PdfBodyProps & { readonly loading: ReactNode }): 
       void session.dispose()
     }
   }, [data, tab.signal, attempt])
-  if (data === undefined) return <p className={css.status} role="alert">{t('unsupported')}</p>
+  if (data === undefined) return <ContentState kind="error" label={t('unsupported')} />
   if (load?.data !== data) return props.loading
   if (load.kind === 'failed') {
-    return <div className={css.status} role="alert">
-      <span>{failureText(load.error, t)}</span>
-      <Button size="sm" onClick={() => { setAttempt(value => value + 1) }}>{t('retry')}</Button>
-    </div>
+    return <ContentState kind="error" label={failureText(load.error, t)}
+      action={<RetryButton onClick={() => { setAttempt(value => value + 1) }}>{t('retry')}</RetryButton>} />
   }
   const pages = <section className={css.body} data-pdf-preview>
     {Array.from({ length: load.document.numPages }, (_, index) => (
@@ -193,10 +191,8 @@ function PdfPage({ document, page, requested: initiallyRequested, onVisible, sig
     {failure === undefined && state !== 'ready' && (requested
       ? <div className={css.placeholder} role="status" aria-label={t('rendering')} />
       : <div className={css.placeholder} />)}
-    {failure !== undefined && <div className={css.status} role="alert">
-      <span>{failureText(failure.error, t)}</span>
-      <Button size="sm" onClick={() => { setAttempt(value => value + 1) }}>{t('retry')}</Button>
-    </div>}
+    {failure !== undefined && <ContentState kind="error" label={failureText(failure.error, t)}
+      action={<RetryButton onClick={() => { setAttempt(value => value + 1) }}>{t('retry')}</RetryButton>} />}
     <div className={`${css.surface} ${zoomSurfaceClass}`} data-document-zoom-surface
       style={{ '--document-zoom-width': `${width ?? 0}px` } as CSSProperties}
       hidden={state !== 'ready'}>

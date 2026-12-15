@@ -1,7 +1,7 @@
 /** Desktop Platform viewport; the native child owns remote content and credentials. */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Button, IconChevronLeftOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { ContentState, RetryButton, IconChevronLeftOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PlatformPage } from './platform-pages.ts'
 import css from './PlatformOverlay.module.css'
 import { acquireOverlayInert } from './overlay-inert.ts'
@@ -76,11 +76,9 @@ export function PlatformOverlay({ bridge, page, backLabel, loadingLabel, failure
       </div>
     </header>
     <div ref={viewport} className={css.viewport}>
-      {status !== 'loaded' && <div className={css.status} role="status" aria-label={status === 'loading' ? loadingLabel : undefined}>
-        {status === 'failed' ? <>
-          <span className={css.failure}>{failureLabel}</span>
-          <Button variant="outline" className={css.retry} onClick={() => { setAttempt(value => value + 1) }}>{retryLabel}</Button>
-        </> : <span className={css.spinner} aria-hidden="true" />}
+      {status !== 'loaded' && <div className={css.status}>
+        <ContentState kind={status === 'failed' ? 'error' : 'loading'} label={status === 'failed' ? failureLabel : loadingLabel}
+          action={status === 'failed' && <RetryButton onClick={() => { setAttempt(value => value + 1) }}>{retryLabel}</RetryButton>} />
       </div>}
     </div>
   </div>, document.body)

@@ -2,7 +2,7 @@
 import { useEffect, type ReactNode } from 'react'
 import type { PropsLocale, PropsRenderSlots, PropsStore, SlotHookFactory } from '@deepseek-ai/dsh-client-ui-slots'
 import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
-import { Button, FileTypeIcon, classifyFileType } from '@deepseek-ai/dsh-client-ui-primitives'
+import { ContentState, RetryButton, FileTypeIcon, classifyFileType } from '@deepseek-ai/dsh-client-ui-primitives'
 import { pathPartsOf } from '@deepseek-ai/dsh-util-workspace-path'
 import type { UseSidebarRightTabInfo } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type { DocumentBodyOwner, DocumentPreviewProps } from '../document/contract.ts'
@@ -64,8 +64,8 @@ export function OfficeBody(props: OfficeBodyProps): ReactNode {
     const { name } = pathPartsOf(resourceAddress)
     return <div className={common.empty} data-textpreview-failed={view.failure.code}>
       <FileTypeIcon kind={classifyFileType(name)} size={36} />
-      <p className={common.emptyLine}>{view.failure.message}</p>
-      <Button size="sm" onClick={request.reload}>{t('retry')}</Button>
+      <ContentState kind="error" label={view.failure.message}
+        action={<RetryButton onClick={request.reload}>{t('retry')}</RetryButton>} />
     </div>
   }
   if (file === undefined) return <LoadingIndicator label={t('loading')} />

@@ -1,6 +1,6 @@
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactNode, type Ref, type RefCallback, type RefObject } from 'react'
-import { Button, IconChevronLeftOutlineRegular, IconCloseOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { ContentState, RetryButton, Button, IconChevronLeftOutlineRegular, IconCloseOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import { createPortal } from 'react-dom'
 import { callMarket, marketError, marketSessionChanged } from './MarketBridge.ts'
 import css from './MarketPages.module.css'
@@ -157,13 +157,12 @@ export function MarketAccountPage({ title, children }: {
   return <div className={css.splitPage}>
     <main className={css.content}>
       <MarketPageHeader title={title} headingRef={fallbackHeading} />
-      {checking || !error
-        ? <p role="status">{accountId === null ? '请先登录 闪电AI 账户。' : '正在核对当前账户…'}</p>
-        : <p role="alert" className={css.error}>{error}</p>}
-      {error && <Button ref={retryButton} variant="outline" loading={checking} onClick={() => {
-        setChecking(true)
-        retry(value => value + 1)
-      }}>重试</Button>}
+      <ContentState kind={checking ? 'loading' : error ? 'error' : 'empty'}
+        label={checking ? '正在核对当前账户…' : error || '请先登录 闪电AI 账户。'}
+        action={error && <RetryButton ref={retryButton} loading={checking} onClick={() => {
+          setChecking(true)
+          retry(value => value + 1)
+        }}>重试</RetryButton>} />
     </main>
   </div>
 }

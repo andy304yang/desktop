@@ -1,5 +1,6 @@
+import type { TaskFlowTranslate } from './locales.ts'
 import { useEffect, useRef, useState } from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { ContentState, RetryButton, Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import { callMarket, marketError } from './MarketBridge.ts'
 import css from './MarketPages.module.css'
 
@@ -14,7 +15,8 @@ const sections = [
   ['demonstratedWork', '执行经验'],
 ] as const
 
-export function LinkedBotProfile({ accountId, agentId, evaluationId }: {
+export function LinkedBotProfile({ t, accountId, agentId, evaluationId }: {
+  t: TaskFlowTranslate
   accountId: string
   agentId: string
   evaluationId: string
@@ -51,12 +53,9 @@ export function LinkedBotProfile({ accountId, agentId, evaluationId }: {
       if (open) request.current++
       else loadReport()
     }}>{open ? '收起画像' : '查看完整画像'}</Button>
-    {open && (error ? <div>
-      <p role="alert" className={css.error}>{error}</p>
-      <Button size="sm" variant="outline" onClick={loadReport}>重新读取画像</Button>
-    </div>
-      : !report ? <p role="status" className={css.muted}>正在读取画像…</p>
-        : !groups.length ? <p className={css.muted}>暂无可展示的画像内容。</p>
+    {open && (error ? <ContentState kind="error" label={error} action={<RetryButton onClick={loadReport}>重新读取画像</RetryButton>} />
+      : !report ? <ContentState kind="loading" label={t('agent.loadingProfile')} />
+        : !groups.length ? <ContentState kind="empty" label={t('agent.emptyProfile')} />
           : groups.map(({ title, values }) => <section key={title}>
             <h3>{title}</h3>
             <ul>{values.map((claim, index) => <li key={index}>

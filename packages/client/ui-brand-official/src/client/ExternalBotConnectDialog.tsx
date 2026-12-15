@@ -1,4 +1,4 @@
-import { Button, IconCheckOutlineRegular, IconCopyOutlineRegular, Modal, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
+import { ContentState, RetryButton, Button, IconCheckOutlineRegular, IconCopyOutlineRegular, Modal, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useEffect, useRef, useState } from 'react'
 import { callMarket, marketError } from './MarketBridge.ts'
 import { MarketIconButton, useMarketFocusHandoff } from './MarketWorkspace.tsx'
@@ -97,21 +97,20 @@ export function ExternalBotConnectDialog({ close, initialHost = hosts[0].id, cho
         {option.name}
       </label>)}
     </fieldset>}
-    {loadError ? <div>
-      {retrying ? <p role="status">{t('connect.loading')}</p> : <p role="alert" className={css.error}>{loadError}</p>}
-      <Button ref={retryButton} variant="outline" loading={retrying} onClick={() => {
+    {loadError ? <ContentState kind={retrying ? 'loading' : 'error'} label={retrying ? t('connect.loading') : loadError}
+      action={<RetryButton ref={retryButton} loading={retrying} onClick={() => {
         setRetrying(true)
         retry(value => value + 1)
-      }}>{t('connect.retry')}</Button>
-    </div> : !instruction ? <p role="status">{t('connect.loading')}</p> : <>
-      <section className={css.connectInstruction} aria-label={t('connect.instructions', { host: host.name })}>
-        <p className={css.instructionText}>{instruction}</p>
-        <MarketIconButton label={copyLabel} icon={<CopyIcon aria-hidden="true" />}
-          loading={copyStatus === 'pending'} onClick={() => void copy()} />
-        {copyStatus === 'failed' && <p className={css.instructionError} role="status">{t('connect.copyFailed')}</p>}
-      </section>
-      <p className={css.connectNote} role="status">{openFeedback || t('connect.sendInstructions')}</p>
-      {!desktop && <div className={css.connectActions}>{actions}</div>}
-    </>}
+      }}>{t('connect.retry')}</RetryButton>} />
+      : !instruction ? <ContentState kind="loading" label={t('connect.loading')} /> : <>
+        <section className={css.connectInstruction} aria-label={t('connect.instructions', { host: host.name })}>
+          <p className={css.instructionText}>{instruction}</p>
+          <MarketIconButton label={copyLabel} icon={<CopyIcon aria-hidden="true" />}
+            loading={copyStatus === 'pending'} onClick={() => void copy()} />
+          {copyStatus === 'failed' && <p className={css.instructionError} role="status">{t('connect.copyFailed')}</p>}
+        </section>
+        <p className={css.connectNote} role="status">{openFeedback || t('connect.sendInstructions')}</p>
+        {!desktop && <div className={css.connectActions}>{actions}</div>}
+      </>}
   </Modal>
 }

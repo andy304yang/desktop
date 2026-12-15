@@ -31,6 +31,11 @@
 .balances strong { display: block; margin-block-start: var(--dsw-space-4); font: var(--dsw-font-l-20); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .balances > div:first-child strong { font: var(--dsw-font-ui-page); }
 .history { margin-block-start: var(--dsw-space-8); }
+.walletUnavailable {
+  display: grid;
+  place-items: center;
+  min-block-size: calc(var(--dsw-space-48) * 3);
+}
 .ledger { list-style: none; margin: 0; padding: 0; }
 .ledger li {
   display: flex;
@@ -57,19 +62,49 @@
   line-height: inherit;
 }
 .pagination { justify-content: center; }
-.withdrawForm label { display: block; }
-.withdrawForm h3 { margin-block-start: 0; font: var(--dsw-font-l-20); }
-.withdrawForm > p { color: var(--dsw-alias-label-secondary); font: var(--dsw-font-xs-13); }
-.withdrawForm > [role='alert'] { color: var(--dsw-alias-label-primary); }
-.withdrawAmount, .walletActions, .withdrawActions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--dsw-gap-actions); }
-.withdrawAmount { margin-block: var(--dsw-space-8) var(--dsw-space-12); }
+.withdrawDialog {
+  --dsw-inset-panel: var(--dsw-space-20);
+  width: min(460px, 100%);
+  max-height: 100%;
+  padding-block-end: 0;
+}
+.withdrawDialog .dialogContent > :last-child {
+  margin: 0;
+  padding: 0;
+}
+.withdrawBody {
+  display: grid;
+  gap: var(--dsw-space-16);
+  padding: var(--dsw-space-20);
+  border-block-start: var(--dsh-hairline-width, .5px) solid var(--dsw-alias-border-l3);
+}
+.withdrawBody p, .withdrawTerms {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xxs-12);
+  overflow-wrap: anywhere;
+}
+.withdrawBody h3 { margin: 0 0 var(--dsw-space-4); }
+.withdrawBody [role='alert'] { color: var(--dsw-alias-state-error-primary); }
+.withdrawField { display: grid; gap: var(--dsw-space-8); }
+.withdrawField label { font: var(--dsw-font-xs-13); }
+.withdrawAmount, .walletActions, .withdrawActions { display: flex; align-items: center; gap: var(--dsw-gap-actions); }
+.walletActions, .withdrawActions { flex-wrap: wrap; }
+.withdrawAmount {
+  min-width: 0;
+  padding: var(--dsw-space-2) var(--dsw-space-8);
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
+}
+.withdrawAmount:has(input:focus-visible) { outline: 2px solid var(--dsw-focus-ring-color); }
+.withdrawAmount .amountInput { flex: 1; min-width: 0; padding: 0; border: 0; background: transparent; }
+.withdrawTerms { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--dsw-space-4) var(--dsw-space-16); }
+.withdrawTerms dd { margin: 0; text-align: end; }
 .withdrawActions {
   justify-content: flex-end;
-  margin-block-start: var(--dsw-space-20);
-  padding-block-start: var(--dsw-space-16);
-  border-block-start: 0.5px solid var(--dsw-alias-border-l3);
+  padding: var(--dsw-space-12) var(--dsw-space-20);
+  border-block-start: var(--dsh-hairline-width, .5px) solid var(--dsw-alias-border-l3);
 }
-.amountInput { flex: 1 1 128px; min-width: 0; }
 .eligibilityPanel { height: 100%; overflow-y: auto; padding: var(--dsw-inset-panel); }
 .eligibilityPanel h2 { font: var(--dsw-font-base-strong-16); margin: 0 0 var(--dsw-space-16); }
 .eligibilityPanel > .walletActions:last-child { margin-block-start: var(--dsw-space-16); }

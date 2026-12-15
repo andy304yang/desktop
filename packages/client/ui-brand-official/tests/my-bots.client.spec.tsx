@@ -320,7 +320,7 @@ it('withholds host connection actions until a first lookup succeeds', async () =
   })
   vi.stubGlobal('sprixTestMarket', { call })
   render(<MyBotsPage t={taskFlowZh} />)
-  await screen.findByText('正在查询连接状态…')
+  await screen.findByRole('status', { name: '正在查询连接状态…' })
   expect(screen.queryByRole('button', { name: '连接 Codex' })).toBeNull()
   await act(async () => { rejectLookup(new Error('网络不可用')) })
   expect(screen.getByText('连接状态待核实')).toBeTruthy()

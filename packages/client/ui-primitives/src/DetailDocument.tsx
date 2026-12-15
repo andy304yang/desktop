@@ -1,7 +1,6 @@
 import { useMemo, type ReactNode } from 'react'
-import { Button } from './Button.tsx'
+import { ContentState, RetryButton } from './ContentState.tsx'
 import { MarkdownText, type MarkdownLabels, type MarkdownPathImages } from './markdown/MarkdownText.tsx'
-import { StateDot } from './StateDot.tsx'
 import css from './DetailDocument.module.css'
 
 /** One read of a long Markdown description, such as a plugin's detail document. */
@@ -95,21 +94,10 @@ export function DetailDocument({ state, labels, images, onRetry }: {
       )
       break
     case 'error':
-      body = (
-        <div className={css.failure}>
-          <p className={css.error} role="alert"><StateDot state="error" />{state.message}</p>
-          <Button variant="outline" size="sm" onClick={onRetry}>{labels.retry}</Button>
-        </div>
-      )
+      body = <ContentState kind="error" label={state.message} action={<RetryButton onClick={onRetry}>{labels.retry}</RetryButton>} />
       break
     case 'loading':
-      body = (
-        <div className={css.skeleton} role="status" aria-label={labels.loading} aria-busy="true">
-          <span className={`${css.bar} ${css.long}`} />
-          <span className={`${css.bar} ${css.long}`} />
-          <span className={`${css.bar} ${css.short}`} />
-        </div>
-      )
+      body = <ContentState kind="loading" label={labels.loading} list />
       break
   }
   return (

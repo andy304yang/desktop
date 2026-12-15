@@ -21,7 +21,7 @@ import clsx from 'clsx'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { InjectFace, PropsLocale, PropsRenderFactories, PropsRenderSlots, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
 import {
-  FileTypeIcon, IconNowrapFillRegular, IconPauseOutlineRegular, IconPlayOutlineRegular,
+  ContentState, InlineFeedback, RetryButton, FileTypeIcon, IconNowrapFillRegular, IconPauseOutlineRegular, IconPlayOutlineRegular,
   IconRefreshOutlineRegular, IconWrapFillRegular, Menu, Tooltip, classifyFileType,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { pathPartsOf } from '@deepseek-ai/dsh-util-workspace-path'
@@ -253,7 +253,6 @@ export function TextPreview({
     )
   }
   const next = loadedThrough + 1
-  const { name } = pathPartsOf(displayPath)
   const loadNext = (): void => {
     if (!canRead || current?.loading || current?.eof) return
     loadPage(tab.id, file, next, signal, meta.value?.version)
@@ -395,44 +394,19 @@ export function TextPreview({
           entryKey: selected.id, hookContext: useTabInfo,
           fallback: <p className={css.statusLine}>{t('rendererUnavailable', { name: selected.title() })}</p>,
         })}
-        {current?.failure !== undefined && (hasContent
-          ? (
-            <p className={css.statusLine} data-textpreview-failed={current.failure.code}>
-              <span>{failureLine(t, current.failure)}</span>
-              <button
-                type="button"
-                className={css.action}
-                data-textpreview-retry
-                onClick={loadNext}
-              >
-                {t('retry')}
-              </button>
-            </p>
-          )
-          : (
-            // With no content, the failure names its recourse: retry the
-            // selected renderer's read when a second read may resolve it, hand
-            // a file this preview cannot render to the unpreviewable
-            // contributions, and offer nothing for a path with nothing to show.
-            // Metadata observation remains owned by the resource provider.
-            <div className={css.empty} data-textpreview-failed={current.failure.code}>
-              <FileTypeIcon kind={classifyFileType(name)} size={36} className={css.emptyIcon} />
-              <p className={css.emptyLine}>{failureLine(t, current.failure)}</p>
-              {emptyFailureRecourse(current.failure) === 'open' && fileOwner !== undefined
-                && renderSlot('sidebar.right.tab.document.unpreviewable', fileOwner)}
-              {emptyFailureRecourse(current.failure) === 'retry' && (
-                <button
-                  type="button"
-                  className={css.retry}
-                  data-textpreview-retry
-                  onClick={reload}
-                >
-                  <IconRefreshOutlineRegular size={14} />
-                  {t('retry')}
-                </button>
-              )}
-            </div>
-          ))}
+        {current?.failure !== undefined && <div className={hasContent ? css.statusLine : css.empty}
+          data-textpreview-failed={current.failure.code}>
+          {!hasContent && <FileTypeIcon kind={classifyFileType(pathPartsOf(displayPath).name)} size={36} className={css.emptyIcon} />}
+          {hasContent
+            ? <InlineFeedback kind="error" action={<RetryButton data-textpreview-retry onClick={loadNext}>{t('retry')}</RetryButton>}>
+              {failureLine(t, current.failure)}
+            </InlineFeedback>
+            : <ContentState kind="error" centered label={failureLine(t, current.failure)}
+              action={emptyFailureRecourse(current.failure) === 'retry'
+                ? <RetryButton data-textpreview-retry onClick={reload}>{t('retry')}</RetryButton>
+                : emptyFailureRecourse(current.failure) === 'open' && fileOwner !== undefined
+                  && renderSlot('sidebar.right.tab.document.unpreviewable', fileOwner)} />}
+        </div>}
         {mode === 'text-pages' && current !== undefined && loaded.length > 0 && !current.eof && current.failure === undefined && (
           <button
             type="button"

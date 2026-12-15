@@ -118,13 +118,14 @@ it('keeps manual connection available after a first list failure and retries wit
     cancelDesktopMcpAuthorization: vi.fn(), reauthorizeDesktopMcpApplication: vi.fn(), restart: vi.fn(),
   }
   render(<DesktopMcpApps t={taskFlowZh} remote={remote} onBack={vi.fn()}/>)
-  expect(await screen.findByRole('heading', { name: '应用状态暂时无法读取' })).toBeTruthy()
+  expect((await screen.findByRole('alert')).textContent).toBe('应用状态暂时无法读取')
+  expect(screen.getByText('同一台电脑上的同账号 Agent 共用应用连接。')).toBeTruthy()
   expect(screen.queryByRole('heading', { name: '还没有连接应用' })).toBeNull()
 
   const retry = screen.getByRole('button', { name: '重试' })
   retry.focus()
   fireEvent.click(retry)
-  expect(screen.getByRole('heading', { name: '应用状态暂时无法读取' })).toBeTruthy()
+  expect(screen.getByRole('alert').textContent).toBe('应用状态暂时无法读取')
   const retrying = screen.getByRole('button', { name: '重试' })
   expect(document.activeElement).toBe(retrying)
   expect(retrying.getAttribute('aria-busy')).toBe('true')

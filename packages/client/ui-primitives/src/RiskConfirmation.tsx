@@ -23,7 +23,7 @@ export interface RiskConfirmationProps {
 }
 
 /**
- * Render one in-page confirmation whose primary action is unavailable until
+ * Render one in-page confirmation whose risk-bearing action is unavailable until
  * the caller-controlled acknowledgement is checked.
  */
 export function RiskConfirmation({
@@ -51,11 +51,11 @@ export function RiskConfirmation({
       contentClassName={css.confirmationContent ?? ''}
       footer={(
         <>
-          <Button variant="outline" className={css.modalAction} onClick={onCancel}>
+          <Button variant="primary" className={css.modalAction} onClick={onCancel}>
             {cancelLabel}
           </Button>
           <Button
-            variant="primary"
+            variant="outline"
             className={css.confirmAction}
             disabled={disabled || !acknowledged}
             onClick={onConfirm}

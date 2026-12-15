@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { InlineFeedback, Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import { readMarketWorkspace, writeMarketWorkspace } from './MarketWorkspace.tsx'
 import type { TaskFlowTranslate } from './locales.ts'
 import { createPersonalAgent, type LocalAgentProfile } from './LocalAgentProfiles.ts'
@@ -52,7 +52,7 @@ export function AgentCreationDraft({ accountId, close, onSave, t, onCreated }: {
       <label>具体工作要求<textarea maxLength={4000} required rows={3} value={draft.instructions}
         placeholder="例如：按月份和产品汇总，标出环比下降超过 10% 的产品。"
         onChange={event => setDraft({ ...draft, instructions: event.target.value })}/></label>
-      {error && <p className={css.error} role="alert">{error}</p>}
+      {error && <InlineFeedback kind="error">{error}</InlineFeedback>}
       <div className={css.actions}>
         <Button variant="outline" onClick={close}>取消</Button>
         <Button variant="outline" type="submit">保存本机草稿</Button>

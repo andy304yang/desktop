@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { DesktopMcpApplicationView, DesktopMcpConnectRequest, DesktopMcpConnectResult } from '@deepseek-ai/dsh-api-remotes/client'
-import { Button, Checkbox, IconChevronRightOutlineRegular, Input, Modal, Tag, type TagTone } from '@deepseek-ai/dsh-client-ui-primitives'
+import { ContentState, InlineFeedback, RetryButton, Button, Checkbox, IconChevronRightOutlineRegular, Input, Modal, Tag, type TagTone } from '@deepseek-ai/dsh-client-ui-primitives'
 import { BotCapabilityHeader, BotCapabilityState } from './BotCapabilityPanel.tsx'
 import type { TaskFlowTranslate } from './locales.ts'
 import { restoreMarketFocus, useMarketFocusHandoff } from './MarketWorkspace.tsx'
@@ -157,6 +157,11 @@ export function DesktopMcpApps({ remote, agentName, onBack, onClose, t }: {
   }
 
   const connectAction = <Button ref={connectButton} variant="primary" onClick={connect}>连接应用</Button>
+  const retryList = <RetryButton ref={listRetryButton} loading={listRetrying} onClick={() => {
+    if (listRetrying) return
+    setListRetrying(true)
+    setRefresh(value => value + 1)
+  }}>重试</RetryButton>
   return <section className={css.mcpConfig} data-sprix-applications={fullPage || undefined} aria-label={showConnection ? '连接应用' : '应用配置'}>
     <BotCapabilityHeader headingRef={heading} context={agentName} onClose={onClose}
       title={showConnection ? '连接应用' : agentName ? '应用' : '应用管理'}
@@ -176,23 +181,20 @@ export function DesktopMcpApps({ remote, agentName, onBack, onClose, t }: {
           }}/>
         {!fullPage && connectAction}
       </div>}
-      {loadFailed && <BotCapabilityState title="应用状态暂时无法读取" live="assertive"
-        action={<div className={css.actions}>
-          <Button ref={listRetryButton} variant="outline" size="sm" loading={listRetrying} onClick={() => {
-            if (listRetrying) return
-            setListRetrying(true)
-            setRefresh(value => value + 1)
-          }}>重试</Button>
-          {!apps?.length && <Button ref={connectButton} variant="outline" size="sm" onClick={connect}>连接应用</Button>}
-        </div>}>
-        {apps?.length ? <p>先为你保留上次读取的应用。</p> : null}
-      </BotCapabilityState>}
-      {!apps && !loadFailed && <BotCapabilityState title="正在读取应用…"/>}
-      {apps?.length === 0 && !loadFailed && <BotCapabilityState title="还没有连接应用"
-        action={<Button ref={connectButton} variant="primary" onClick={connect}>连接应用</Button>}>
-        <p>连接后，闪电AI Bot 可以使用该应用提供的工具。</p>
-      </BotCapabilityState>}
-      {!!apps?.length && !visible?.length && <BotCapabilityState title="没有找到匹配的应用"
+      {loadFailed && (apps?.length ? <InlineFeedback kind="error" action={retryList}>{t('apps.refreshFailed')}</InlineFeedback>
+        : <ContentState kind="error" label={t('apps.unavailable')} action={<div className={css.actions}>
+          {retryList}
+          {connectAction}
+        </div>} />)}
+      {!apps && !loadFailed && <ContentState kind="loading" label={t('apps.loading')} list />}
+      {apps?.length === 0 && !loadFailed && <div className={css.resultsState}>
+        <ContentState kind="empty" label={t('apps.empty')} centered
+          action={<div className={css.firstConnection}>
+            {connectAction}
+            <p>{t('apps.afterConnect')}</p>
+          </div>} />
+      </div>}
+      {!!apps?.length && !visible?.length && <ContentState kind="empty" label={t('apps.noResults')}
         action={<Button variant="outline" size="sm" onClick={(event) => {
           handoffFocus(event.currentTarget, () => searchInput.current)
           setSearch('')
@@ -230,7 +232,7 @@ export function DesktopMcpApps({ remote, agentName, onBack, onClose, t }: {
           <div><dt>身份验证</dt><dd>{authenticationLabels[selected.auth]}</dd></div>
           <div><dt>连接状态</dt><dd aria-live="polite">{statusLabel(selected)}</dd></div>
         </dl>
-        {retryFailed && <p role="alert" className={css.error}>未能重新启动连接，请稍后再试。</p>}
+        {retryFailed && <InlineFeedback kind="error">未能重新启动连接，请稍后再试。</InlineFeedback>}
         <div className={css.actions}>
           {(selected.status === 'waiting-credentials' || selected.status === 'failed') && selected.canReauthorize &&
             <Button type="button" variant="outline" onClick={() => { setDialog(selected) }}>重新授权</Button>}
@@ -358,7 +360,7 @@ function DesktopMcpDialog({ remote, close, saved, application, preset }: {
     </div> : application ? <div className={css.mcpForm}>
       <p>授权成功并通过工具验证后，将更新这个应用的连接。</p>
       {pending && <p role="status">正在准备授权…</p>}
-      {feedback && <p role="alert" className={css.error}>{feedback}</p>}
+      {feedback && <InlineFeedback kind="error">{feedback}</InlineFeedback>}
       <div className={css.actions}>
         <Button type="button" onClick={close}>取消</Button>
         <Button type="button" variant="primary" loading={pending} onClick={() => void connect()}>
@@ -383,7 +385,7 @@ function DesktopMcpDialog({ remote, close, saved, application, preset }: {
         onChange={(checked) => { setDraft(value => ({ ...value, riskConfirmed: checked })) }}
         label="我已了解并愿意继续。远程服务在调用时可能收到工具参数和任务资料，请仅连接可信服务器。"/>
       {pending && <p role="status">正在连接并查找工具…</p>}
-      {feedback && <p role="alert" className={css.error}>{feedback}</p>}
+      {feedback && <InlineFeedback kind="error">{feedback}</InlineFeedback>}
       <div className={css.actions}>
         <Button type="button" onClick={close}>取消</Button>
         <Button type="submit" variant="primary" loading={pending} disabled={!draft.riskConfirmed || !draft.auth}>

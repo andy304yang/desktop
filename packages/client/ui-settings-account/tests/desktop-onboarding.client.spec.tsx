@@ -60,7 +60,7 @@ it('keeps welcome mandatory and enters credit only through Start', async () => {
 
 it('covers the application without showing an unfinished step while durable settings load', () => {
   mount('welcome', 'positive', 'loading')
-  expect(screen.getByRole('status').textContent).toBe(zh.onboardingLoading)
+  expect(screen.getByRole('status', { name: zh.onboardingLoading }).getAttribute('aria-busy')).toBe('true')
   expect(screen.queryByRole('button', { name: zh.onboardingStart })).toBeNull()
   expect(document.querySelector('[data-desktop-onboarding]')).toBeNull()
 })

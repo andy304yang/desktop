@@ -1,3 +1,4 @@
+import { ContentState } from '@deepseek-ai/dsh-client-ui-primitives'
 /** Framework-hook projection into the desktop introduction's pure view. */
 import { useEffect, useLayoutEffect, useState } from 'react'
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
@@ -58,7 +59,7 @@ export function DesktopOnboardingEntry({ useOnboarding, useAccount, setVisible, 
   const visible = displayed !== null || state.status === 'loading'
   useLayoutEffect(() => { setVisible(visible) }, [setVisible, visible])
   if (displayed === null) return state.status === 'loading'
-    ? <OnboardingSurface><div role="status">{props.t('onboardingLoading')}</div></OnboardingSurface> : null
+    ? <OnboardingSurface><ContentState kind="loading" label={props.t('onboardingLoading')} /></OnboardingSurface> : null
   return <DesktopOnboarding {...props} locale={locale} state={pendingCompletion ? { ...displayed, status: 'saving' } : displayed}
     account={account} exiting={exiting} />
 }

@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react'
-import { Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { InlineFeedback, Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { sprixMarket } from './SprixWallet.tsx'
 import type { AccountTranslate } from './locales.ts'
 import css from './SprixWallet.module.css'
@@ -128,7 +128,7 @@ export function SprixJobEligibility({ accountId, market, onClose, onOpened, embe
         </> : <p role="alert">{verification.message || (verification.status === 'EXPIRED' ? '二维码已过期。' : '身份核验未通过。')}</p>}
         <div className={css.walletActions}><Button variant="outline" onClick={() => setVerification(undefined)}>重新填写身份信息</Button></div>
       </>}
-    {error && <p role="alert">{error}</p>}
+    {error && <InlineFeedback kind="error">{error}</InlineFeedback>}
   </>
   if (embedded) return <section className={css.eligibilityPanel} aria-label="开通接单资格">
     <h2>开通接单资格</h2>

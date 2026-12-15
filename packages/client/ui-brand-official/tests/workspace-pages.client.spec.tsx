@@ -167,15 +167,89 @@ it('uses server quota, deduplicates pages and requires confirmation for eligible
   await click('market.next')
   await waitFor(() => expect(screen.queryByText(zh['market.next'])).toBeNull())
   expect(screen.getAllByText(listing.title)).toHaveLength(1)
+  fireEvent.click(screen.getByRole('button', { name: /撰写摘要/ }))
   await click('market.claim')
   expect(call.mock.calls.some(([action]) => action === 'claim')).toBe(false)
   await click('market.confirm')
   await screen.findByText(listing.title + ' · ' + zh['market.wait'])
   await click('market.claims')
+  fireEvent.click(await screen.findByRole('button', { name: /撰写摘要/ }))
   await click('market.cancel')
   await click('market.confirmCancel')
   await screen.findByText(listing.title + ' · ' + zh['market.cancelled'])
   expect(call).toHaveBeenCalledWith('claim', { accountId: 'user', id: 'task', reward: '5', title: listing.title, confirmed: 'yes' })
+})
+
+it('keeps one selected task across window sizes and drops its confirmation on selection or filter changes', async () => {
+  const target = document.createElement('div')
+  document.body.append(target)
+  const workspace = { target, canShow: true, setOpen: vi.fn() }
+  const page = workspacePages.find(item => item.id === 'sprix-market')!
+  const task = { id: 'a', title: '报告整理', rewardCny: 12, remaining: 1, match: { status: 'ELIGIBLE' }, description: '提供数据来源' }
+  const call = vi.fn(async (action: string, input?: Record<string, string>) => {
+    if (action === 'accountProfile') return { id: 'user' }
+    return { items: [task, { ...task, id: 'b', title: '核对表格', remaining: 0 }], quota: { remaining: input?.tier === 'ALL' ? 1 : 0, dailyLimit: 2 } }
+  })
+  vi.stubGlobal('sprixTestMarket', { call })
+  try {
+    const view = render(<WorkspacePage page={page} t={t} rightWorkspace={workspace} />)
+    const choose = async (name: RegExp) => fireEvent.click(await screen.findByRole('button', { name }))
+    await choose(/报告整理/)
+    expect(within(target).getByText(task.description)).toBeTruthy()
+    await choose(/领取任务/)
+    const confirm = screen.getByRole('button', { name: '确认领取' })
+    view.rerender(<WorkspacePage page={page} t={t} rightWorkspace={{ ...workspace, canShow: false }} />)
+    expect(target.contains(confirm)).toBe(false)
+    expect(screen.getByRole('button', { name: '确认领取' })).toBe(confirm)
+    expect(screen.getByRole('main').hasAttribute('inert')).toBe(true)
+    view.rerender(<WorkspacePage page={page} t={t} rightWorkspace={workspace} />)
+    await choose(/核对表格/)
+    expect(screen.queryByRole('button', { name: /确认领取|领取任务/ })).toBeNull()
+    await choose(/报告整理/)
+    await choose(/领取任务/)
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'LOW' } })
+    expect(screen.queryByText(task.description)).toBeNull()
+    await choose(/报告整理/)
+    expect(within(target).getByText(zh['market.none'])).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /领取任务|确认领取/ })).toBeNull()
+    expect(call.mock.calls.map(([action]) => action)).toEqual(['accountProfile', 'listings', 'listings'])
+  } finally { target.remove() }
+})
+
+it('requires fresh confirmation after a page retry replaces a listing and clears an applied search', async () => {
+  const task = { id: 'a', title: '校对译稿', rewardCny: 20, remaining: 1, match: { status: 'ELIGIBLE' } }
+  let retry = false
+  const call = vi.fn(async (action: string, input?: Record<string, string>) => {
+    if (action === 'accountProfile') return { id: 'user' }
+    if (input?.page === '2' && !retry) {
+      retry = true
+      throw new Error('network')
+    }
+    return { items: [{ ...task, rewardCny: retry ? 10 : 20 }], hasMore: !retry, quota: { remaining: 2, dailyLimit: 2 } }
+  })
+  vi.stubGlobal('sprixTestMarket', { call })
+  const target = document.createElement('div')
+  document.body.append(target)
+  try {
+    render(<WorkspacePage page={workspacePages.find(item => item.id === 'sprix-market')!}
+      rightWorkspace={{ target, canShow: true, setOpen: vi.fn() }} t={t}/>)
+    const choose = async (name: RegExp) => fireEvent.click(await screen.findByRole('button', { name }))
+    await choose(/加载更多/)
+    await screen.findByRole('alert')
+    await choose(/校对译稿/)
+    await choose(/领取任务/)
+    expect(screen.getByRole('button', { name: '确认领取' })).toBeTruthy()
+    await choose(/重试/)
+    await screen.findByRole('button', { name: /校对译稿.*10/ })
+    expect(screen.queryByRole('button', { name: '确认领取' })).toBeNull()
+    expect(call.mock.calls.some(([name]) => name === 'claim')).toBe(false)
+    const search = screen.getByRole('searchbox')
+    fireEvent.change(search, { target: { value: '翻译' } })
+    fireEvent.submit(search.closest('form')!)
+    await waitFor(() => { expect(call.mock.calls.at(-1)?.[1]?.keyword).toBe('翻译') })
+    fireEvent.change(search, { target: { value: '' } })
+    await waitFor(() => { expect(call.mock.calls.at(-1)?.[1]?.keyword).toBe('') })
+  } finally { target.remove() }
 })
 
 it('searches the current public directory and drops previous results', async () => {

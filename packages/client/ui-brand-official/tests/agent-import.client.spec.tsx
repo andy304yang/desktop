@@ -21,7 +21,7 @@ it('starts a local scan and shows the model suggestions after selecting Codex', 
     ],
   }))
   vi.stubGlobal('sprixSkills', { analyze, cancelAnalysis: vi.fn().mockResolvedValue(undefined) })
-  render(<AgentImportDialog accountId="account" close={() => {}} onCreate={vi.fn()}/>)
+  render(<AgentImportDialog t={taskFlowZh} accountId="account" close={() => {}} onCreate={vi.fn()}/>)
   expect(analyze).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('radio', { name: 'Codex' }))
   expect(await screen.findByText('质量回归')).toBeTruthy()
@@ -40,7 +40,7 @@ it('ignores an older model reply after selecting a different host', async () => 
     skillCount: 1, candidates: [{ name: '团队跟进', duties: '整理进度', skills: ['follow-up'] }],
   })
   vi.stubGlobal('sprixSkills', { analyze, cancelAnalysis })
-  const panel = render(<AgentImportDialog accountId="account" close={() => {}} onCreate={vi.fn()}/>)
+  const panel = render(<AgentImportDialog t={taskFlowZh} accountId="account" close={() => {}} onCreate={vi.fn()}/>)
   fireEvent.click(screen.getByRole('radio', { name: 'Codex' }))
   fireEvent.click(screen.getByRole('radio', { name: 'WorkBuddy' }))
   expect(await screen.findByText('团队跟进')).toBeTruthy()

@@ -192,7 +192,7 @@
   background: var(--market-surface);
 }
 .instructionText { margin: var(--dsw-gap-label) 0; font: var(--dsw-font-s-14); color: var(--market-text); user-select: text; overflow-wrap: anywhere; }
-.instructionError { grid-column: 1 / -1; margin: 0; color: var(--market-muted); font: var(--dsw-font-xs-13); }
+.instructionError { grid-column: 1 / -1; margin: 0; color: var(--dsw-alias-state-error-primary); font: var(--dsw-font-xs-13); }
 .connectNote { margin: 0; font: var(--dsw-font-xs-13); color: var(--market-muted); }
 .connectActions { display: flex; justify-content: flex-end; margin-block-start: var(--dsw-space-12); }
 .facts { margin: var(--dsw-space-8) 0 0; }
@@ -509,4 +509,10 @@ pre.deliveryText { white-space: pre-wrap; }
   display: grid;
   place-items: center;
   min-block-size: clamp(calc(var(--dsw-space-48) * 3), 36dvh, calc(var(--dsw-space-48) * 6));
+}
+
+.firstConnection {
+  display: grid;
+  justify-items: center;
+  gap: var(--dsw-space-8);
 }

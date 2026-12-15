@@ -7,7 +7,7 @@ kind: "package-reference"
 
 English | [中文](README.zh.md)
 
-The 闪电AI wallet reads plans and providers from the server. A QR order updates the wallet on a verified `PAID` response. An uncertain response requires reconciliation before another purchase. Direct test credit is visible only when the server enables it.
+The 闪电AI wallet reads plans and providers from the server. A QR order updates the wallet on a verified `PAID` response. An uncertain response requires reconciliation before another purchase. Direct test credit is visible only when the server enables it. The withdrawal form groups the available amount, receiving account and payment terms. A retry after an uncertain result keeps the original amount and request ID.
 
 Desktop product events use the optional [product analytics service](../product-analytics/README.md); ordinary Web interactions are excluded. Workspace login dialogs emit no authentication events; native welcome owns authentication analytics.
 

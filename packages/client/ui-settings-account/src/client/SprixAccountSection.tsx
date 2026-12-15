@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Button, IconCopyOutlineRegular, IconEditOutlineRegular, IconUserOutlineMedium, Input, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { ContentState, InlineFeedback, RetryButton, Button, IconCopyOutlineRegular, IconEditOutlineRegular, IconUserOutlineMedium, Input, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import { sprixMarket, type SprixProfile } from './SprixWallet.tsx'
 import { SprixReceivingAccount, type ReceivingAccount } from './SprixReceivingAccount.tsx'
 import { SprixPhoneChange } from './SprixPhoneChange.tsx'
@@ -149,8 +149,11 @@ export function SprixAccountSection({ t }: { t: AccountTranslate }) {
   }
 
   if (!profile) return <section className={css.section} aria-label="闪电AI 账户资料">
-    {error ? <><p role="alert">{error}</p><Button onClick={() => { setError(''); reload(value => value + 1) }}>重试</Button></>
-      : <p role="status">{profile === null ? '请先登录 闪电AI 账户。' : '正在读取账户资料…'}</p>}
+    {error ? <ContentState kind="error" label={error} action={<RetryButton onClick={() => {
+      setError('')
+      reload(value => value + 1)
+    }}>重试</RetryButton>} />
+      : <ContentState kind={profile === null ? 'empty' : 'loading'} label={profile === null ? '请先登录 闪电AI 账户。' : '正在读取账户资料…'} />}
   </section>
   return <section className={`${css.section} ${css.sprixSection}`} aria-label="闪电AI 账户资料">
     <div className={css.card}>
@@ -207,10 +210,10 @@ export function SprixAccountSection({ t }: { t: AccountTranslate }) {
         {eligibility?.open ? <strong>已开通</strong>
           : eligibility ? <span className={css.actions}><strong>未开通</strong>
             <Button variant="outline" size="sm" onClick={() => setOpeningEligibility(true)}>开通接单资格</Button></span>
-            : eligibility === null ? <span className={css.actions}><span role="alert">接单资格读取失败</span>
-              <Button variant="outline" size="sm" onClick={() => { setJobEligibility(undefined); retryEligibility(value => value + 1) }}>
-                重试读取接单资格
-              </Button></span> : <span role="status">正在读取接单资格…</span>}
+            : eligibility === null ? <InlineFeedback kind="error" action={<RetryButton onClick={() => { setJobEligibility(undefined); retryEligibility(value => value + 1) }}>
+              重试读取接单资格
+            </RetryButton>}>接单资格读取失败</InlineFeedback>
+              : <ContentState kind="loading" label={t('sprixEligibilityLoading')} />}
       </div>
       <div className={css.divider} />
       <div className={css.row}><span>支付宝收款账户</span>
@@ -219,10 +222,10 @@ export function SprixAccountSection({ t }: { t: AccountTranslate }) {
           <Button variant="outline" size="sm" onClick={() => setManageReceiving(true)}>
             {receivingAccount.bound ? '换绑提现账户' : '绑定提现账户'}
           </Button>
-        </span> : receivingAccount === null ? <span className={css.actions}><span role="alert">提现账户读取失败</span>
-          <Button variant="outline" size="sm" onClick={() => { setReceiving(undefined); retryReceiving(value => value + 1) }}>
-            重试读取提现账户
-          </Button></span> : <span role="status">正在读取提现账户…</span>}
+        </span> : receivingAccount === null ? <InlineFeedback kind="error" action={<RetryButton onClick={() => { setReceiving(undefined); retryReceiving(value => value + 1) }}>
+          重试读取提现账户
+        </RetryButton>}>提现账户读取失败</InlineFeedback>
+          : <ContentState kind="loading" label={t('sprixReceivingLoading')} />}
       </div>
     </div>
     {market && changingPhone &&
@@ -244,8 +247,8 @@ export function SprixAccountSection({ t }: { t: AccountTranslate }) {
           setReceiving({ accountId: profile.id, result: value })
           setManageReceiving(false)
         }} />}
-    {feedback && <p role="status">{feedback}</p>}
-    {error && <p role="alert">{error}</p>}
+    {feedback && <InlineFeedback>{feedback}</InlineFeedback>}
+    {error && <InlineFeedback kind="error">{error}</InlineFeedback>}
     <div><Button size="sm" disabled={busy} onClick={() => void logout(profile.id)}>退出登录</Button></div>
   </section>
 }

@@ -1,5 +1,5 @@
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
-import { Button, IconLightOutlineRegular, IconDarkOutlineRegular, Checkbox, Input } from '@deepseek-ai/dsh-client-ui-primitives'
+import { InlineFeedback, Button, IconLightOutlineRegular, IconDarkOutlineRegular, Checkbox, Input } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { marketSessionChanged } from './MarketBridge.ts'
 import { useMarketFocusHandoff } from './MarketWorkspace.tsx'
@@ -278,7 +278,7 @@ export function DesktopLogin({ t, onReady, guide, canAutoShow, theme }: WelcomeP
       <h1 ref={formHeading} tabIndex={-1}>{title}</h1><p>{t('login.phoneVerified')}</p>
       <label className={css.formField}>{t('login.invitationCode')}<span className={css.fieldRow}><Input className={css.loginInput ?? ''} autoComplete="off" value={invitationCode} maxLength={64}
         disabled={pending} onChange={event => setInvitationCode(event.target.value)}/></span></label>
-      {feedback && <p role="status">{feedback}</p>}
+      {feedback && <InlineFeedback>{feedback}</InlineFeedback>}
       <div className={css.loginActions}>
         <Button variant="outline" loading={pendingAction === 'cancelActivation'}
           disabled={pendingAction === 'activate'} onClick={() => void submit('cancelActivation')}>{t('login.backToSignIn')}</Button>
@@ -313,7 +313,7 @@ export function DesktopLogin({ t, onReady, guide, canAutoShow, theme }: WelcomeP
         <span id={termsId}><a href="https://a2a-test.shandian.work/terms" target="_blank" rel="noreferrer">{t('login.termsOfService')}</a>
           {t('login.termsJoiner')}<a href="https://a2a-test.shandian.work/privacy" target="_blank" rel="noreferrer">{t('login.privacyPolicy')}</a></span>
       </div>
-      {feedback && <p role="status">{feedback}</p>}
+      {feedback && <InlineFeedback>{feedback}</InlineFeedback>}
       <Button type="submit" variant="primary" className={css.submit} loading={pendingAction === 'login'}
         disabled={pendingAction === 'sms' || !valid || code.length !== 6 || !agreed}>{t('login.signIn')}</Button>
     </form>}

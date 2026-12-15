@@ -1,6 +1,6 @@
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import { useEffect, useRef, useState } from 'react'
-import { Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { ContentState, InlineFeedback, RetryButton, Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import { SprixReceivingAccount, type ReceivingAccount } from './SprixReceivingAccount.tsx'
 import { SprixJobEligibility } from './SprixJobEligibility.tsx'
 import { SprixRecharge } from './SprixRecharge.tsx'
@@ -91,6 +91,11 @@ const withdrawalRecoveryLabel: Record<WithdrawalRecovery, string> = {
 }
 const withdrawalCap = 1_000_000
 
+function receivingAccountLabel(account: SprixWalletOverview['receivingAccount']) {
+  if (account?.status === 'BOUND') return account.accountMasked || '已绑定'
+  return account?.status === 'UNBOUND' ? '未绑定' : '状态待确认'
+}
+
 function WithdrawForm({ wallet, accountId, onBack, onSubmitted, onBusy, onRecover, t }: {
   t: AccountTranslate
   wallet: SprixWalletOverview
@@ -152,29 +157,37 @@ function WithdrawForm({ wallet, accountId, onBack, onSubmitted, onBusy, onRecove
     }
   }
 
-  return <form className={css.withdrawForm} onSubmit={(event) => { void submit(event) }}>
-    <h3>{uncertain ? '核对原申请' : '申请提现'}</h3>
-    {uncertain && <p>尚未收到明确回执。再次核对会沿用原金额，不会新建一笔申请。</p>}
-    <p>支付宝收款账户 · {wallet.receivingAccount?.accountMasked || '已绑定'}</p>
-    <p>可提现 {formatAsset(available, yuan)} · 提现处理中 {formatAsset(wallet.earnings.processingEarnings, yuan)}</p>
-    <label htmlFor="sprix-withdrawal-amount">提现金额（元）</label>
-    <div className={css.withdrawAmount}>
-      <Input className={css.amountInput ?? ''} id="sprix-withdrawal-amount" type="text" inputMode="decimal" autoFocus
-        disabled={busy || uncertain || recovery !== undefined} value={value} onChange={(event) => {
-          const next = event.target.value
-          if (!/^\d{0,7}(?:\.\d{0,2})?$/.test(next)) return
-          setValue(next)
-          setError('')
-          requestId.current = undefined
-        }} />
-      <Button variant="outline" type="button" disabled={busy || uncertain || recovery !== undefined} onClick={() => {
-        setValue(Math.min(available, withdrawalCap).toFixed(2))
-        setError('')
-        requestId.current = undefined
-      }}>全部</Button>
+  return <form onSubmit={(event) => { void submit(event) }}>
+    <div className={css.withdrawBody}>
+      {uncertain && <div><h3>核对原申请</h3><p>{t('sprixWithdrawalPending')}</p></div>}
+      <p>可提现 {formatAsset(available, yuan)} · 提现处理中 {formatAsset(wallet.earnings.processingEarnings, yuan)}</p>
+      <p>支付宝收款账户 · {receivingAccountLabel(wallet.receivingAccount)}</p>
+      <div className={css.withdrawField}>
+        <label htmlFor="sprix-withdrawal-amount">提现金额（元）</label>
+        <div className={css.withdrawAmount}>
+          <span aria-hidden="true">¥</span>
+          <Input className={css.amountInput ?? ''} id="sprix-withdrawal-amount" type="text" inputMode="decimal" autoFocus
+            aria-invalid={attempted && Boolean(invalid)} aria-describedby={error || (attempted && invalid) ? 'sprix-withdrawal-error' : undefined}
+            disabled={busy || uncertain || recovery !== undefined} value={value} onChange={(event) => {
+              const next = event.target.value
+              if (!/^\d{0,7}(?:\.\d{0,2})?$/.test(next)) return
+              setValue(next)
+              setError('')
+              requestId.current = undefined
+            }} />
+          <Button size="sm" type="button" disabled={busy || uncertain || recovery !== undefined} onClick={() => {
+            setValue(Math.min(available, withdrawalCap).toFixed(2))
+            setError('')
+            requestId.current = undefined
+          }}>全部</Button>
+        </div>
+      </div>
+      {!uncertain && <dl className={css.withdrawTerms}>
+        <dt>{t('sprixTaxLabel')}</dt><dd>{t('sprixEarningsTax')}</dd>
+        <dt>{t('sprixTimeLabel')}</dt><dd>{t('sprixWithdrawalEstimate')}</dd>
+      </dl>}
+      {(error || (attempted && invalid)) && <InlineFeedback id="sprix-withdrawal-error" kind="error">{error || invalid}</InlineFeedback>}
     </div>
-    {!uncertain && <p>{t('sprixWithdrawalEstimate')}</p>}
-    {(error || (attempted && invalid)) && <p role="alert">{error || invalid}</p>}
     <div className={css.withdrawActions}>
       <Button variant="outline" type="button" disabled={busy} onClick={() => onBack(uncertain ? 'withdrawals' : 'earnings')}>
         {uncertain ? '查看提现记录' : '返回收益'}
@@ -274,8 +287,8 @@ export function SprixWallet({ close, accountId, onTaskOpened, t, initialTab = 'p
     <Button size="sm" aria-pressed={tab === 'earnings'} onClick={() => select('earnings')}>收益明细</Button>
     <Button size="sm" aria-pressed={tab === 'withdrawals'} onClick={() => select('withdrawals')}>提现记录</Button>
   </div>
-  return <Modal open title="钱包" closeLabel="关闭钱包" onClose={() => { if (!submitting) close() }}
-    className={css.dialog as string} contentClassName={css.dialogContent as string}>
+  return <Modal open title={applying && wallet ? '申请提现' : '钱包'} closeLabel="关闭钱包" onClose={() => { if (!submitting) close() }}
+    className={(applying && wallet ? css.withdrawDialog : css.dialog) as string} contentClassName={css.dialogContent as string}>
     {applying && wallet ? <WithdrawForm t={t} wallet={wallet} accountId={accountId} onBusy={setSubmitting} onRecover={recoverWithdrawal}
       onBack={(next) => {
         select(next)
@@ -309,9 +322,7 @@ export function SprixWallet({ close, accountId, onTaskOpened, t, initialTab = 'p
         </div>}
         {tab !== 'points' && <>
           <div className={css.receivingSummary}>
-            <p>支付宝收款账户 · {wallet.receivingAccount?.status === 'BOUND'
-              ? wallet.receivingAccount.accountMasked || '已绑定'
-              : wallet.receivingAccount?.status === 'UNBOUND' ? '未绑定' : '状态待确认'}</p>
+            <p>支付宝收款账户 · {receivingAccountLabel(wallet.receivingAccount)}</p>
             <div className={css.walletActions}>
               <Button variant="primary" type="button" disabled={wallet.withdrawalRecoveryUnavailable
                   || (!wallet.pendingWithdrawal && wallet.earnings.canWithdraw !== true)}
@@ -334,11 +345,12 @@ export function SprixWallet({ close, accountId, onTaskOpened, t, initialTab = 'p
         </>}
       </>}
       {tab !== 'points' && earningsTabs}
-      {failed ? <p role="alert">钱包暂时无法读取。 <Button onClick={() => retry(value => value + 1)}>重试</Button></p>
-        : !wallet ? <p role="status">正在读取钱包…</p>
+      {failed ? <div className={css.walletUnavailable}><ContentState kind="error" label={t('sprixWalletUnavailable')}
+        action={<RetryButton onClick={() => { retry(value => value + 1) }}>{t('platformRetry')}</RetryButton>} /></div>
+        : !wallet ? <ContentState kind="loading" label={t('sprixWalletLoading')} list />
           : <section className={css.history} aria-label={tab === 'points' ? '积分流水' : tab === 'earnings' ? '收益明细' : '提现记录'}>
             {tab === 'points' && <h3>积分流水</h3>}
-            {navigationError && <p role="alert">{navigationError}</p>}
+            {navigationError && <InlineFeedback kind="error">{navigationError}</InlineFeedback>}
             {tab === 'withdrawals' ? (
               !wallet.withdrawals ? <p role="status">暂时无法读取提现记录</p>
                 : wallet.withdrawals.items.length ? <ul className={css.ledger}>
@@ -360,7 +372,7 @@ export function SprixWallet({ close, accountId, onTaskOpened, t, initialTab = 'p
                       {entry.status === 'PAID' && entry.withheldTaxCny != null && <small>代扣税额 {formatAsset(entry.withheldTaxCny, yuan)}</small>}
                     </span>
                   </li>)}
-                </ul> : <p>暂无提现记录</p>
+                </ul> : <ContentState kind="empty" label={t('sprixWalletNoWithdrawals')} centered />
             ) : ledger?.items.length ? <ul className={css.ledger}>
               {ledger.items.map((entry) => {
                 const isPoints = 'points' in entry
@@ -380,7 +392,7 @@ export function SprixWallet({ close, accountId, onTaskOpened, t, initialTab = 'p
                   </span>
                 </li>
               })}
-            </ul> : <p>暂无{tab === 'points' ? '积分流水' : '收益明细'}</p>}
+            </ul> : <ContentState kind="empty" label={t(tab === 'points' ? 'sprixWalletNoPoints' : 'sprixWalletNoEarnings')} centered />}
             {pagination && pagination.totalPages > 1 && <div className={css.pagination}>
               <Button disabled={!pagination.hasPrevious} onClick={() => setPage(page - 1)}>上一页</Button>
               <span>{pagination.page} / {pagination.totalPages}</span>

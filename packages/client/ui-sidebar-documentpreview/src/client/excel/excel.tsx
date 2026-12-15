@@ -1,7 +1,7 @@
 /** Read-only spreadsheet surface backed by browser-parsed workbook data. */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Workbook } from '@fortune-sheet/react'
-import { Button, IconWarningTriangleOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { ContentState, RetryButton, IconWarningTriangleOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import fortuneCss from '@fortune-sheet/react/dist/index.css?inline'
 import type { ExcelFormat } from './format.ts'
 import type { ExcelPreview } from './model.ts'
@@ -41,12 +41,11 @@ export function ExcelBody({ content, format, limits, t, loading }: LoadedExcelBo
     observer.observe(element)
     return () => { observer.disconnect() }
   }, [state])
-  if (data === undefined) return <p className={css.status} role="alert">{t('invalid')}</p>
+  if (data === undefined) return <ContentState kind="error" label={t('invalid')} />
   if (state?.data !== data || state.format !== format) return loading
-  if ('error' in state) return <div className={css.status} role="alert">
-    <span>{t(state.error === 'tooLarge' || state.error === 'timeout' || state.error === 'encoding' ? state.error : 'invalid')}</span>
-    <Button size="sm" onClick={() => { setAttempt(value => value + 1) }}>{t('retry')}</Button>
-  </div>
+  if ('error' in state) return <ContentState kind="error"
+    label={t(state.error === 'tooLarge' || state.error === 'timeout' || state.error === 'encoding' ? state.error : 'invalid')}
+    action={<RetryButton onClick={() => { setAttempt(value => value + 1) }}>{t('retry')}</RetryButton>} />
   const hasFormulas = state.value.sheets.some(sheet => sheet.celldata?.some(cell => cell.v?.f !== undefined))
   return <section className={css.body} data-excel-preview aria-label={t('title')}>
     <style>{scopedStyles}</style>

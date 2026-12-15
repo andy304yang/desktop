@@ -1,5 +1,6 @@
+import type { TaskFlowTranslate } from './locales.ts'
 import { useEffect, useRef, useState } from 'react'
-import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { ContentState, InlineFeedback, Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { AgentSuggestion, LocalAgentSource } from './LocalAgentProfiles.ts'
 import { externalBotHosts } from './external-bot-hosts.ts'
 import css from './MarketPages.module.css'
@@ -15,7 +16,8 @@ function skillAnalysis() {
   return (window as Window & { sprixSkills?: SkillAnalysisBridge }).sprixSkills
 }
 
-export function AgentImportDialog({ accountId, close, onCreate }: {
+export function AgentImportDialog({ t, accountId, close, onCreate }: {
+  t: TaskFlowTranslate
   accountId: string
   close: () => void
   onCreate: (source: LocalAgentSource, candidates: AgentSuggestion[]) => void
@@ -67,7 +69,7 @@ export function AgentImportDialog({ accountId, close, onCreate }: {
     className={`${css.connectModal} ${css.agentAnalysisModal}`}
     contentClassName={css.agentAnalysisContent ?? ''}
     footer={candidates.length > 0 ? <>
-      {saveError && <span className={css.error} role="alert">{saveError}</span>}
+      {saveError && <InlineFeedback kind="error">{saveError}</InlineFeedback>}
       <Button onClick={close}>取消</Button>
       <Button variant="primary" onClick={create}>
         创建本机 Agent（{candidates.length}）
@@ -80,7 +82,7 @@ export function AgentImportDialog({ accountId, close, onCreate }: {
         <img src={option.icon} alt="" width={22} height={22}/>{option.name}
       </label>)}
     </fieldset>
-    {pending && <p role="status">正在扫描 {host?.name} 的技能并分析工作方向…</p>}
+    {pending && host && <ContentState kind="loading" label={t('skills.scanHost', { host: host.name })} />}
     {error && <div>
       <p className={css.error} role="alert">{error}</p>
       {host && <Button size="sm" variant="outline" onClick={() => void analyze(host)}>重试分析</Button>}
