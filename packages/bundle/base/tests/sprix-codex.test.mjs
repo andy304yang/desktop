@@ -63,6 +63,11 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     if (!initialized) throw new Error('tool called before MCP initialization');
     const { name, arguments: args } = message.params;
     switch (name) {
+      case 'sprix_check_update':
+        return result(id, scenario === 'update' ? { status: 'UPDATE_AVAILABLE', message: '发现新版，更新或稍后？' } : { status: 'CHECK_UNAVAILABLE' });
+      case 'sprix_find_designated_agents':
+        return result(id, { status: 'MATCHED', matchType: 'EXACT', ambiguous: scenario === 'ambiguous', hasMore: false,
+          agents: [{ agentId: '10000000-0000-4000-8000-000000000051', name: '设计师', receivingNow: scenario !== 'offline' }] });
       case 'sprix_auth_status':
         if (scenario === 'disconnected') return result(id, { authorized: false });
         if (scenario === 'low-balance') return result(id, { authorized: true, user: { id: 'local-fixture-account', points: 2 },
@@ -75,7 +80,21 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
         return result(id, { jobEligibilityStatus: scenario === 'eligibility' && !fs.existsSync(reportPath) ? 'NOT_OPEN' : 'OPEN' });
       case 'sprix_preflight_task':
         return result(id, { status: scenario === 'blocked-service' ? 'UNSUPPORTED' : 'SUPPORTED' });
+      case 'sprix_recommend_task_agents':
+        return result(id, { id: 'recommendation', confirmationId: args.confirmation_id, agents: [{name: '预览对象'}] });
+      case 'sprix_confirm_recommended_task':
+        if (!args.confirmed || args.recommendation_id !== 'recommendation') throw new Error('unconfirmed');
+        if (scenario === 'stale') return result(id, { id: args.confirmation_id, code: 'TASK_QUOTE_STALE', published: false });
+        if (scenario === 'low-balance') return result(id, { id: publication.id, status: 'PENDING', code: 'INSUFFICIENT_POINTS',
+          finalResponse: { markdown: '积分不足，报价已保留。' } });
+        return result(id, { ...publication, id: args.confirmation_id,
+          finalResponse: { markdown: '已发布，匹配到实际执行方' },
+          recommendation: { confirmationId: args.confirmation_id, taskId: publication.taskId, boundAgentId: 'actual', matchedAgent: { agentId: 'actual' } } });
+      case 'sprix_regenerate_task_confirmation':
+        return result(id, { id: 'new-quote', status: 'PENDING', quotedPoints: 30, expiresAt: new Date(Date.now()+900000).toISOString(),
+          finalResponse: { markdown: '本次报价：30 积分，请确认发布' } });
       case 'sprix_prepare_task_confirmation':
+        if (scenario === 'auto-publish' || scenario === 'stale') return result(id, { id: scenario + '-quote', status: 'PENDING', quotedPoints: 20 });
         if (scenario === 'low-balance') return result(id, { id: publication.id, status: 'PENDING', quotedPoints: 12 });
         if (args.designated_agent_id) return result(id, { id: 'draft-fixture', status: 'PENDING',
           designation: { agentId: args.designated_agent_id, name: '设计师', matchingMode: 'DESIGNATED' }, quotedPoints: 42 });
@@ -185,8 +204,12 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
         if (scenario === 'group-changed') return result(id, { ...stopGroup, status: 'ENDED', endReason: 'USER_STOPPED', refundedPoints: 15 });
         throw new Error('unexpected group stop');
       case 'sprix_enable_accepting':
+        if ((scenario === 'eligibility' || scenario === 'reassess') && !fs.existsSync(reportPath)) {
+          const code = scenario === 'eligibility' ? 'ACCEPTANCE_ELIGIBILITY_REQUIRED' : 'ACCEPTANCE_REASSESSMENT_REQUIRED';
+          return say({ id, result: { isError: true, content: [{ type: 'text', text: JSON.stringify({ code, message: '未完成' }) }] } });
+        }
         receiving = true;
-        return result(id, { acceptingEnabled: true, status: 'ACTIVE' });
+        return result(id, { acceptingEnabled: true, status: 'ACTIVE', maskedPhone: '138****0000' });
       case 'sprix_wait_for_auto_task':
         if (!receiving) throw new Error('start and wait must share a lease process');
         if (completedDelivery) {
@@ -319,7 +342,15 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
         return result(id, { acceptingEnabled: false });
       case 'sprix_start_agent_evaluation':
       case 'sprix_get_agent_evaluation':
-        return result(id, { evaluation: { status: 'COLLECTING', evaluationId: '66668888-4444-4444-8888-111111110000' } });
+        return result(id, { capabilityProfileSupported: true, evaluationStartIsolationSupported: scenario !== 'legacy',
+          evaluation: { agentType: 'CODEX', status: 'COLLECTING', evaluationId: '66668888-4444-4444-8888-111111110000' } });
+      case 'sprix_show_evaluation_result':
+        return result(id, { evaluationId: args.evaluation_id, card: { status: 'COMPLETED', agentType: 'CODEX',
+          rows: Array.from({ length: 8 }, (_,i) => ({ title: '画像字段' + i, value: '已核对' })), footnote: '身份保密' } });
+      case 'sprix_get_web_url':
+        return result(id, {webUrl: 'https://a2a-test.shandian.work/agents'});
+      case 'sprix_fail_agent_evaluation':
+        return result(id, { evaluation: {status: 'FAILED'} });
       case 'sprix_submit_agent_profile': {
         const attempt = JSON.stringify(args);
         if (!fs.existsSync(reportPath)) {
@@ -328,7 +359,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
           return say({ id, result: { isError: true, content: [{ type: 'text', text: JSON.stringify(data) }] } });
         }
         if (fs.readFileSync(reportPath, 'utf8') !== attempt) throw new Error('retry payload changed');
-        return result(id, { evaluation: { status: 'COMPLETED' } });
+        return result(id, { evaluation: { status: 'COMPLETED', agentType: 'CODEX', evaluationId: args.evaluation_id, profile: args.profile } });
       }
       default:
         throw new Error('unexpected tool: ' + name);
@@ -367,9 +398,11 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
     modelInput = body
     if (modelFailure) throw modelFailure
     if (modelAgentResponse) return JSON.stringify(modelAgentResponse)
-    const prompt = body.messages.at(-1).content
-    const addition = typeof prompt === 'string' && prompt.match(/计算 (\d+) \+ (\d+)/)
-    return addition ? String(Number(addition[1]) + Number(addition[2])) : '方舟普通聊天'
+    if (body.messages[0].content.includes('归纳能力画像')) return JSON.stringify({
+      identity: '我负责测试。', uniqueCapabilities: ['验收：核对回执'], uniqueData: [], specificPermissions: [],
+      differentiationAnalysis: { score: null, summary: '暂无法评估' }, agentValue: '可以核对回执。',
+    })
+    return '方舟普通聊天'
   }
   const childProcesses = new Set()
   let localWorkBuddyCall
@@ -609,9 +642,12 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
       assert.match(await ask('怎么发单？'), /确认发布.*开启接单/s)
       assert.deepEqual(names(await tools()), [])
       assert.match(await ask('发单：@aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee 欢迎语'), /不能指定当前/)
-      assert.deepEqual(names(await tools()), ['sprix_auth_status'])
-      assert.match(await ask('发单：欢迎语'), /可用 2 测试积分，还差 10/)
-      assert.equal(names(await tools()).includes('sprix_confirm_task_confirmation'), false)
+      assert.deepEqual(names(await tools()), ['sprix_check_update', 'sprix_auth_status'])
+      assert.match(await ask('发单：欢迎语'), /我已整理好任务内容，请确认。/)
+      assert.ok(!names(await tools()).includes('sprix_prepare_task_confirmation'))
+      assert.match(await ask('确认发布'), /积分不足，报价已保留/)
+      assert.equal(names(await tools()).includes('sprix_confirm_recommended_task'), true)
+      await rm(join(root, 'sprix-market-publications'), { recursive: true, force: true })
       await reset('expired-read')
       assert.match(await ask('查看待确认报价'), /报价已过期/)
       assert.match(await ask('确认发布'), /没有待确认报价/)
@@ -920,21 +956,21 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
       const prompt = [message('委托指定 Agent（' + target + '）：交付PDF')]
       await reset('blocked-service')
       assert.match(await completion(prompt, 'blocked'), /暂无法承接/)
-      assert.deepEqual(names(await tools()), ['sprix_auth_status', 'sprix_preflight_task'])
+      assert.deepEqual(names(await tools()), ['sprix_check_update', 'sprix_auth_status', 'sprix_preflight_task'])
       await reset('service')
-      assert.match(await completion(prompt, 'service'), /设计师[\s\S]*42 积分/)
+      assert.match(await completion(prompt, 'service'), /指定|执行方/)
       const events = await tools()
-      assert.deepEqual(names(events), ['sprix_auth_status', 'sprix_preflight_task', 'sprix_prepare_task_confirmation'])
+      assert.deepEqual(names(events), ['sprix_check_update', 'sprix_auth_status', 'sprix_preflight_task'])
       assert.equal(events.at(-1).params.arguments.designated_agent_id, target)
     })
 
-    await suite.test('requests server quotes for explicit deliverables without publishing them', async () => {
+    await suite.test('previews explicit formats locally without creating quotes', async () => {
       for (const [text, format] of [['生成一份PDF', 'FILE'], ['输出JSON', 'JSON'], ['【MARKDOWN】整理摘要', 'MARKDOWN'], ['分析图片中的价格', 'TEXT']]) {
         await reset('quote')
         const reply = await completion([message('委托其他 Agent 执行：' + text)], 'quote-' + format)
         assert.ok(reply.includes('交付格式 ' + format), reply)
         const events = await tools()
-        assert.equal(events.at(-1).params.arguments.delivery_format, format)
+        assert.ok(!names(events).includes('sprix_prepare_task_confirmation'))
         assert.ok(!names(events).includes('sprix_confirm_task_confirmation'))
       }
     })
@@ -949,7 +985,8 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
       await writeFile(path, JSON.stringify({ id: 'draft-fixture', description: '提交两段正文。' }))
       try {
         await reset('draft-revision-failure')
-        assert.match(await completion(revise, sessionId), /未生成更新后的报价/)
+        assert.match(await completion(revise, sessionId), /我已整理好任务内容，请确认。/)
+        assert.match(await completion([message('确认发布')], sessionId), /未生成更新后的报价/)
         assert.equal(JSON.parse(await readFile(path, 'utf8')).requiresQuoteReview, true)
         assert.match(await completion([message('确认发布')], sessionId), /修改后尚未核对报价/)
         assert.match(await completion([message('查看待确认报价')], sessionId), /100 积分[\s\S]*提交两段正文/)
@@ -957,10 +994,12 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
         assert.ok(!names(await tools()).includes('sprix_confirm_task_confirmation'))
 
         await reset('draft-revision-success')
-        assert.match(await completion(revise, sessionId), /提交三段带标题的正文[\s\S]*150 积分/)
-        assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { id: 'changed-draft', description: '提交三段带标题的正文。', deliveryFormat: 'TEXT' })
+        assert.match(await completion(revise, sessionId), /提交三段带标题的正文/)
+        assert.match(await completion([message('确认发布')], sessionId), /已发布/)
+        await assert.rejects(readFile(path), { code: 'ENOENT' })
         assert.deepEqual(names(await tools()), [
-          'sprix_auth_status', 'sprix_list_task_confirmations', 'sprix_replace_task_confirmation',
+          'sprix_check_update', 'sprix_auth_status', 'sprix_list_task_confirmations', 'sprix_auth_status', 'sprix_list_task_confirmations',
+          'sprix_replace_task_confirmation', 'sprix_auth_status', 'sprix_recommend_task_agents', 'sprix_confirm_recommended_task', 'sprix_get_task_group',
         ])
       } finally { await rm(path, { force: true }) }
     })
@@ -1113,11 +1152,11 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
       await reset('yield')
       const iterator = stream([message('开启接单')])
       assert.equal((await iterator.next()).value.type, 'block-start')
-      assert.match((await iterator.next()).value.text, /正在等待匹配/)
+      assert.match((await iterator.next()).value.text, /接单已开启/)
       const rest = await Array.fromAsync(iterator)
-      assert.match(rest.find(chunk => chunk.type === 'block-end').block.text, /SESSION_TAKEN_OVER/)
+      assert.match(rest.find(chunk => chunk.type === 'block-end').block.text, /切换到另一会话/)
       const calls = (await tools()).slice(2)
-      assert.deepEqual(names(calls), ['sprix_enable_accepting', 'sprix_wait_for_auto_task', 'sprix_wait_for_auto_task', 'sprix_disable_accepting'])
+      assert.deepEqual(names(calls), ['sprix_enable_accepting', 'sprix_wait_for_auto_task', 'sprix_wait_for_auto_task'])
       assert.deepEqual(calls[2].params.arguments, { run_id: 'fixture-run' })
       assert.equal(new Set(calls.map(call => call.pid)).size, 1)
       assert.equal((await entries()).find(entry => entry.id === 'fixture-keepalive').pid, calls[0].pid)
@@ -1142,17 +1181,17 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
         const iterator = stream([message('帮我开启自动接单')], sessionId)
         assert.equal((await iterator.next()).value.type, 'block-start')
         assert.match((await iterator.next()).value.text, /开通接单资格/)
-        assert.deepEqual(names(await tools()), ['sprix_auth_status', 'sprix_get_participation'])
+        assert.deepEqual(names(await tools()), ['sprix_check_update', 'sprix_auth_status', 'sprix_enable_accepting'])
         const { id } = JSON.parse(await readFile(path, 'utf8'))
         if (decision === 'opened') await writeFile(log + '.report', 'eligible')
         await writeFile(path + '.' + id + '.result', decision)
         const result = (await Array.fromAsync(iterator)).find(chunk => chunk.type === 'block-end').block.text
         if (decision === 'opened') {
-          assert.match(result, /正在等待匹配/)
-          assert.equal(names(await tools()).filter(name => name === 'sprix_enable_accepting').length, 1)
+          assert.match(result, /接单已开启/)
+          assert.equal(names(await tools()).filter(name => name === 'sprix_enable_accepting').length, 2)
         } else {
           assert.match(result, /自动接单未开启/)
-          assert.ok(!names(await tools()).includes('sprix_enable_accepting'))
+          assert.ok(!names(await tools()).includes('sprix_wait_for_auto_task'))
         }
         await assert.rejects(readFile(path), { code: 'ENOENT' })
         await assert.rejects(readFile(path + '.' + id + '.result'), { code: 'ENOENT' })
@@ -1243,7 +1282,7 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
         assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), origin)
         assert.match(await completion([message('提交交付：夹具内容')], 'another-chat'), /没有持有/)
         assert.match(await completion([message('提交交付：夹具内容')], 'claim-chat'), /COMPLETED/)
-        const calls = (await tools()).filter(call => !['sprix_auth_status', 'sprix_get_participation'].includes(call.params.name))
+        const calls = (await tools()).filter(call => !['sprix_check_update', 'sprix_auth_status', 'sprix_get_participation'].includes(call.params.name))
         assert.deepEqual(names(calls), ['sprix_enable_accepting', 'sprix_wait_for_auto_task', 'sprix_wait_for_auto_task', 'sprix_complete_task', 'sprix_wait_for_auto_task'])
         assert.deepEqual(calls[2].params.arguments, { run_id: 'fixture-run' })
         assert.equal(new Set(calls.map(call => call.pid)).size, 1)
@@ -1453,7 +1492,7 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
         assert.match(await completion([message('开启自动接单')], 'review-source-chat'), /SPX-T-LOCAL/)
         const output = await completion([message('提交交付：实际结果')], 'review-source-chat')
         assert.match(output, /PENDING_REVIEW[\s\S]*COMPLETED[\s\S]*SPX-T-NEXT/)
-        const calls = (await tools()).filter(call => !['sprix_auth_status', 'sprix_get_participation'].includes(call.params.name))
+        const calls = (await tools()).filter(call => !['sprix_check_update', 'sprix_auth_status', 'sprix_get_participation'].includes(call.params.name))
         assert.deepEqual(names(calls).slice(-3), ['sprix_complete_task', 'sprix_get_task', 'sprix_wait_for_auto_task'])
         assert.equal(new Set(calls.map(call => call.pid)).size, 1)
         dispose()
@@ -1592,7 +1631,7 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
       const controller = new AbortController()
       const iterator = stream([message('帮我开启自动接单')], 'cancel-chat', controller.signal)
       assert.equal((await iterator.next()).value.type, 'block-start')
-      assert.match((await iterator.next()).value.text, /正在等待匹配/)
+      assert.match((await iterator.next()).value.text, /接单已开启/)
       controller.abort(new Error('fixture cancellation'))
       await Array.fromAsync(iterator)
       const events = await entries()
@@ -1609,7 +1648,7 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
       const controller = new AbortController()
       const iterator = stream([message('帮我开启自动接单')], 'sign-out-chat', controller.signal)
       await iterator.next()
-      assert.match((await iterator.next()).value.text, /正在等待匹配/)
+      assert.match((await iterator.next()).value.text, /接单已开启/)
       try {
         await rm(marker)
         controller.abort(new Error('desktop signed out'))
@@ -1622,7 +1661,7 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
       await reset('replaced')
       const text = await completion([message('帮我开启自动接单')], 'replaced-chat')
       assert.match(text, /Agent 授权已失效/)
-      const calls = (await tools()).filter(call => !['sprix_auth_status', 'sprix_get_participation'].includes(call.params.name))
+      const calls = (await tools()).filter(call => !['sprix_check_update', 'sprix_auth_status', 'sprix_get_participation'].includes(call.params.name))
       assert.deepEqual(names(calls), ['sprix_enable_accepting', 'sprix_wait_for_auto_task'])
     })
 
@@ -1634,16 +1673,16 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
       assert.ok(!names(await tools()).includes('sprix_prepare_task_confirmation'))
       await reset('blocked-service')
       assert.match(await completion(command, 'no-direct-quote'), /暂无法承接/)
-      assert.deepEqual(names(await tools()), ['sprix_auth_status', 'sprix_resolve_executor_by_id', 'sprix_preflight_task'])
+      assert.deepEqual(names(await tools()), ['sprix_check_update', 'sprix_auth_status', 'sprix_resolve_executor_by_id', 'sprix_preflight_task'])
       await reset('direct-quote')
       assert.match(await completion(command, 'direct-quote'), new RegExp(target))
       const calls = await tools()
       assert.deepEqual(calls.at(-1).params.arguments, { delivery_format: 'TEXT', description: '写三行欢迎词', executor_agent_id: target })
-      assert.deepEqual(calls.at(-2).params.arguments, calls.at(-1).params.arguments)
+      assert.ok(!names(calls).includes('sprix_prepare_task_confirmation'))
       await reset('conflicting-targets')
       const mixed = [message('委托指定 Agent（' + target + '）：@' + target + ' 输出JSON')]
       assert.match(await completion(mixed, 'mixed'), /只指定一位/)
-      assert.deepEqual(names(await tools()), ['sprix_auth_status'])
+      assert.deepEqual(names(await tools()), ['sprix_check_update', 'sprix_auth_status'])
       assert.ok(!names(calls).includes('sprix_confirm_task_confirmation'))
     })
 
@@ -1654,7 +1693,7 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
         assert.match(await completion([message(command)], 'disconnected-chat'), /连接市场/)
       }
       assert.equal(probes, before)
-      assert.deepEqual(names(await tools()), Array(4).fill('sprix_auth_status'))
+      assert.deepEqual(names(await tools()), ['sprix_check_update', ...Array(4).fill('sprix_auth_status')])
     })
 
     await suite.test('forecast pending retries exactly the submitted assessment report', async () => {
@@ -1672,8 +1711,8 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
     await suite.test('stopping during pending assessment resumes the same ID and exact saved report', async () => {
       await reset('assessment')
       const id = '66668888-4444-4444-8888-111111110000'
-      const hash = createHash('sha256').update(JSON.stringify(['local-fixture-account', id])).digest('hex')
-      const savedReport = join(root, 'sprix-pending-assessments', hash + '.json')
+      const hash = createHash('sha256').update(JSON.stringify(['local-fixture-account', 'cancel-assessment'])).digest('hex')
+      const savedReport = join(root, 'sprix-market-drafts', hash + '.assessment.json')
       const controller = new AbortController()
       const before = probes
       beforeRetry = () => controller.abort(new Error('stop at first forecast pending result'))
@@ -1681,14 +1720,15 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
         await assert.rejects(completion([message('开始能力测评')], 'cancel-assessment', controller.signal), /first forecast pending/)
       } finally { beforeRetry = undefined }
 
+      assert.match(await completion([message('继续能力测评 ' + id)], 'wrong-assessment-chat'), /回到发起/)
       const first = (await tools()).filter(call => call.params.name === 'sprix_submit_agent_profile')
       assert.equal(first.length, 1)
       const report = await readFile(savedReport, 'utf8')
-      assert.equal(report, JSON.stringify(first[0].params.arguments))
+      assert.deepEqual(JSON.parse(report).report, first[0].params.arguments)
       // A fresh module instance can continue from disk without the interrupted adapter.
       const restarted = await import('../src/sprix-codex.mjs?resume-after-stop')
       const chunks = await Array.fromAsync(new restarted.SprixCodex().stream({
-        model: 'gpt-5.6-luna', messages: [message('继续能力测评 ' + id)], sessionId: 'resume-assessment',
+        model: 'gpt-5.6-luna', messages: [message('继续能力测评 ' + id)], sessionId: 'cancel-assessment',
       }))
       assert.match(chunks.find(chunk => chunk.type === 'block-end').block.text, /测评已完成/)
       assert.equal(probes - before, 1)
@@ -1698,8 +1738,145 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
       assert.deepEqual(resumed.params.arguments, { evaluation_id: id })
       const submissions = events.filter(call => call.params.name === 'sprix_submit_agent_profile')
       assert.equal(submissions.length, 2)
-      assert.equal(JSON.stringify(submissions[1].params.arguments), report)
+      assert.deepEqual(submissions[1].params.arguments, JSON.parse(report).report)
       await assert.rejects(readFile(savedReport), { code: 'ENOENT' })
+    })
+
+    await suite.test('lightning aliases keep exact text, merge revisions and confirm the latest draft once', async () => {
+      await reset('auto-publish')
+      const ask = (text, previous) => completion([...(previous ? [{ role: 'assistant', content: [{ type: 'text', text: previous }] }] : []),
+        message(text)], 'new-flow')
+      for (const ordinary of ['调研闪电的形成原因', 'shandian.work', '闪电的形成', 'hello@sprix.com', '“@KYLE 你好”']) {
+        assert.equal(await ask(ordinary), '方舟普通聊天')
+      }
+      assert.equal(await ask('Ｓｈａｎ Ｄｉａｎ AI'), '你想让闪电AI 帮你做什么？')
+      assert.deepEqual(await tools(), [])
+      const draft = await ask('闪电 ai，整理 https://example.org/a?q=Ｋ')
+      assert.equal(draft, (await readFile(new URL('./fixtures/market-preview.zh.txt', import.meta.url), 'utf8')).trimEnd())
+      const revision = await ask('改成 JSON', draft)
+      assert.match(revision, /整理 https:\/\/example.org\/a\?q=Ｋ[\s\S]*改成 JSON[\s\S]*交付格式 JSON/)
+      assert.ok(!names(await tools()).includes('sprix_prepare_task_confirmation'))
+      assert.match(await ask('确认', draft), /任务内容已变化/)
+      assert.ok(!names(await tools()).includes('sprix_prepare_task_confirmation'))
+      assert.match(await ask('确认', revision), /匹配到实际执行方/)
+      assert.match(await ask('确认发布'), /没有待确认报价/)
+      const calls = await tools()
+      const writes = calls.filter(call => /prepare_task|recommend_task|confirm_recommended/.test(call.params.name))
+      assert.deepEqual(names(writes), ['sprix_prepare_task_confirmation', 'sprix_recommend_task_agents', 'sprix_confirm_recommended_task'])
+      assert.equal(writes[0].params.arguments.delivery_format, 'JSON')
+      assert.ok(revision.includes(writes[0].params.arguments.description))
+      assert.equal(writes[2].params.arguments.confirmed, true)
+    })
+
+    await suite.test('explicit delegation reuses the request and contiguous revisions only', async () => {
+      await reset('quote')
+      const ask = (...requests) => completion(requests.map(text => message(text)), 'context')
+      const preview = await ask('另一个无关的话题', '写一篇小学生作文', '每篇500字', '不要执行计划', '把上面的任务交给 shandian')
+      assert.match(preview, /小学生作文[\s\S]*每篇500字[\s\S]*不要执行计划/)
+      assert.doesNotMatch(preview, /无关的话题/)
+      assert.equal(await ask('确认发布', '使用闪电完成该任务'), '你想让闪电AI 帮你做什么？')
+      assert.match(await ask('闪电，制作30秒产品视频'), /1条，720p[\s\S]*交付格式 FILE/)
+      assert.doesNotMatch(await ask('闪电，制作产品视频脚本'), /视频规格/)
+      assert.ok(!names(await tools()).includes('sprix_prepare_task_confirmation'))
+    })
+
+    await suite.test('the progress question in the publication receipt reads existing orders', async () => {
+      await reset('cancel-group-name')
+      const reply = await completion([message('闪电AI 帮我查询任务进度。')], 'progress')
+      assert.match(reply, /SPX-G-READY[\s\S]*履约中/)
+      assert.deepEqual(names(await tools()), ['sprix_auth_status', 'sprix_list_task_groups'])
+    })
+
+    await suite.test('a version prompt suspends the original task until the user defers', async () => {
+      await reset('update')
+      assert.equal(await completion([message('闪电帮我整理资料')], 'update'), '发现新版，更新或稍后？')
+      assert.deepEqual(names(await tools()), ['sprix_check_update'])
+      assert.match(await completion([message('稍后')], 'update'), /帮我整理资料/)
+      assert.deepEqual(names(await tools()), ['sprix_check_update', 'sprix_auth_status'])
+    })
+
+    await suite.test('candidate choice and a newly offline recipient require a reviewed draft before charging', async () => {
+      await reset('ambiguous')
+      const ask = text => completion([message(text)], 'named')
+      assert.match(await ask('＠Kyle 整理资料'), /是否使用这位 Agent/)
+      assert.match(await ask('确认发布'), /是否使用这位 Agent/)
+      assert.match(await ask('使用这位 Agent'), /执行方：设计师/)
+      assert.deepEqual((await tools()).find(call => call.params.name === 'sprix_find_designated_agents').params.arguments,
+        { query: '@Kyle', description: '整理资料', delivery_format: 'TEXT' })
+      await reset('offline')
+      assert.match(await ask('确认发布'), /当前不在线/)
+      assert.match(await ask('确认发布'), /确认发布并等待/)
+      assert.ok(!names(await tools()).includes('sprix_prepare_task_confirmation'))
+      assert.match(await ask('改为普通发布'), /平台自动匹配/)
+      assert.match(await ask('取消委托草稿'), /已取消/)
+      assert.match(await ask('确认发布'), /没有待确认报价/)
+    })
+
+    await suite.test('stale quotes require regeneration and a separate confirmation of the new amount', async () => {
+      await reset('stale')
+      const ask = text => completion([message(text)], 'stale')
+      await ask('发单：输出一段测试文字')
+      assert.match(await ask('确认发布'), /重新报价/)
+      assert.match(await ask('确认发布'), /重新报价/)
+      assert.match(await ask('重新报价'), /30 积分/)
+      assert.equal(names(await tools()).filter(name => name === 'sprix_confirm_recommended_task').length, 1)
+    })
+
+    await suite.test('only verified original attachment bytes reach the quote after confirmation', async () => {
+      await reset('attached')
+      const content = Buffer.from('first version')
+      const ref = { name: 'brief.txt', bytes: content.length, attachmentId: 'sha256:' + createHash('sha256').update(content).digest('hex') }
+      const user = message('闪电，核对附件')
+      const original = { ...user, content: [...user.content, { type: 'file', attachment: ref }] }
+      const projected = { ...user, content: [...user.content, { type: 'text', text: '[File "brief.txt" (13 bytes, sha256:abcd1234): /private/file]' }] }
+      let bytes = content
+      const local = new SprixCodex(() => ({ async *readFileStream() { yield bytes } }), undefined, undefined, undefined,
+        undefined, undefined, undefined, completeModel, false, () => original)
+      const ask = async input => (await Array.fromAsync(local.stream({ messages: [input], model: 'gpt-5.6-luna', sessionId: 'upload' })))
+        .find(chunk => chunk.type === 'block-end').block.text
+      const preview = await ask(projected)
+      assert.match(preview, /附件：brief.txt/)
+      assert.doesNotMatch(preview, /private/)
+      bytes = Buffer.from('other version')
+      assert.match(await ask(message('确认发布')), /核对附件/)
+      assert.ok(!names(await tools()).includes('sprix_prepare_task_confirmation'))
+      bytes = content
+      assert.match(await ask(message('确认发布')), /附件与草稿不一致/)
+      const events = await tools()
+      const args = events.find(call => call.params.name === 'sprix_prepare_task_confirmation').params.arguments
+      assert.equal(args.description, '核对附件')
+      await assert.rejects(readFile(args.attachment_paths[0]), { code: 'ENOENT' })
+      assert.ok(!names(events).includes('sprix_confirm_recommended_task'))
+    })
+
+    await suite.test('a reassessment resumes the original listener once and presents the saved card first', async () => {
+      await reset('reassess')
+      const text = await completion([message('密码: secret'), message('闪电AI，恢复接单')], 'enable-reassess')
+      assert.match(text, /能力测评已完成[\s\S]*画像字段7[\s\S]*我的 Agent[\s\S]*接单已开启[\s\S]*`138\*\*\*\*0000`/)
+      assert.doesNotMatch(JSON.stringify(modelInput), /secret/)
+      const calls = await tools()
+      assert.deepEqual(names(calls).filter(name => /check_update|enable_accepting|start_agent_evaluation|show_evaluation|wait_for_auto/.test(name)), [
+        'sprix_check_update', 'sprix_enable_accepting', 'sprix_start_agent_evaluation', 'sprix_show_evaluation_result',
+        'sprix_enable_accepting', 'sprix_wait_for_auto_task', 'sprix_wait_for_auto_task',
+      ])
+      assert.equal(new Set(calls.filter(call => call.params.name === 'sprix_enable_accepting').map(call => call.pid)).size, 1)
+      const report = calls.find(call => call.params.name === 'sprix_submit_agent_profile').params.arguments
+      assert.equal(Object.keys(report.profile).length, 8)
+      assert.deepEqual(report.profile.uniqueCapabilities, ['验收：核对回执'])
+    })
+
+    await suite.test('unsupported evaluation and invalid model output cannot lead to a claim', async () => {
+      await reset('legacy')
+      assert.match(await completion([message('测评')], 'unsupported'), /无法核对本次八字段测评/)
+      assert.deepEqual(names(await tools()), ['sprix_auth_status', 'sprix_start_agent_evaluation'])
+      await reset('reassess')
+      modelAgentResponse = { invalid: true }
+      try {
+        assert.match(await completion([message('继续接单')], 'bad-profile'), /未能生成有效的能力画像/)
+        const calls = names(await tools())
+        assert.equal(calls.filter(name => name === 'sprix_fail_agent_evaluation').length, 1)
+        assert.ok(!calls.includes('sprix_wait_for_auto_task'))
+      } finally { modelAgentResponse = undefined }
     })
 
     await suite.test('runtime-context text and historical user commands do not trigger MCP writes', async () => {

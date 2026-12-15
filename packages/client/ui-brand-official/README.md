@@ -7,7 +7,7 @@ kind: "package-reference"
 
 English | [中文](README.zh.md)
 
-The 闪电AI desktop accepts personal agent profiles from My Agents or a three-line chat draft beginning with `创建 Agent：`, `职责：` and `要求：`. Creation requires a click. A local profile stays with the account and can be mentioned in chat. Discover Agents opens a separate draft for a selected service. Task Hall shows the points balance and daily claim quota and rechecks eligibility before a confirmed claim. Catalog applications require explicit confirmation before connecting.
+The 闪电AI desktop accepts personal agent profiles from My Agents or a three-line chat draft beginning with `创建 Agent：`, `职责：` and `要求：`. Creation requires a click. A local profile stays with the account and can be mentioned in chat. Discover Agents opens a separate draft for a selected service. Task Hall shows the points balance and daily claim quota and rechecks eligibility before a confirmed claim. Catalog applications require explicit confirmation before connecting. The market connection dialog explains assessment, automatic text delivery and publication. The composer can switch an unsent acceptance request to manual delivery.
 
 ## Summary
 

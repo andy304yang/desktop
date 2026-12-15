@@ -167,8 +167,16 @@ describe('official browser-brand plugin', () => {
     expect(call.mock.calls.some(([action]) => action === 'agentApprove')).toBe(false)
     fireEvent.click(approve)
     await view.findByText('市场已连接')
+    expect(view.getByText(/能力测评.*确认后才报价/)).toBeTruthy()
     expect(call).toHaveBeenCalledWith('agentApprove', { previewId: 'grant', replace: 'yes' })
     expect(view.inputActions.setDraft).not.toHaveBeenCalled()
+    expect(view.inputActions.submit).not.toHaveBeenCalled()
+  })
+
+  it('switches to manual delivery without starting a listener', () => {
+    const view = shortcuts('开启自动接单并自动交付')
+    fireEvent.click(view.getByRole('button', { name: '改为仅监听，手动交付' }))
+    expect(view.inputActions.setDraft).toHaveBeenCalledExactlyOnceWith('开启接单，仅监听')
     expect(view.inputActions.submit).not.toHaveBeenCalled()
   })
 
@@ -249,7 +257,7 @@ describe('official browser-brand plugin', () => {
     vi.stubGlobal('sprixTestMarket', { call })
 
     try {
-      const view = render(<><WorkspaceReceivingStatus wide /><WorkspaceReceivingStatus wide={false} /></>)
+      const view = render(<><WorkspaceReceivingStatus t={t} wide /><WorkspaceReceivingStatus t={t} wide={false} /></>)
       await act(async () => { await Promise.resolve() })
       expect(call).toHaveBeenCalledExactlyOnceWith('agentParticipation')
       expect(view.getAllByRole('status', { name: '未开启接单' })).toHaveLength(2)
@@ -281,7 +289,7 @@ describe('official browser-brand plugin', () => {
       .mockReturnValueOnce(late.promise)
       .mockReturnValueOnce(next.promise)
     vi.stubGlobal('sprixTestMarket', { call })
-    const view = render(<WorkspaceReceivingStatus wide />)
+    const view = render(<WorkspaceReceivingStatus t={t} wide />)
     await view.findByRole('status', { name: '接单中' })
     act(() => { window.dispatchEvent(new Event('focus')) })
     expect(call).toHaveBeenCalledTimes(2)

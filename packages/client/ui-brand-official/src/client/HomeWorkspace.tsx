@@ -136,7 +136,7 @@ interface MarketGrant {
   message?: string
 }
 
-function ConnectMarket() {
+function ConnectMarket({ t }: { t: TaskFlowTranslate }) {
   const [grant, setGrant] = useState<MarketGrant>()
   const [busy, setBusy] = useState(false)
   async function connect(preview?: MarketGrant) {
@@ -159,19 +159,19 @@ function ConnectMarket() {
   const dismiss = () => { if (!busy) setGrant(undefined) }
   return <>
     <Button variant="outline" size="sm" disabled={busy} onClick={() => void connect()}>
-      {busy ? '连接中…' : '连接市场'}
+      {busy ? t('market.connecting') : t('market.connect')}
     </Button>
-    {grant && <Modal open title={grant.authorized ? '市场已连接' : '连接测试市场'} closeLabel="关闭授权提示" onClose={dismiss}
-      description={grant.authorized ? '可以在聊天中发送「开启接单」或「发单：任务内容」。发单需确认报价后才会发布。'
+    {grant && <Modal open title={grant.authorized ? t('market.connected') : t('market.authorize')} closeLabel={t('market.dismiss')} onClose={dismiss}
+      description={grant.authorized ? t('market.connectedGuide')
         : grant.message || [
-          '授权本机 Codex Agent 使用「' + (grant.nickname || '当前账号') + '」在测试市场发单和接单。',
-          grant.replacementRequired && '继续将替换已有 Agent 绑定。',
+          t('market.grant').replace('{account}', grant.nickname || t('market.account')),
+          grant.replacementRequired && t('market.impact'),
           ...(grant.impacts || []),
         ].filter(Boolean).join(' ')}
       footer={<div className={css.draftActions}>
-        <Button variant="outline" disabled={busy} onClick={dismiss}>{grant.authorized ? '知道了' : '取消'}</Button>
+        <Button variant="outline" disabled={busy} onClick={dismiss}>{grant.authorized ? t('market.ok') : t('connect.cancel')}</Button>
         {!grant.authorized && <Button variant="primary" disabled={busy} onClick={() => void connect(grant)}>
-          {busy ? '处理中…' : !grant.previewId ? '重试' : grant.replacementRequired ? '替换并授权' : '确认授权'}
+          {busy ? t('market.working') : !grant.previewId ? t('market.retry') : grant.replacementRequired ? t('market.replace') : t('market.approve')}
         </Button>}
       </div>} />}
   </>
@@ -185,8 +185,8 @@ Pick<PropsRuntime<'conversation.hero.actions'>, 'inputActions' | 'useInput'> & {
   const blocked = input.phase !== 'plain'
   const desktopRows = !compact && document.documentElement.hasAttribute('data-sprix-desktop')
   const [replace, setReplace] = useState<{ input: typeof input; enabled: typeof enabled }>()
-  const receivingLabel = enabled === undefined ? '查询接单状态' : enabled ? '关闭接单' : '开启接单'
-  const receivingPrompt = enabled === undefined ? '帮我查询自动接单' : enabled ? '帮我关闭自动接单' : '帮我开启自动接单'
+  const receivingLabel = enabled === undefined ? t('market.status') : enabled ? t('market.disable') : t('market.enable')
+  const receivingPrompt = enabled === undefined ? '帮我查询自动接单' : enabled ? '帮我关闭自动接单' : '开启自动接单并自动交付'
 
   const [notice, setNotice] = useState('')
   const create = !blocked && !input.attachmentIds.length && productDesktop()
@@ -233,14 +233,14 @@ Pick<PropsRuntime<'conversation.hero.actions'>, 'inputActions' | 'useInput'> & {
     && replace.input.draftRev === input.draftRev && replace.input.attachmentIds === input.attachmentIds
   return <>
     <div className={compact ? css.quickActions : css.heroActions} data-sprix-hero-actions={!compact || undefined}
-      role="group" aria-label="对话快捷操作">
-      {productDesktop() && enabled === undefined && <ConnectMarket />}
+      role="group" aria-label={t('market.actions')}>
+      {productDesktop() && enabled === undefined && <ConnectMarket t={t} />}
       {create && <Button size="sm" variant="primary" onClick={() => void createFromChat()}>{t('agent.createLocal')}</Button>}
       {notice && <span role="status">{notice}</span>}
-      {!blocked && !input.attachmentIds.length && /^(?:帮我)?开启自动接单$/u.test(input.draft) &&
+      {!blocked && !input.attachmentIds.length && /^(?:帮我)?开启自动接单(?:并自动交付)?$/u.test(input.draft) &&
         <Button size="sm" variant="outline" onClick={() => {
-          if (inputActions.captureInsertion().draftRev === input.draftRev) inputActions.setDraft('开启自动接单并自动交付')
-        }}>{t('market.autoText')}</Button>}
+          if (inputActions.captureInsertion().draftRev === input.draftRev) inputActions.setDraft('开启接单，仅监听')
+        }}>{t('market.listenOnly')}</Button>}
       <Button variant={compact || desktopRows ? 'ghost' : 'outline'} size="sm" disabled={blocked}
         aria-label={t('delegation.action')} title={t('delegation.hint')} icon={<IconSendOutlineRegular />} onClick={prefillDelegation}>
         <span>{t('delegation.action')}</span>
@@ -252,17 +252,17 @@ Pick<PropsRuntime<'conversation.hero.actions'>, 'inputActions' | 'useInput'> & {
         {desktopRows && <IconChevronRightOutlineRegular aria-hidden="true" />}
       </Button>
     </div>
-    {replace && <Modal open title="替换当前草稿？" closeLabel="关闭草稿提示" onClose={() => setReplace(undefined)}
-      description={canReplace ? '接单指令需要单独发送。继续会移除当前未发送的文字、引用和附件。'
-        : '当前草稿或接单状态已变化，请关闭提示后再试。'}
+    {replace && <Modal open title={t('market.replaceDraft')} closeLabel={t('market.closeDraft')} onClose={() => { setReplace(undefined) }}
+      description={canReplace ? t('market.discardWarning')
+        : t('market.changed')}
       footer={<div className={css.draftActions}>
-        <Button variant="outline" onClick={() => setReplace(undefined)}>继续编辑原草稿</Button>
+        <Button variant="outline" onClick={() => { setReplace(undefined) }}>{t('market.edit')}</Button>
         <Button variant="primary" disabled={!canReplace} onClick={() => {
           if (!canReplace || inputActions.captureInsertion().draftRev !== replace.input.draftRev) return
           for (const id of input.attachmentIds) inputActions.removeAttachment(id)
           inputActions.setDraft(receivingPrompt)
           setReplace(undefined)
-        }}>替换草稿</Button>
+        }}>{t('market.overwrite')}</Button>
       </div>}/>}
   </>
 }
@@ -296,13 +296,13 @@ PropsRuntime<'conversation.session.header.actions'> & { t: TaskFlowTranslate }) 
   return key ? <span role="status"><Tag tone="neutral">{t(key)}</Tag></span> : null
 }
 
-export function WorkspaceReceivingStatus({ wide }: { wide: boolean }) {
+export function WorkspaceReceivingStatus({ wide, t }: { wide: boolean; t: TaskFlowTranslate }) {
   const state = useParticipation()
-  const label = state === undefined ? '接单状态待确认' : {
-    disabled: '未开启接单',
-    accepting: '接单中',
-    insufficient: '余额不足无法正常接单',
-    'balance-unverified': '接单已开启，余额待核实',
+  const label = state === undefined ? t('desk.unverified') : {
+    disabled: t('desk.disabled'),
+    accepting: t('desk.accepting'),
+    insufficient: t('market.insufficient'),
+    'balance-unverified': t('desk.checkBalance'),
   }[state]
   return <div className={css.receivingStatus} data-wide={wide} title={label} aria-label={label} role="status">
     <span className={css.dot} data-state={state} aria-hidden="true" />

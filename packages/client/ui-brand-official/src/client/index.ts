@@ -156,7 +156,7 @@ export function apply(ctx: ClientContext): void {
     ctx.slots.inject('sidebar.brand.name', () =>
       ctx.slots.register({ name: 'sidebar.brand.name' }, () => createElement('span', { 'data-sprix-sidebar-brand': '' }, '闪电AI')))
     ctx.slots.inject('sidebar.footer.action', () =>
-      ctx.slots.register({ name: 'sidebar.footer.action', id: 'sprix-receiving-status' }, WorkspaceReceivingStatus))
+      ctx.slots.register({ name: 'sidebar.footer.action', id: 'sprix-receiving-status', locale: taskFlowNamespace }, WorkspaceReceivingStatus))
     ctx.slots.inject('conversation.input.right', () =>
       ctx.slots.register({ name: 'conversation.input.right', id: 'sprix-quick-actions', locale: taskFlowNamespace }, WorkspaceQuickActions))
     ctx.slots.inject('conversation.hero.actions', () =>

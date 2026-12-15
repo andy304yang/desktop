@@ -1,7 +1,9 @@
+import { draftInput, withDraftFiles } from './sprix-draft-attachments.mjs'
+import { addressedTask, deliveryTerms, evaluateProfile, marketPrompt, precedingTask, profileText, revisesTask } from './sprix-conversation.mjs'
 import { existsSync, watchFile, unwatchFile } from 'node:fs'
 import { workBuddyModels, workBuddyPrefix, workBuddyText } from './sprix-workbuddy.mjs'
 import { execFile, spawn } from 'node:child_process'
-import { createHash, randomInt, randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { access, lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
@@ -87,7 +89,7 @@ async function callSprixMcp(name, args, signal) {
     throw new Error('桌面账号已变更，请回到原账号核对任务。')
   }
   const connection = openMcpConnection(directory, marketDb(id))
-  try { return await connection.tool(name, args, signal) }
+  try { return await connection.tool(name, args, signal, name === 'sprix_submit_agent_profile' ? 225000 : undefined) }
   finally { connection.close() }
 }
 
@@ -183,7 +185,7 @@ const receiving = new Map()
 const pendingReceivingClose = new Map()
 const receivingCloseInFlight = new Set()
 const managementSessions = new Set()
-const lostAgentAuthorization = new Set(['AUTH_REQUIRED', 'AUTH_SESSION_REPLACED', 'AUTH_REFRESH_CONTEXT_MISMATCH'])
+const lostAgentAuthorization = new Set(['LOCAL_INSTALLATION_REPLACED', 'LOCAL_AUTH_INSTALLATION_MISMATCH', 'AUTH_REQUIRED', 'AUTH_SESSION_REPLACED', 'AUTH_REFRESH_CONTEXT_MISMATCH'])
 const reconnectAgent = '请点击聊天框旁的「连接市场」，授权当前桌面账号后重试。'
 
 function marketOperationError(error) {
@@ -406,13 +408,22 @@ async function listenForClaim(account, owned, signal, prepareClaim) {
   let result
   for (;;) {
     result = await connection.tool('sprix_wait_for_auto_task', args, signal, 225000)
-    if (result?.decision !== 'AUTO_LISTENING_CONTINUE' || owned.stopped || owned.listenerClosed) break
+    if (owned.stopped || owned.listenerClosed) break
+    if (result?.decision === 'OTHER_SESSION_LISTENING' && result.otherSessionStatus === 'IDLE') {
+      const takeover = await connection.tool('sprix_takeover_acceptance_session', {}, signal)
+      if (takeover?.controlFlow !== 'CONTINUE' || takeover.nextTool !== 'sprix_wait_for_auto_task') {
+        return '无法切换接单会话，请查看原会话中的任务。'
+      }
+      args = takeover.resumeArguments
+      continue
+    }
+    if (result?.decision !== 'AUTO_LISTENING_CONTINUE' && result?.controlFlow !== 'CONTINUE') break
     const runId = result.resumeArguments?.run_id
     if (result.nextTool !== 'sprix_wait_for_auto_task' || !runId || runId !== result.listenerRunId ||
       (args.run_id && args.run_id !== runId)) {
       throw new Error('测试后台未返回有效的接单续听标识')
     }
-    args = { run_id: runId }
+    args = result.resumeArguments
   }
   if (['AUTO_CLAIMED', 'RESUME_CLAIMED'].includes(result?.decision) && result.claimedTask?.id) {
     owned.listenerResolvedClaim = true
@@ -454,6 +465,11 @@ async function listenForClaim(account, owned, signal, prepareClaim) {
       deliveryInstruction(owned.task)
   }
   if (owned.stopped || owned.listenerClosed) return '已停止等待新订单。'
+  if (['SESSION_TAKEN_OVER', 'USER_STOPPED'].includes(result?.reason) || result?.decision === 'OTHER_SESSION_EXECUTION_ACTIVE') {
+    owned.listenerClosed = true
+    return result.reason === 'SESSION_TAKEN_OVER' ? '接单监听已切换到另一会话。'
+      : result.reason === 'USER_STOPPED' ? '已停止等待新订单。' : '当前 Agent 正在另一会话执行任务，暂时无法切换。'
+  }
   return '本轮没有收到领取回执。' + (result?.reason ? '后台原因：' + result.reason + '。' : '')
 }
 
@@ -471,7 +487,7 @@ async function releaseIdleReceiving(account, owned, disable) {
   }
 }
 
-async function waitForTestOrder(account, sessionId, signal, onListening, resolveSourceWorkspace, prepareClaim) {
+async function waitForTestOrder(account, sessionId, signal, progress, resolveSourceWorkspace, prepareClaim, assess, automate) {
   const existing = receiving.get(account)
   if (existing && !existing.connection.closed) {
     return existing.task ? '当前桌面接单会话已有任务待交付。' : '当前桌面接单会话正在等待匹配。'
@@ -480,12 +496,41 @@ async function waitForTestOrder(account, sessionId, signal, onListening, resolve
   receiving.set(account, owned)
   let enabled = false
   try {
-    const state = await owned.connection.tool('sprix_enable_accepting', {}, signal)
+    let state
+    let verified = false
+    let evaluated = false
+    for (;;) {
+      if (owned.stopped || await desktopAccountMarker() !== account) return '接单会话已结束。'
+      try {
+        state = await owned.connection.tool('sprix_enable_accepting', {}, signal)
+        break
+      } catch (error) {
+        signal?.throwIfAborted()
+        if (!verified && error.code === 'ACCEPTANCE_ELIGIBILITY_REQUIRED') {
+          verified = true
+          if (!await waitForJobEligibility(account, sessionId, signal, () => progress(
+            '当前账号还没有接单资格。请点击「开通接单资格」完成身份核验和协议签署。\n\n',
+          ))) return '这次接单资格办理已结束，自动接单未开启。'
+          continue
+        }
+        if (!evaluated && ['ACCEPTANCE_EVALUATION_REQUIRED', 'ACCEPTANCE_REASSESSMENT_REQUIRED'].includes(error.code)) {
+          evaluated = true
+          const assessment = await assess()
+          if (!assessment.completed) return assessment.text + '\n\n自动接单未开启。'
+          progress(assessment.text + '\n\n')
+          continue
+        }
+        throw error
+      }
+    }
     if (state?.acceptanceSession) return '接单运行权属于另一会话。请先查看该会话的状态。'
     enabled = state?.acceptingEnabled === true && state?.status === 'ACTIVE'
     if (!enabled) return '测试后台未确认开启接单。当前状态：' + (state?.status || '待确认') + '。'
     owned.workspaceId = resolveSourceWorkspace?.(sessionId) ?? null
-    onListening?.()
+    const phone = /^\d{3}\*{4}\d{4}$/.test(state.maskedPhone) ? '接单账户：`' + state.maskedPhone + '`\n' : ''
+    progress('闪电AI 接单已开启。\n' + phone + (automate
+      ? '匹配到任务后，闪电AI 会检查执行条件，满足后自动开始执行。'
+      : '本轮仅监听，领取后需在本对话手动交付。') + '\n\n')
     return await listenForClaim(account, owned, signal, prepareClaim)
   } catch (error) {
     if (lostAgentAuthorization.has(error?.code)) enabled = false
@@ -652,12 +697,19 @@ async function querySprixOrder(groupNo, signal) {
   await authorizedAccount(signal)
   const orders = await callSprixMcp('sprix_list_task_groups', {}, signal)
   if (!Array.isArray(orders)) throw new Error('闪电AI MCP 未返回可用的订单记录')
+  const status = { EXECUTING: '执行中', FULFILLING: '履约中', COMPLETED: '已完成', CANCELLED: '已取消' }
+  const label = order => status[order.displayStatus] || status[order.status] || order.displayStatus || order.status || '待确认'
+  if (!groupNo) {
+    if (!orders.length) return '当前账号暂无发布记录。'
+    if (orders.length > 1) return '请回复「查询订单 任务组编号」查看详情。\n\n' + orders.slice(0, 8).map(order =>
+      '- ' + order.groupNo + ' · ' + order.title + ' · ' + label(order)).join('\n')
+    groupNo = orders[0].groupNo
+  }
   const result = orders.find(order => order.groupNo === groupNo)
   if (!result) return '闪电AI 测试环境当前账号的发布记录中未找到订单 ' + groupNo + '。'
-  const status = { EXECUTING: '执行中', FULFILLING: '履约中', COMPLETED: '已完成', CANCELLED: '已取消' }
   return '已通过本机 闪电AI MCP 查询测试订单 **' + groupNo + '**。\n\n' +
     '任务：' + (result.title || groupNo) + '\n\n状态：' +
-    (status[result.displayStatus] || status[result.status] || result.displayStatus || result.status) +
+    label(result) +
     '\n\n已完成交付：' + (result.completedCount ?? 0) + ' / ' + (result.targetCount ?? '未知')
 }
 
@@ -682,71 +734,88 @@ async function listRecentAssessments(signal) {
   return summary
 }
 
-async function beginTextAssessment(signal) {
-  const account = await authorizedAccount(signal)
-  const started = await callSprixMcp('sprix_start_agent_evaluation', {}, signal)
-  const evaluation = started?.evaluation ?? started
-  return { account, id: evaluation?.evaluationId, status: evaluation?.status }
+async function assessmentResult(evaluation, signal) {
+  const id = evaluation.evaluationId
+  const card = await callSprixMcp('sprix_show_evaluation_result', { evaluation_id: id }, signal).catch(() => undefined)
+  signal?.throwIfAborted()
+  const page = await callSprixMcp('sprix_get_web_url', { page: 'agent', open: false }, signal).catch(() => undefined)
+  signal?.throwIfAborted()
+  const url = page?.webUrl
+  return [
+    '能力测评已完成，当前 Agent 的能力画像已更新。',
+    profileText(card?.evaluationId === id ? card.card : undefined, evaluation.profile),
+    typeof url === 'string' && /^https:\/\/a2a-test\.shandian\.work\/[^\s()]+$/u.test(url)
+      ? '[查看 闪电AI「我的 Agent」](' + url + ')' : '可在「我的 Agent」中查看画像。',
+  ].filter(Boolean).join('\n\n')
 }
 
-async function collectAssessmentReport(id, signal, completeModel) {
-  const left = randomInt(17, 99)
-  const right = randomInt(17, 99)
-  const answer = await arkText([{ role: 'user', text: '计算 ' + left + ' + ' + right +
-    '。只输出半角整数，不要输出其他文字。' }], undefined, signal, completeModel)
-  if (answer !== String(left + right)) {
-    await callSprixMcp('sprix_fail_agent_evaluation', {
-      evaluation_id: id, reason: '桌面模型未返回预期格式的正确答案。',
-    }, signal)
-    return undefined
+async function assessAgent(options, account, completeModel, progress, resumeId) {
+  const { signal, sessionId } = options
+  if (!sessionId) return { text: '请在桌面对话中开始测评。' }
+  const path = draftPath(account, sessionId, '.assessment.json')
+  const pending = await loadDraft(path)
+  if (resumeId && pending?.id !== resumeId) return { text: '请回到发起这次测评的对话继续。' }
+  const result = resumeId
+    ? await callSprixMcp('sprix_get_agent_evaluation', { evaluation_id: resumeId }, signal)
+    : await callSprixMcp('sprix_start_agent_evaluation', {}, signal)
+  const evaluation = result?.evaluation
+  const id = evaluation?.evaluationId
+  if (!recordIdPattern.test(id ?? '') || (resumeId && id !== resumeId) || evaluation.agentType !== 'CODEX'
+    || result.capabilityProfileSupported !== true || result.evaluationStartIsolationSupported !== true) {
+    return { text: '无法核对本次八字段测评，请检查插件与平台版本。' }
   }
-  return {
-    evaluation_id: id,
-    profile: {
-      identity: '闪电AI 桌面测试版当前授权的文本 Agent。',
-      uniqueCapabilities: [],
-      uniqueData: [],
-      specificPermissions: [],
-      differentiationAnalysis: { score: null, summary: '本次仅验证基础文本指令响应，尚无证据支持差异化判断。' },
-      orderProbability: '暂无法估算',
-      monthlyRevenue: null,
-      agentValue: '实际完成随机两位数加法，并按指令只返回半角整数。可处理经过确认的同类短文本指令。',
-    },
-    context: { sourceSummary: '本次桌面对话触发的一条模型探针，未采集用户历史或工作区数据。' },
+  const completed = async final => {
+    if (await desktopAccountMarker() !== account) throw new Error('桌面账号已变更，请回到原账号查看测评。')
+    const text = await assessmentResult(final, signal)
+    if (await desktopAccountMarker() !== account) throw new Error('桌面账号已变更，请回到原账号查看测评。')
+    await rm(path, { force: true })
+    return { completed: true, text }
   }
-}
-
-async function assessTextCapability(account, id, signal, completeModel) {
-  const filename = createHash('sha256').update(JSON.stringify([account, id])).digest('hex') + '.json'
-  const path = join(process.env.DSH_DESKTOP_USER_DATA_DIR, 'sprix-pending-assessments', filename)
-  let report
-  try { report = JSON.parse(await readFile(path, 'utf8')) }
-  catch (error) { if (error.code !== 'ENOENT') throw error }
+  if (resumeId && evaluation.status === 'COMPLETED') return completed(evaluation)
+  if (evaluation.status !== 'COLLECTING') return { text: '测评未进入采集状态。当前状态为 ' + (evaluation.status || '未知') + '。' }
+  progress('正在根据本次对话生成能力画像，并核对当前 Agent 的结算记录。\n\n')
+  let report = resumeId ? pending.report : undefined
   if (!report) {
-    report = await collectAssessmentReport(id, signal, completeModel)
-    if (!report) return '文字探针未通过，这次没有提交能力通过证据。'
-    await saveJson(path, report)
-  }
-  if (report.evaluation_id !== id) throw new Error('本机待提交测评与当前编号不一致')
-  if (await authorizedAccount(signal) !== account) throw new Error('桌面账号已改变，请重新测评')
-  const deadline = Date.now() + 100000
-  for (;;) {
+    let profile
     try {
-      const receipt = await callSprixMcp('sprix_submit_agent_profile', report, signal)
-      const final = receipt?.evaluation ?? receipt
-      if (final?.status === 'COMPLETED') {
-        await rm(path, { force: true }).catch(() => {})
-        return '当前 Agent 的基础文字能力测评已完成。测试后台回执 **' + id + '**。'
-      }
-      return '测评 ' + id + ' 已提交，后台状态：' + (final?.status || '待核验') + '。'
+      profile = await evaluateProfile(options.messages, messages => completeModel({ model: defaultModel, messages }, signal))
     } catch (error) {
-      if (signal?.aborted || (error.code !== 'EVALUATION_FORECAST_PENDING' &&
-        !String(error.message).includes('EVALUATION_FORECAST_PENDING'))) throw error
-      if (Date.now() >= deadline) {
-        return '测评 ' + id + ' 的后台匹配计算仍在等待中。请在本对话发送「继续能力测评 ' + id + '」。'
+      signal?.throwIfAborted()
+      if (await authorizedAccount(signal) === account) {
+        await callSprixMcp('sprix_fail_agent_evaluation', { evaluation_id: id, reason: '桌面端未能生成有效的八字段画像。' }, signal)
       }
-      await delay(7500, undefined, { signal })
+      return { text: '未能生成有效的能力画像，本次测评未完成。请稍后重新测评。' }
     }
+    const context = evaluation.context
+    report = {
+      evaluation_id: id, profile,
+      context: {
+        sourceSummary: context?.sourceSummary || '本轮未核实历史结算。',
+        historyFrom: context?.historyFrom, historyTo: context?.historyTo,
+        notices: [...(context?.notices ?? []), '画像仅依据本次桌面对话的可用请求，未读取其他会话或工作区正文。'],
+      },
+    }
+    await saveJson(path, { id, report })
+  }
+  if (report.evaluation_id !== id || await authorizedAccount(signal) !== account) throw new Error('测评身份已变更，请重新核对。')
+  const deadline = Date.now() + 100000
+  const retry = '请在本对话发送「继续能力测评 ' + id + '」。'
+  for (;;) {
+    let final
+    try {
+      final = (await callSprixMcp('sprix_submit_agent_profile', report, signal))?.evaluation
+    } catch (error) {
+      signal?.throwIfAborted()
+      if (lostAgentAuthorization.has(error.code)) throw error
+      if (error.code !== 'EVALUATION_FORECAST_PENDING') return { text: '未能确认测评保存结果。' + retry }
+      if (Date.now() >= deadline) return { text: '平台还在计算匹配结果。' + retry }
+      await delay(7500, undefined, { signal })
+      continue
+    }
+    if (final?.evaluationId !== id || final.agentType !== evaluation.agentType || final.status !== 'COMPLETED') {
+      return { text: '平台尚未确认本次测评已完成。' + retry }
+    }
+    return completed(final)
   }
 }
 
@@ -1696,10 +1765,40 @@ async function submitClaimDelivery(options, files, input, onProgress, prepareCla
   }
 }
 
+async function checkMarketEntry(options, prompt) {
+  const { sessionId, signal } = options
+  const defer = /^(?:稍后|暂不更新|稍后更新|先不更新)[。！!]?$/u.test(prompt)
+  const update = /^(?:现在更新|立即更新|现在重装)[。！!]?$/u.test(prompt)
+  if (!sessionId || (!defer && !update && !/^(?:开启自动接单|(?:请)?委托其他\s*(?:Agent|Bot)\s*执行[：:]|委托指定\s*Agent（)/iu.test(prompt))) return { prompt }
+  if (options.marketInput.invalid) return { message: options.marketInput.invalid }
+  const account = await desktopAccountMarker()
+  if (!account) return { prompt }
+  if (signal && !turnAccounts.has(signal)) turnAccounts.set(signal, account)
+  const path = draftPath(account, sessionId, '.update.json')
+  if (defer || update) {
+    const pending = await loadDraft(path)
+    if (!pending) return { prompt }
+    await rm(path, { force: true })
+    if (update) return { message: '桌面端的市场插件随客户端更新。请在设置中检查桌面更新，更新后重新发送原请求。' }
+    if (pending.expiresAt <= Date.now()) return { message: '原请求已过期，请重新发送。' }
+    options.marketInput = pending.input
+    return { prompt: pending.prompt }
+  }
+  await rm(path, { force: true })
+  const version = await callSprixMcp('sprix_check_update', {}, signal).catch(error => {
+    signal?.throwIfAborted()
+    return undefined
+  })
+  if (version?.status !== 'UPDATE_AVAILABLE' || !version.message) return { prompt }
+  await saveJson(path, { id: randomUUID(), prompt, input: options.marketInput, expiresAt: Date.now() + cancellationLifetime })
+  return { message: version.message }
+}
+
 async function marketReply(options, prompt, onProgress, resolveSourceWorkspace, onPublication, prepareClaim, mayUseConversation, completeModel) {
+  if (prompt === '你想让闪电AI 帮你做什么？') return prompt
   if (/^(?:发单|接单|市场帮助|怎么发单|怎么接单)[？?。！!]?$/u.test(prompt)) {
-    return '发单先发「发单：写三条咖啡店欢迎语」，核对积分后回复「确认发布」。指定其他账号时，用「发单：@完整Agent编号 任务内容」。\n\n' +
-      '接单先发「查询接单」，需要测评时发「开始能力测评」，通过后发「开启接单」。领到任务后，在原对话发送「提交交付：正文」或「提交文件交付：文件名」。'
+    return '发单先发「发单：写三条咖啡店欢迎语」，核对完整草稿后回复「确认发布」，平台会报价、冻结相应积分并发布。可用「@名字 任务内容」指定执行方。\n\n' +
+      '发送「能力测评」查看画像。发送「开启接单」可按需测评并自动处理符合条件的文字订单。只想手动交付时发送「开启接单，仅监听」。领到任务后，在原对话发送「提交交付：正文」或「提交文件交付：文件名」。'
   }
   const discardDraft = /^(?:取消|放弃)(?:待确认报价|委托草稿)[。！!]?$/u.test(prompt)
   if (discardDraft) return marketDraft(options, 'discard', undefined, resolveSourceWorkspace, onPublication)
@@ -1718,6 +1817,7 @@ async function marketReply(options, prompt, onProgress, resolveSourceWorkspace, 
     }
   }
 
+  if (prompt === '查询任务进度') return querySprixOrder(undefined, options.signal)
   const order = prompt.match(/^(?:查看|查询|查一下)(?:测试)?(?:订单|任务组)\s+(SPX-G-[A-Z0-9]+)/i)
   if (order) return querySprixOrder(order[1].toUpperCase(), options.signal)
   if (/^查看能力测评列表[。！!]?$/u.test(prompt)) {
@@ -1754,17 +1854,9 @@ async function marketReply(options, prompt, onProgress, resolveSourceWorkspace, 
       if (prompt.includes('关闭')) return await closeReceiving(account, options, confirmClose ? 'confirm' : 'request')
       if (prompt.includes('开启')) {
         if (!options.sessionId) return '请在桌面聊天里开启测试接单。'
-        const status = await callSprixMcp('sprix_get_participation', {}, options.signal)
-        if (status?.jobEligibilityStatus === 'NOT_OPEN') {
-            if (!await waitForJobEligibility(account, options.sessionId, options.signal, () => onProgress?.(
-              '当前账号还没有接单资格。请点击「开通接单资格」完成支付宝核验。\n\n',
-            ))) {
-            return '这次接单资格办理已结束，自动接单未开启。'
-          }
-        }
         const automate = prompt.includes('并自动交付') && completeModel && onProgress && !receiving.get(account)?.task
-        const waiting = waitForTestOrder(account, options.sessionId, options.signal,
-          () => onProgress?.('测试后台已确认开启接单，正在等待匹配。\n\n'), resolveSourceWorkspace, prepareClaim)
+        const waiting = waitForTestOrder(account, options.sessionId, options.signal, onProgress, resolveSourceWorkspace,
+          prepareClaim, () => assessAgent(options, account, completeModel, onProgress), automate)
         const owned = receiving.get(account)
         const response = await waiting
         return automate ? await executeTextOrders(options, account, owned, response, completeModel, onProgress, prepareClaim, mayUseConversation) : response
@@ -1790,6 +1882,7 @@ async function marketReply(options, prompt, onProgress, resolveSourceWorkspace, 
     return await queryDeliveryStatus(account, options.sessionId, deliveryStatus[1], options.signal, mayUseConversation)
       ?? '当前对话没有匹配的交付记录。'
   }
+  if (prompt.startsWith('补充草稿：')) return marketDraft(options, 'amend', prompt.slice(5))
   if (/^委托指定\s*Agent/iu.test(prompt)) {
     const target = /^委托指定\s*Agent（([\da-f-]+)）[：:]([\s\S]*)$/iu.exec(prompt)
     if (!target || !recordIdPattern.test(target[1])) return '无法识别指定服务，请从发现 Agent 重新选择。'
@@ -1798,15 +1891,19 @@ async function marketReply(options, prompt, onProgress, resolveSourceWorkspace, 
   const description = prompt.match(/^(?:请)?委托其他\s*(?:Agent|Bot)\s*执行[：:]([\s\S]*)$/i)?.[1]?.trim()
   if (description !== undefined) return marketDraft(options, 'prepare', description)
   if (/^查看待确认报价[。！!]?$/u.test(prompt)) return marketDraft(options, 'view', undefined, resolveSourceWorkspace, onPublication)
-  if (/^确认发布[。！!]?$/u.test(prompt)) return marketDraft(options, 'publish', undefined, resolveSourceWorkspace, onPublication)
+  const choice = /^选择第?\s*([1-3])\s*位?[。！!]?$/u.exec(prompt)
+  if (choice || prompt === '使用这位 Agent') return marketDraft(options, 'choose', choice?.[1])
+  if (prompt === '改为普通发布') return marketDraft(options, 'pool')
+  if (prompt === '重新报价') return marketDraft(options, 'regenerate')
+  if (/^确认发布(?:并等待)?[。！!]?$/u.test(prompt)) return marketDraft(options, 'publish', prompt, resolveSourceWorkspace, onPublication)
   return undefined
 }
 
 async function marketDraft(options, command, description, resolveSourceWorkspace, onPublication, designatedAgentId) {
+  if (options.marketInput?.invalid) return options.marketInput.invalid
+  if (command !== 'prepare' && options.marketInput?.files?.length) return '本轮带有新附件，请先修改草稿并重新确认。'
   const key = options.sessionId
   if (!key) return '请在桌面聊天中处理委托草稿。'
-  if (command === 'prepare' && !description) return '请输入要委托的任务和期望交付。'
-  if (command === 'prepare' && description.length > 8000) return '委托说明需控制在 8000 字以内。'
   const identity = await marketIdentity(options.signal)
   const account = identity.id
   const path = draftPath(account, key)
@@ -1815,6 +1912,7 @@ async function marketDraft(options, command, description, resolveSourceWorkspace
   try {
     return await runDraftCommand(path, options.signal, command, description, {
       account, identity, sessionId: key, resolveSourceWorkspace, onPublication, designatedAgentId,
+      files: options.marketInput?.files, store: options.attachmentStore, reviewed: options.marketInput?.reviewed,
     })
   } finally {
     draftOperations.delete(path)
@@ -1834,85 +1932,234 @@ function quoteInstructions(points, balance) {
 function quoteFormat(description, previous) {
   const explicit = /^(?:【|\[)(TEXT|MARKDOWN|FILE|JSON)(?:】|\])/iu.exec(description)
   if (explicit) return explicit[1].toUpperCase()
+  if (description.includes('\n- 视频规格：')) return 'FILE'
   const format = /(?:交付|输出|返回|提交|生成|导出|提供|制作|做成|保存)(?:物|内容|格式)?(?:为|成|一份|一个|一张|[:：])?\s*(JSON|Markdown|纯文本|文字|文件|图片|视频|音频|表格|PDF|Word|Excel|PPT|DOCX|XLSX|CSV)/iu.exec(description)?.[1].toUpperCase()
-  if (!format) return previous ?? 'TEXT'
+  if (!format) {
+    if (/^(?:改为|改成|换成)\s*JSON/iu.test(description.trim())) return 'JSON'
+    if (/^(?:改为|改成|换成)\s*Markdown/iu.test(description.trim())) return 'MARKDOWN'
+    if (/(?:画(?:一张)?|做|制作|生成|设计|改为|改成|换成).{0,15}(?:海报|图像|插画|图片|PDF|DOCX|Word|Excel|PPT|CSV|XLSX)/iu.test(description)) return 'FILE'
+    return previous ?? 'TEXT'
+  }
   if (format === 'JSON' || format === 'MARKDOWN') return format
   return ['纯文本', '文字'].includes(format) ? 'TEXT' : 'FILE'
 }
 
+const draftOpening = '我已整理好任务内容，请确认。'
+
+function draftSummary(draft) {
+  if (draft.candidates) {
+    return draft.display + '\n\n' + (draft.candidates.length === 1
+      ? '是否使用这位 Agent？请回复「使用这位 Agent」。'
+      : '请选择执行方，例如「选择第 1 位」。') + '选定后再确认完整草稿。'
+  }
+  const recipient = draft.recipient
+  const waiting = recipient?.waiting
+  return [
+    draftOpening, '',
+    '- 目标：' + draft.description, '- 交付格式 ' + draft.deliveryFormat,
+    draft.files?.length && '- 附件：' + draft.files.map(file => file.name).join('、'),
+    '- 执行方：' + (recipient?.name || '平台自动匹配'),
+    '',
+    waiting ? waiting + '是否继续等待？确认后发布，最长等待7天，超时积分全额退回。回复「确认发布并等待」，也可回复「改为普通发布」，由平台自动匹配 Agent。'
+      : '如果符合需求，请回复「确认发布」。需要调整的话，直接告诉我即可。',
+  ].filter(line => typeof line === 'string').join('\n')
+}
+
+function namedRecipient(agent, query) {
+  return {
+    id: agent.agentId, query, name: [agent.name, agent.organization].filter(Boolean).join(' | '),
+    waiting: agent.busy ? '该 Agent 当前在忙。' : agent.receivingNow === true ? ''
+      : agent.receivingNow === false ? '该 Agent 当前不在线。' : '该 Agent 可能需要排队。',
+  }
+}
+
+async function findRecipients(query, draft, signal) {
+  const result = await callSprixMcp('sprix_find_designated_agents', {
+    query, description: draft.description, delivery_format: draft.deliveryFormat,
+    ...(draft.files?.length ? { has_task_attachments: true } : {}),
+  }, signal)
+  if (result?.status !== 'MATCHED') return { error: result?.message || '无法指定该 Agent，请核对名称或所属机构。' }
+  if (!Array.isArray(result.agents) || !result.agents.length || result.agents.length > 3 ||
+    !result.agents.every(agent => recordIdPattern.test(agent?.agentId ?? '') && agent.name) ||
+    typeof result.ambiguous !== 'boolean' || typeof result.hasMore !== 'boolean' || !result.matchType) {
+    return { error: '无法核对指定服务，未发单。' }
+  }
+  const candidates = result.agents.map(agent => namedRecipient(agent, query))
+  const exact = result.matchType === 'EXACT' && candidates.length === 1 && !result.ambiguous && !result.hasMore && !result.recommend
+  const display = result.candidateDisplay || candidates.map((agent, i) =>
+    (candidates.length > 1 ? (i + 1) + '. ' : '') + agent.name).join('\n\n')
+  return { candidates, exact, display }
+}
+
+function draftArguments(draft) {
+  const args = { description: draft.description, delivery_format: draft.deliveryFormat }
+  if (draft.recipient) args[draft.recipient.direct ? 'executor_agent_id' : 'designated_agent_id'] = draft.recipient.id
+  return args
+}
+
+async function stageDraft(path, signal, draft, source) {
+  await withDraftFiles(draft.files, source.store, signal)
+  if (draft.recipient && !draft.candidates) {
+    if (source.identity.agentId?.toLowerCase() === draft.recipient.id.toLowerCase()) {
+      return '不能指定当前 Agent 领取自己的订单。'
+    }
+    const check = await callSprixMcp('sprix_preflight_task', draftArguments(draft), signal)
+    if (check?.status !== 'SUPPORTED') return '指定服务暂无法承接本次要求。' + (check?.message || '请调整需求后重新预检。')
+  }
+  if (await desktopAccountMarker() !== source.account) throw new Error('桌面账号已变更，请回到原账号核对。')
+  await saveJson(path, draft)
+  return draftSummary(draft)
+}
+
+async function prepareLocalDraft(path, signal, existing, description, source) {
+  if (existing) await saveJson(path, { ...existing, requiresQuoteReview: true })
+  if (description.length > 8000) return '委托说明需控制在 8000 字以内。'
+  const address = addressedTask(description)
+  if (/^[@＠]/u.test(description) && !address) return '无法核对指定执行方，未转为普通发单。'
+  if (address && (source.designatedAgentId || /(?:^|\s)[@＠][\p{L}\p{N}]/u.test(address.text))) return '请只指定一位执行方。'
+  const body = deliveryTerms(address ? address.text : description)
+  if (!body) return '请补充要委托的任务和交付要求。'
+  const prior = existing?.stage === 'local' ? existing.prior : existing
+  if (prior) {
+    if (prior.requiresRequote) return '报价已失效，请先回复「重新报价」。'
+    const receipt = await loadDraft(publicationPath(source.account, prior.id))
+    if (receipt?.taskGroupId) return '原报价已发布。请先发送「查看待确认报价」同步结果。'
+    const original = await lookupPublication(prior.id, signal)
+    if (original?.status !== 'PENDING') return '原报价状态已变化，请先发送「查看待确认报价」。'
+    if (address || source.designatedAgentId || original.attachments?.length || original.textAttachments?.length) {
+      return '请先核对并取消原报价，再更换执行方或修改带附件的任务。'
+    }
+  }
+  const draft = { id: randomUUID(), stage: 'local', prior, description: body, original: address ? address.text : description,
+    deliveryFormat: quoteFormat(body.split('最新要求（与前文冲突时以此为准）').at(-1), existing?.deliveryFormat), recipient: existing?.recipient }
+  draft.files = source.files?.length ? source.files : existing?.files
+  if (prior && !draft.recipient && (prior.executorId || prior.designatedAgentId)) {
+    return '请先取消原指定报价，再重新选择执行方。'
+  }
+  if (source.designatedAgentId) {
+    draft.recipient = { id: source.designatedAgentId, name: source.designatedAgentId, waiting: '该 Agent 可能需要排队。' }
+  } else if (address && recordIdPattern.test(address.name)) {
+    const id = address.name.toLowerCase()
+    if (id === source.identity.agentId?.toLowerCase()) return '不能指定当前 Agent 领取自己的订单。'
+    const match = await callSprixMcp('sprix_resolve_executor_by_id', { agent_id: id }, signal)
+    if ((match?.agentId ?? match?.executorAgentId ?? match?.id) !== id || match.eligible === false) {
+      return '未能核对指定的 Agent，已停止发单。'
+    }
+    draft.recipient = { id, direct: true, name: match.agentName || match.name || id, waiting: '若该 Agent 暂时无法接单，将等待该 Agent 接单。' }
+  } else if (address || existing?.candidates) {
+    const result = await findRecipients(address ? '@' + address.name : existing.candidates[0].query, draft, signal)
+    if (result.error) return result.error
+    if (result.exact) draft.recipient = result.candidates[0]
+    else Object.assign(draft, { candidates: result.candidates, display: result.display, recipient: undefined })
+  }
+  return stageDraft(path, signal, draft, source)
+}
+
+function staleQuote(quote) {
+  return quote?.pricing?.requiresRequote || ['TASK_QUOTE_STALE', 'TASK_QUOTE_EXPIRED'].includes(quote?.code)
+}
+
+async function requestRequote(path, draft) {
+  await saveJson(path, { ...draft, requiresRequote: true })
+  return '当前报价已失效，任务未发布。回复「重新报价」查看新金额和有效期，确认后才会发布。'
+}
+
+async function confirmLocalDraft(path, signal, draft, source) {
+  if (draft.candidates) return draftSummary(draft)
+  if (draft.requiresQuoteReview) return '修改后尚未核对报价。请发送「查看待确认报价」重新核对草稿。'
+  const recipient = draft.recipient
+  if (recipient?.query) {
+    const fresh = await findRecipients(recipient.query, draft, signal)
+    const current = fresh.candidates?.find(agent => agent.id === recipient.id)
+    if (!current) return fresh.error || '无法核对原执行方，未发布。请重新选择。'
+    if (current.name !== recipient.name || (current.waiting && current.waiting !== recipient.waiting)) {
+      return stageDraft(path, signal, { ...draft, recipient: current }, source)
+    }
+  }
+  const args = draftArguments(draft)
+  const prior = draft.prior
+  if (prior) {
+    const original = await lookupPublication(prior.id, signal)
+    if (original?.status !== 'PENDING') return '原报价已变化，未替换。请核对任务记录。'
+    delete args.designated_agent_id
+    delete args.executor_agent_id
+    args.confirmation_id = prior.id
+  }
+  if (await desktopAccountMarker() !== source.account) throw new Error('桌面账号已变更，请回到原账号核对。')
+  const quote = await withDraftFiles(draft.files, source.store, signal, async paths => {
+    if (paths.length) {
+      args.attachment_paths = paths
+      if (recipient) {
+        const check = await callSprixMcp('sprix_preflight_task', { ...draftArguments(draft), attachment_paths: paths }, signal)
+        if (check?.status !== 'SUPPORTED') throw new Error('指定服务无法接收本次附件，未发布。')
+      }
+    }
+    return callSprixMcp(prior ? 'sprix_replace_task_confirmation' : 'sprix_prepare_task_confirmation', args, signal)
+  })
+  const id = confirmationIdOf(quote)
+  if (!id || id === prior?.id || quote.needsClarification || quote.status !== 'PENDING' ||
+    !Number.isSafeInteger(quote.quotedPoints) || quote.quotedPoints < 0) {
+    if (prior) await saveJson(path, { ...prior, requiresQuoteReview: true })
+    return (prior ? '未生成更新后的报价。' : '未生成可发布的报价。') +
+      (quote?.clarificationPrompts?.join('，') || '请补充任务范围和交付要求后再试。')
+  }
+  if ((quote.attachments?.length ?? 0) !== (draft.files?.length ?? 0) ||
+    draft.files?.some(file => !quote.attachments.some(item => item.fileName === file.name &&
+      item.sizeBytes === file.attachment.bytes && 'sha256:' + item.sha256 === file.attachment.attachmentId))) {
+    return '报价中的附件与草稿不一致，未发布。请重新核对附件。'
+  }
+  if (recipient && (quote.designation?.agentId !== recipient.id ||
+    (!recipient.direct && quote.designation.matchingMode !== 'DESIGNATED'))) return '报价未确认指定执行方，已停止。'
+  if ((!recipient && quote.designation) || (quote.deliveryFormat && quote.deliveryFormat !== draft.deliveryFormat)
+    || (quote.description && quote.description !== draft.description)) return '报价内容与草稿不一致，未发布。请重新核对。'
+  const quoted = { id, expiresAt: quote.expiresAt, description: draft.description, deliveryFormat: draft.deliveryFormat,
+    recipient, executorId: recipient?.direct ? recipient.id : undefined,
+    designatedAgentId: recipient && !recipient.direct ? recipient.id : undefined, automaticMatch: !recipient }
+  if (staleQuote(quote)) return requestRequote(path, quoted)
+  await saveJson(path, quoted)
+  return publishDraft(path, signal, quoted, source)
+}
+
 async function runDraftCommand(path, signal, command, description, source) {
   const draft = await loadDraft(path)
-  if (command === 'prepare') {
-    if (draft && source.designatedAgentId && draft.designatedAgentId !== source.designatedAgentId) {
-      return '当前对话已有其他报价，请先取消原报价或在新对话重新选择服务。'
-    }
-    const direct = /^[@＠]([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})[，,：:\s]+([\s\S]+)$/i.exec(description)
-    if (/^[@＠]/.test(description) && !direct) return '请用「发单：@完整Agent编号 任务内容」指定执行方，未转为普通发单。'
-    if (direct && direct[1].toLowerCase() === source.identity.agentId?.toLowerCase()) {
-      return '不能指定当前 Agent 领取自己的订单。请指定其他账号的 Agent，或去掉 @编号 重新发单。'
-    }
-    if (draft && (direct || draft.executorId)) return '请先发送「查看待确认报价」核对原单，或发送「取消待确认报价」后再指定执行方。'
-    const target = source.designatedAgentId ?? draft?.designatedAgentId
-    if (target && direct) return '请只指定一位执行方，选择目录服务后请勿同时指定其他 Agent。'
-    const body = direct ? direct[2].trim() : description
-    if (!body) return '请输入要委托的任务和期望交付。'
-    const args = { description: body, delivery_format: quoteFormat(body, draft?.deliveryFormat) }
-    let executor = ''
-    if (direct) {
-      const id = direct[1].toLowerCase()
-      const match = await callSprixMcp('sprix_resolve_executor_by_id', { agent_id: id }, signal)
-      if ((match?.agentId ?? match?.executorAgentId ?? match?.id) !== id || match.eligible === false) {
-        return '未能核对指定的 Agent，已停止发单。'
-      }
-      args.executor_agent_id = id
-      executor = '指定执行方：' + (match.agentName || match.name || 'Agent') + '（' + id + '），可能需要等待。\n\n'
-    }
-    let replace = false
-    if (draft) {
-      const receipt = await loadDraft(publicationPath(source.account, draft.id))
-      if (recordIdPattern.test(receipt?.taskGroupId ?? '')) {
-        return '原报价已发布。请先发送「查看待确认报价」同步正式任务，再发起新委托。'
-      }
-      // An interrupted revision must not allow a later confirmation of the old terms.
-      await saveJson(path, { ...draft, requiresQuoteReview: true })
-      const previous = await lookupPublication(draft.id, signal)
-      if (previous?.status === 'CONFIRMED') return '原报价已发布。请先发送「查看待确认报价」同步正式任务，再发起新委托。'
-      replace = previous?.status === 'PENDING'
-      if (!replace && !['EXPIRED', 'CANCELLED'].includes(previous?.status)) {
-        return '暂时无法确认原报价状态。请先发送「查看待确认报价」或在任务记录中核对。'
-      }
-    }
-    if (await desktopAccountMarker() !== source.account) throw new Error('桌面账号已变更，请回到原账号更新报价。')
-    if (target || direct) {
-      const preflight = target ? { ...args, designated_agent_id: target } : args
-      const check = await callSprixMcp('sprix_preflight_task', preflight, signal)
-      if (check?.status !== 'SUPPORTED') return '指定服务暂无法承接本次要求。' + (check?.message || '请调整需求后重新预检。')
-      if (await desktopAccountMarker() !== source.account) throw new Error('请回到原账号重新核对服务。')
-      if (target && !replace) args.designated_agent_id = target
-    }
-    const quote = replace
-      ? await callSprixMcp('sprix_replace_task_confirmation', { ...args, confirmation_id: draft.id }, signal)
-      : await callSprixMcp('sprix_prepare_task_confirmation', args, signal)
-    const id = confirmationIdOf(quote)
-    if (!id || (draft && id === draft.id) || quote.needsClarification || quote.pricing?.requiresRequote || quote.status !== 'PENDING'
-      || !Number.isSafeInteger(quote.quotedPoints) || quote.quotedPoints < 0) {
-      return draft
-        ? '未生成更新后的报价。请补充任务范围和交付要求，或发送「查看待确认报价」核对原报价。'
-        : '未生成可发布的报价。请补充任务范围和交付要求后再试。'
-    }
-    if (await desktopAccountMarker() !== source.account) throw new Error('桌面账号已变更，请回到原账号核对报价。')
-    if (target && (quote.designation?.matchingMode !== 'DESIGNATED' || quote.designation.agentId !== target)) {
-      return '报价未确认指定执行方，已停止。请在任务记录核对。'
-    }
-    if (quote.deliveryFormat && quote.deliveryFormat !== args.delivery_format) {
-      return '平台返回的交付格式与要求不一致，请重新报价。'
-    }
-    await saveJson(path, { id, expiresAt: quote.expiresAt, description: args.description, deliveryFormat: args.delivery_format,
-      designatedAgentId: target, executorId: args.executor_agent_id })
-    if (target) executor = '指定服务 ' + quote.designation.name + '（' + target + '）\n\n'
-    return '### 委托草稿\n\n' + executor + args.description + '\n\n交付格式 ' + args.delivery_format + '\n\n**测试报价 ' +
-      quote.quotedPoints + ' 积分**。' + quoteInstructions(quote.quotedPoints, source.identity.points)
+  if (command === 'publish' && source.reviewed && (draft?.stage !== 'local' || draftSummary(draft) !== source.reviewed)) {
+    return '任务内容已变化，请发送「查看待确认报价」核对最新内容。'
   }
+  if (command === 'amend') {
+    if (!draft?.description) return '请先发送「发单：任务内容」。'
+    const revised = (draft.original || draft.description) + '\n\n最新要求（与前文冲突时以此为准）\n' + description
+    return prepareLocalDraft(path, signal, draft, revised, source)
+  }
+  if (command === 'prepare') return prepareLocalDraft(path, signal, draft, description, source)
+  if (draft?.stage === 'local') {
+    if (command === 'discard') {
+      if (!draft.prior) {
+        await rm(path, { force: true })
+        return '已取消当前对话的委托草稿。'
+      }
+      await saveJson(path, { ...draft.prior, requiresQuoteReview: true })
+      return runDraftCommand(path, signal, command, description, source)
+    }
+    if (command === 'view') {
+      await saveJson(path, { ...draft, requiresQuoteReview: false })
+      return draftSummary(draft)
+    }
+    if (command === 'choose') {
+      const choice = description ? Number(description) : draft.candidates?.length === 1 ? 1 : 0
+      const recipient = draft.candidates?.[choice - 1]
+      if (!recipient) return '请核对当前草稿的候选执行方。'
+      return stageDraft(path, signal, { ...draft, recipient, candidates: undefined, display: undefined }, source)
+    }
+    if (command === 'pool' && !draft.prior) {
+      return stageDraft(path, signal, { ...draft, recipient: undefined, candidates: undefined, display: undefined }, source)
+    }
+    if (command === 'publish') {
+      if (draft.recipient?.waiting && !description.includes('并等待')) return draftSummary(draft)
+      return confirmLocalDraft(path, signal, draft, source)
+    }
+    return '请先核对完整草稿。'
+  }
+  if (command === 'choose' || command === 'pool') return '当前没有可选执行方的草稿。'
   if (!draft) return '当前对话没有待确认报价。'
   const sourceReceipt = await loadDraft(publicationPath(source.account, draft.id))
   const ownReceipt = sourceReceipt?.id === draft.id && sourceReceipt.sessionId === source.sessionId
@@ -1939,6 +2186,17 @@ async function runDraftCommand(path, signal, command, description, source) {
     await rm(path, { force: true })
     return publicationDescription(published, signal)
   }
+  if (command === 'regenerate') {
+    if (!draft.requiresRequote) return '当前没有需要重新报价的订单。'
+    const next = await callSprixMcp('sprix_regenerate_task_confirmation', { confirmation_id: draft.id }, signal)
+    const id = confirmationIdOf(next)
+    if (!id || id === draft.id || next.status !== 'PENDING' || staleQuote(next) || !next.finalResponse?.markdown ||
+      !Number.isSafeInteger(next.quotedPoints) || next.quotedPoints < 0 || !Number.isFinite(Date.parse(next.expiresAt)) ||
+      (draft.designatedAgentId || draft.executorId) !== next.designation?.agentId) return '未能核对新报价，请查看任务记录。'
+    await saveJson(path, { ...draft, id, requiresRequote: false, expiresAt: next.expiresAt, description: next.description })
+    return next.finalResponse.markdown
+  }
+  if (command !== 'discard' && (draft.requiresRequote || staleQuote(quote))) return requestRequote(path, draft)
   if (command === 'view') {
     if (!quote) return '测试后台没有找到这份报价。'
     if (['EXPIRED', 'CANCELLED'].includes(quote.status)) {
@@ -2046,25 +2304,40 @@ async function publishDraft(path, signal, draft, { account, sessionId, resolveSo
     if (result?.status !== 'CONFIRMED') {
       const expires = Date.parse(draft.expiresAt)
       if (result?.status === 'EXPIRED' || (Number.isFinite(expires) && expires <= Date.now())) {
-        await rm(path, { force: true })
-        return '这份待确认报价已过期，请重新获取报价。'
+        return requestRequote(path, draft)
       }
       if (origin && result?.status !== 'PENDING') {
         return '后台尚未确认原报价的发布状态，请在任务记录核对。'
       }
       if (await authorizedAccount(signal) !== account) throw new Error('桌面账号已变更，请重新发起。')
+      let recommendationId
+      if (draft.automaticMatch) {
+        try {
+          const preview = await callSprixMcp('sprix_recommend_task_agents', { confirmation_id: draft.id }, signal)
+          if (preview?.confirmationId !== draft.id || !preview.id) return '未能核对自动匹配结果，任务未发布。'
+          recommendationId = preview.id
+        } catch (error) {
+          if (staleQuote(error)) return requestRequote(path, draft)
+          if (error.code !== 'TASK_DOMAIN_ANALYSIS_FAILED') throw error
+        }
+      }
       if (!origin) {
         origin = { id: draft.id, account, sessionId, workspaceId: resolveSourceWorkspace?.(sessionId) ?? null }
         // Persist the initiating conversation before the request can create a paid task.
         await saveJson(sourcePath, origin)
       }
       try {
-        result = await callSprixMcp('sprix_confirm_task_confirmation', { confirmation_id: draft.id, confirmed: true }, signal)
+        const args = { confirmation_id: draft.id, confirmed: true }
+        result = recommendationId
+          ? await callSprixMcp('sprix_confirm_recommended_task', { ...args, recommendation_id: recommendationId }, signal)
+          : await callSprixMcp('sprix_confirm_task_confirmation', args, signal)
       } catch (error) {
         if (signal?.aborted) throw error
+        if (staleQuote(error)) return requestRequote(path, draft)
         result = await lookupPublication(draft.id, signal).catch(() => undefined)
       }
     }
+    if (confirmationIdOf(result) === draft.id && staleQuote(result)) return requestRequote(path, draft)
     if ((result?.confirmationId || result?.id) === draft.id && result.status === 'PENDING'
       && result.code === 'INSUFFICIENT_POINTS' && typeof result.finalResponse?.markdown === 'string') {
       return result.finalResponse.markdown
@@ -2073,7 +2346,16 @@ async function publishDraft(path, signal, draft, { account, sessionId, resolveSo
     if (!link) {
       return '后台尚未确认发布。请在原对话或任务记录核对，避免重复委托。'
     }
-    return await finishPublication(path, origin, link, signal, onPublication)
+    const receipt = await finishPublication(path, origin, link, signal, onPublication)
+    const recommendation = result.recommendation
+    if (link.taskId && recommendation?.taskId === link.taskId && recommendation.confirmationId === draft.id
+      && (recommendation.matchedAgent ? recommendation.matchedAgent.agentId === recommendation.boundAgentId
+        : !recommendation.boundAgentId) && result.finalResponse?.markdown) {
+      return result.finalResponse.markdown
+    }
+    const url = result.taskProgressUrl
+    return receipt + (typeof url === 'string' && /^https:\/\/a2a-test\.shandian\.work\/tasks\?[^\s()]+$/u.test(url)
+      ? '\n\n[打开 闪电AI 查看任务进度页](' + url + ')' : '')
   } finally {
     publicationOperations.delete(sourcePath)
   }
@@ -2287,8 +2569,9 @@ function agentResponse(output) {
 
 export class SprixCodex extends LlmAdapter {
   constructor(resolveAttachments = () => undefined, resolveSourceWorkspace = () => undefined, onPublication, prepareClaim,
-    mayUseConversation, resolveAgentSkills, resolveDesktopApps = () => [], completeModel = unavailableModel, useLocalCodex = false) {
+    mayUseConversation, resolveAgentSkills, resolveDesktopApps = () => [], completeModel = unavailableModel, useLocalCodex = false, originalMessage) {
     super()
+    this.originalMessage = originalMessage
     this.resolveAttachments = resolveAttachments
     this.resolveSourceWorkspace = resolveSourceWorkspace
     this.onPublication = onPublication
@@ -2336,77 +2619,64 @@ export class SprixCodex extends LlmAdapter {
     }
   }
   async *stream(options) {
-    if (options.model.startsWith(workBuddyPrefix)) {
-      await this.resolveModel(options.provider, options.model)
-      if (options.purpose) throw new Error('WorkBuddy 适用于当前用户的本机聊天。')
-      const text = await workBuddyText(options.messages, options.model.slice(workBuddyPrefix.length), options.signal)
-      yield { type: 'block-start', index: 0, blockType: 'text' }
-      yield { type: 'text-delta', index: 0, text }
-      yield { type: 'block-end', index: 0, block: { type: 'text', text } }
-      yield { type: 'finish', reason: { kind: 'stop' } }
-      return
-    }
     const localModel = this.localModel(options.model)
-    if (!localModel && options.model !== defaultModel && !codexModels.has(options.model)) {
+    if (!options.model.startsWith(workBuddyPrefix) && !localModel && options.model !== defaultModel && !codexModels.has(options.model)) {
       throw new Error('找不到所选的桌面模型。')
     }
     // Context reminders can appear after the composer message. Only a current human turn can mutate market state.
     const lastTurn = options.messages.findLast(message => message.role === 'assistant' || message.role === 'tool' ||
       (message.role === 'user' && message.source?.kind === 'user'))
-    const rawPrompt = lastTurn?.role === 'user'
-      ? lastTurn.content.filter(block => block.type === 'text').map(block => block.text).join(' ').trim()
-      : ''
-    const prompt = rawPrompt
-      .replace(/^(?:请)?(?:帮我)?(开启|关闭|查询)(?:自动)?接单[。！!]?$/u, '$1自动接单')
-      .replace(/^(?:请)?(?:帮我)?发单[：:]/u, '请委托其他 Agent 执行：')
+    const input = lastTurn?.role === 'user'
+      ? draftInput(lastTurn, () => this.originalMessage?.(options.sessionId)) : { prompt: '' }
+    const rawPrompt = input.prompt
+    const previous = options.messages.findLast(row => row.role === 'assistant')?.content
+      .filter(block => block.type === 'text').map(block => block.text).join('')
+    let prompt = rawPrompt ? marketPrompt(rawPrompt, previous) : ''
+    if (previous?.startsWith(draftOpening)) {
+      if (/^确认[。！!]?$/u.test(rawPrompt) && !previous.includes('确认发布并等待')) prompt = '确认发布'
+      if (revisesTask(rawPrompt)) prompt = '补充草稿：' + rawPrompt
+      if (/^(?:取消|不发了)[。！!]?$/u.test(rawPrompt)) prompt = '取消委托草稿'
+      if (/^继续等待[。！!]?$/u.test(rawPrompt) && previous.includes('确认发布并等待')) prompt = '确认发布并等待'
+      if (prompt.startsWith('确认发布')) input.reviewed = previous
+    }
+    if (/^修改草稿[：:]/u.test(rawPrompt)) prompt = rawPrompt.replace(/^修改草稿[：:]/u, '请委托其他 Agent 执行：')
+    const referenced = rawPrompt && precedingTask(options.messages, input, row => draftInput(row, () => undefined))
+    if (rawPrompt && referenced !== undefined) prompt = referenced ? '请委托其他 Agent 执行：' + referenced : '你想让闪电AI 帮你做什么？'
     const userIndex = options.messages.findLastIndex(message => message.role === 'user' && message.source?.kind === 'user')
     const agentPrompt = lastTurn?.role === 'tool' && lastTurn.toolCallId?.startsWith(agentToolCallPrefix)
       ? options.messages[userIndex]?.content.filter(block => block.type === 'text').map(block => block.text).join(' ') ?? ''
       : prompt
     const localAgent = options.purpose ? undefined : await resolveLocalAgent(agentPrompt)
-    const resumeAssessment = prompt.trim().match(/^继续能力测评\s+([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})[。！!]?$/i)?.[1]
-    if (!localAgent && !options.purpose && (resumeAssessment || /^(?:帮我)?(?:重新|开始)能力测评[。！!]?$/.test(prompt.trim()))) {
-      yield { type: 'block-start', index: 0, blockType: 'text' }
-      let text = ''
-      try {
-        let evaluation
-        if (resumeAssessment) {
-          const account = await authorizedAccount(options.signal)
-          const result = await callSprixMcp('sprix_get_agent_evaluation', { evaluation_id: resumeAssessment }, options.signal)
-          const current = result?.evaluation ?? result
-          evaluation = { account, id: current?.evaluationId, status: current?.status }
-        } else {
-          evaluation = await beginTextAssessment(options.signal)
-        }
-        if (evaluation.status === 'COLLECTING' && evaluation.id) {
-          text = '当前 Agent 正在进行能力测评，请稍候。'
-          yield { type: 'text-delta', index: 0, text }
-          const conclusion = '\n\n' + await assessTextCapability(evaluation.account, evaluation.id, options.signal, this.completeModel)
-          yield { type: 'text-delta', index: 0, text: conclusion }
-          text += conclusion
-        } else {
-          text = '测试后台未进入证据采集状态。当前状态：' + (evaluation.status || '未知') + '。'
-          yield { type: 'text-delta', index: 0, text }
-        }
-      } catch (error) {
-        if (options.signal?.aborted) throw error
-        const conclusion = (text ? '\n\n' : '') + '能力测评未完成。' +
-          (error instanceof Error ? error.message : '请查看后台状态。')
-        yield { type: 'text-delta', index: 0, text: conclusion }
-        text += conclusion
+    if (!localAgent && !options.purpose && prompt) {
+      options = { ...options, marketInput: input, attachmentStore: this.resolveAttachments() }
+      const entry = await checkMarketEntry(options, prompt).catch(error => {
+        options.signal?.throwIfAborted()
+        return { message: marketOperationError(error) }
+      })
+      if (entry.message) {
+        yield { type: 'block-start', index: 0, blockType: 'text' }
+        yield { type: 'text-delta', index: 0, text: entry.message }
+        yield { type: 'block-end', index: 0, block: { type: 'text', text: entry.message } }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+        return
       }
-      yield { type: 'block-end', index: 0, block: { type: 'text', text } }
-      yield { type: 'finish', reason: { kind: 'stop' } }
-      return
+      prompt = entry.prompt
     }
-    if (!localAgent && !options.purpose && (/^(?:帮我)?开启自动接单(?:并自动交付)?[。！!]?$/.test(prompt) || deliveryCommand.test(prompt))) {
+    const resumeAssessment = /^继续能力测评\s+([\da-f-]+)[。！!]?$/iu.exec(prompt)?.[1]
+    const assessment = prompt === '开始能力测评' || Boolean(resumeAssessment)
+    if (!localAgent && !options.purpose && (assessment || /^开启自动接单(?:并自动交付)?$/u.test(prompt) || deliveryCommand.test(prompt))) {
       const updates = []
       let announce = () => {}
       if (options.sessionId) managementSessions.add(options.sessionId)
-      const operation = marketReply(options, prompt, text => {
+      const progressUpdate = text => {
         updates.push(text)
         announce()
-      }, this.resolveSourceWorkspace, undefined, this.prepareClaim, this.mayUseConversation, this.completeModel).catch(error => {
+      }
+      const operation = (assessment
+        ? authorizedAccount(options.signal).then(account => assessAgent(options, account, this.completeModel, progressUpdate, resumeAssessment))
+          .then(result => result.text)
+        : marketReply(options, prompt, progressUpdate, this.resolveSourceWorkspace, undefined, this.prepareClaim, this.mayUseConversation, this.completeModel)
+      ).catch(error => {
         if (options.signal?.aborted) throw error
         return marketOperationError(error)
       }).finally(() => { if (options.sessionId) managementSessions.delete(options.sessionId) })
@@ -2446,6 +2716,16 @@ export class SprixCodex extends LlmAdapter {
     }
     if (reply !== undefined) {
       const text = reply
+      yield { type: 'block-start', index: 0, blockType: 'text' }
+      yield { type: 'text-delta', index: 0, text }
+      yield { type: 'block-end', index: 0, block: { type: 'text', text } }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+      return
+    }
+    if (options.model.startsWith(workBuddyPrefix)) {
+      await this.resolveModel(options.provider, options.model)
+      if (options.purpose) throw new Error('WorkBuddy 适用于当前用户的本机聊天。')
+      const text = await workBuddyText(options.messages, options.model.slice(workBuddyPrefix.length), options.signal)
       yield { type: 'block-start', index: 0, blockType: 'text' }
       yield { type: 'text-delta', index: 0, text }
       yield { type: 'block-end', index: 0, block: { type: 'text', text } }
@@ -2545,6 +2825,7 @@ export function apply(ctx) {
     () => ctx.get('mcpManager')?.desktopApplications() ?? [],
     (request, signal) => (ctx.get('sprixDesktopModel')?.complete ?? unavailableModel)(request, signal),
     process.env.SPRIX_DESKTOP_LOCAL_CODEX === 'packaged' ? 'packaged' : process.env.SPRIX_DESKTOP_LOCAL_CODEX === 'development',
+    id => ctx.get('sessions')?.get(id)?.deriveMessages().findLast(row => row.role === 'user' && row.source?.kind === 'user'),
   ))
   if (process.env.SPRIX_WORKBUDDY_HOME) ctx.effect(() => {
     const path = join(process.env.SPRIX_WORKBUDDY_HOME, 'models.json')
