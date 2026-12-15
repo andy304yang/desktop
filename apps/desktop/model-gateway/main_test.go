@@ -2,13 +2,40 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 )
+
+func TestMinuteLimits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := &gateway{}
+		for account := range 10 {
+			id := fmt.Sprintf("%010d", account)
+			for request := 1; request <= 15; request++ {
+				if !g.admit(id) {
+					t.Fatalf("account %s blocked at request %d", id, request)
+				}
+			}
+			if g.admit(id) {
+				t.Fatalf("account %s exceeded 15 requests", id)
+			}
+		}
+		if g.admit("1000000000") {
+			t.Fatal("a new account exceeded the global limit of 150 requests")
+		}
+		time.Sleep(time.Minute)
+		if !g.admit("0000000000") {
+			t.Fatal("account and global counters did not reset in the next minute")
+		}
+	})
+}
 
 func TestGateway(t *testing.T) {
 	var calls atomic.Int32
@@ -89,12 +116,12 @@ func TestGateway(t *testing.T) {
 		t.Fatalf("upstream failure was not contained: status=%d body=%s", res.Code, res.Body.String())
 	}
 	upstreamStatus.Store(0)
-	for calls.Load() < 12 {
+	for calls.Load() < 15 {
 		if res := request("sprix-user-session", input); res.Code != http.StatusOK {
 			t.Fatalf("unexpected limit at request %d, status=%d", calls.Load(), res.Code)
 		}
 	}
-	if res := request("sprix-user-session", input); res.Code != http.StatusTooManyRequests || calls.Load() != 12 {
+	if res := request("sprix-user-session", input); res.Code != http.StatusTooManyRequests || calls.Load() != 15 {
 		t.Fatalf("per-account cap: status=%d, upstream calls=%d", res.Code, calls.Load())
 	}
 }

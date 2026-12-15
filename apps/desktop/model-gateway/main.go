@@ -23,6 +23,9 @@ const (
 	modelID   = "deepseek-v4-1-flash-261017"
 	maxBody   = 8 << 20
 	maxAnswer = 256 << 10
+
+	accountRPM = 15
+	globalRPM  = 150
 )
 
 var accountID = regexp.MustCompile(`^[0-9]{10}$`)
@@ -45,7 +48,7 @@ func (g *gateway) admit(id string) bool {
 	if g.minute != minute {
 		g.minute, g.total, g.requests = minute, 0, make(map[string]int)
 	}
-	if g.total >= 120 || g.requests[id] >= 12 {
+	if g.total >= globalRPM || g.requests[id] >= accountRPM {
 		return false
 	}
 	g.total++
@@ -299,7 +302,8 @@ func main() {
 			server.Close()
 		}
 	}()
-	log.Printf("listening on %s", server.Addr)
+	log.Printf("listening on %s, requests per minute: account=%d global=%d, concurrency=%d",
+		server.Addr, accountRPM, globalRPM, cap(g.slots))
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}

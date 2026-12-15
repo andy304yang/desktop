@@ -12,4 +12,4 @@ Desktop sends model requests to `POST /api/desktop-model/v1/chat/completions` af
 
 4. Confirm that a POST without a session returns HTTP 401. Sign in on Desktop and send a short message in a new conversation to verify a reply.
 
-The gateway allows 12 requests per account per minute, 120 requests globally per minute, and 12 concurrent requests. These counters are local to one instance and reset on restart. Each request can contain up to 8 MiB and each response up to 4096 tokens. Desktop installers carry the test host address. The Ark key stays in the gateway’s private credential file.
+The gateway allows 15 requests per account per calendar minute, 150 requests globally per calendar minute, and 12 concurrent requests. These counters are local to one instance and reset on restart. Each request can contain up to 8 MiB and each response up to 4096 tokens. Desktop installers carry the test host address. The Ark key stays in the gateway’s private credential file.
