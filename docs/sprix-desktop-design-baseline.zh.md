@@ -1,4 +1,4 @@
-# Sprix 桌面设计基线
+# 闪电AI 桌面设计基线
 
 [English](sprix-desktop-design-baseline.md) | 中文
 
@@ -6,9 +6,9 @@
 
 ## 采用的原版
 
-基准是 DeepSeek Harness 官方标签 `dsh-v0.2.2-rc.5`。Sprix 导入提交不保留上游父提交，不能用 merge-base 确认分叉点；官方标签、初始包版本与已安装官方 macOS 版本一致，导入树中与该标签同路径同 blob 的文件有 19,145 个。保留独立的已签出上游参照，不将其覆盖到 Sprix。该标签是可复现的设计参照，不宣称已经追溯到唯一上游父提交。
+基准是 DeepSeek Harness 官方标签 `dsh-v0.2.2-rc.5`。闪电AI 导入提交不保留上游父提交，不能用 merge-base 确认分叉点；官方标签、初始包版本与已安装官方 macOS 版本一致，导入树中与该标签同路径同 blob 的文件有 19,145 个。保留独立的已签出上游参照，不将其覆盖到 闪电AI。该标签是可复现的设计参照，不宣称已经追溯到唯一上游父提交。
 
-macOS 实机对照以 1280 × 820 逻辑尺寸为起点。已看原版新会话、侧栏收起与恢复，以及当前 Sprix 本地构建的正常对话。右栏拖拽、连续缩放、Windows、深色主题、登录后的完整业务动作仍需独立验收。截图或 Figma 连线不证明后端功能已上线。
+macOS 实机对照以 1280 × 820 逻辑尺寸为起点。已看原版新会话、侧栏收起与恢复，以及当前 闪电AI 本地构建的正常对话。右栏拖拽、连续缩放、Windows、深色主题、登录后的完整业务动作仍需独立验收。截图或 Figma 连线不证明后端功能已上线。
 
 ## 继承与扩展
 
@@ -18,25 +18,25 @@ macOS 实机对照以 1280 × 820 逻辑尺寸为起点。已看原版新会话�
 | 导航与工作区 | [SidebarRoot](../packages/client/ui-sidebar/src/client/SidebarRoot.tsx) 负责品牌、独立的新聊天动作、全局入口与底部账号。项目树与会话属于 [ui-workspace](../packages/client/ui-workspace/README.zh.md)，不是另一组全局导航。 | 使用同一个侧栏实例；在插槽替换品牌和模块入口，不另画业务页侧栏。 |
 | 主题与图标 | [主题](../packages/client/ui-theme/src/styles/design-platform.css) 定义主题原值与语义映射。[视觉规则](web-styling.zh.md) 和 [圆角](ui-radius.zh.md) 是当前权威；颜色状态走语义变量。普通边界使用细线，已有边线的阴影不再叠边框。图标使用 [统一图标集](../packages/client/ui-primitives/src/icons/index.tsx)。 | Variable 名与代码语义对应；主题与品牌变量分开；图标使用对应符号实例。 |
 | 操作与浮层 | [Button](../packages/client/ui-primitives/src/Button.module.css) 普通 36 高，紧凑 28 高。上游 [Modal](../packages/client/ui-primitives/src/Modal.tsx) 承载需用户决策的动作；局部选择优先 Menu/Popover，Toast 不承载必须点击的业务修复。 | 按钮按 size、variant、state 使用组件实例。焦点与禁用不能靠重新画一套控件。 |
-| 会话输入器 | [InputBar](../packages/client/ui-conversation/src/client/skeleton/InputBar.tsx) 与 [样式](../packages/client/ui-conversation/src/client/skeleton/InputBar.module.css)。空会话聚焦中央输入器，已有会话在底部。发送为右端独立的圆按钮，不改成普通文字按钮。 | 同一输入器实例分别进入空会话和活跃会话外壳；用槽替换权限、模型与 Sprix 操作。 |
+| 会话输入器 | [InputBar](../packages/client/ui-conversation/src/client/skeleton/InputBar.tsx) 与 [样式](../packages/client/ui-conversation/src/client/skeleton/InputBar.module.css)。空会话聚焦中央输入器，已有会话在底部。发送为右端独立的圆按钮，不改成普通文字按钮。 | 同一输入器实例分别进入空会话和活跃会话外壳；用槽替换权限、模型与 闪电AI 操作。 |
 | 多面板 | AppFrame 的左右列和内容最小值负责分配空间；详情/成果由实际右栏承载。优先保住任务上下文和可操作宽度，而不是机械并排三个面板。 | 宽屏显示实际侧栏、正文、详情；窄窗逐个验证返回锚点与焦点，不能跳回宽稿或丢筛选。 |
 
-普通窗口硬下限是 520 × 600；现行 Harness 账户引导可临时提高到 960 × 600。应用宽度 1024 和 768 附近分别核对自动收起和抽屉规则，另查 520、1280 与宽窗。若 Sprix 需在窄窗保持入口可见，单列为产品扩展并验证，不写成 macOS 原版行为。以同一内容和窗口状态对照；不以缩放画布代替可用宽度测试。
+普通窗口硬下限是 520 × 600；现行 Harness 账户引导可临时提高到 960 × 600。应用宽度 1024 和 768 附近分别核对自动收起和抽屉规则，另查 520、1280 与宽窗。若 闪电AI 需在窄窗保持入口可见，单列为产品扩展并验证，不写成 macOS 原版行为。以同一内容和窗口状态对照；不以缩放画布代替可用宽度测试。
 
 ## 产品边界与评审
 
-- [Sprix 插槽](../packages/client/ui-brand-official/src/client/index.ts) 提供品牌、业务导航、对话快捷操作和右栏入口。桌面端按当前账号读取服务目录和任务大厅。未接入桌面市场的页面显示不可用状态。
-- 我的 Agent 始终可有内置 Sprix Bot；「未连接外部 Bot」不能写成「没有可用 Bot」。先匹配当前连接、状态核对、失败与重试，再设计新手引导分支。
-- 当前代码包含 Office 只读预览与提现结果核对，不将旧稿的下载限制当新契约，也不把代码存在当线上验收通过。Sprix 当前的账号级入门指南与 Figma 的独立欢迎探索分开记录。
+- [闪电AI 插槽](../packages/client/ui-brand-official/src/client/index.ts) 提供品牌、业务导航、对话快捷操作和右栏入口。桌面端按当前账号读取服务目录和任务大厅。未接入桌面市场的页面显示不可用状态。
+- 我的 Agent 始终可有内置 闪电AI Bot；「未连接外部 Bot」不能写成「没有可用 Bot」。先匹配当前连接、状态核对、失败与重试，再设计新手引导分支。
+- 当前代码包含 Office 只读预览与提现结果核对，不将旧稿的下载限制当新契约，也不把代码存在当线上验收通过。闪电AI 当前的账号级入门指南与 Figma 的独立欢迎探索分开记录。
 - 正常会话的项目／会话层级与新聊天空白页的通用面包屑是两个问题；需要移除后者时，不顺带丢失前者的上下文或移除现有业务入口。
 - 全局 token、公共组件、业务页独立审查。局部改动默认不动全局；如果要改，共享改动分开交付，并补受影响的实际页面对照。设计稿、实机通过、后端通过分别记证据。
 
 
 <a id="desktop-v11"></a>
 
-## Sprix 桌面 v1.1
+## 闪电AI 桌面 v1.1
 
-当前桌面设计使用 [Page 24 的变量与组件](https://www.figma.com/design/5B5k7lYMFSInG4vm88IVHd?node-id=2372-2019) 和 [Page 25 的业务母版](https://www.figma.com/design/5B5k7lYMFSInG4vm88IVHd?node-id=2372-2020)。[Sprix Token 表](../packages/client/ui-theme/src/styles/sprix-tokens.css) 保留交接文件的 WEB 变量名，对接实际主题，并映射到已有 Harness 公共控件。桌面样式在原生 App 的渲染层生效。
+当前桌面设计使用 [Page 24 的变量与组件](https://www.figma.com/design/5B5k7lYMFSInG4vm88IVHd?node-id=2372-2019) 和 [Page 25 的业务母版](https://www.figma.com/design/5B5k7lYMFSInG4vm88IVHd?node-id=2372-2020)。[闪电AI Token 表](../packages/client/ui-theme/src/styles/sprix-tokens.css) 保留交接文件的 WEB 变量名，对接实际主题，并映射到已有 Harness 公共控件。桌面样式在原生 App 的渲染层生效。
 
 窗口初始侧栏宽 248 px，低于 1080 px 时折叠。macOS 保留 52 px 图标栏，折叠按钮避开原生窗口控件。Windows 侧栏折叠为零宽，通过标题栏展开。全局入口固定，工作区会话独立滚动。520 × 600 最小窗从主区打开详情，返回恢复列表。40 px 工具栏固定在滚动内容上方，与检视区对齐。检视区初始 360 px，可调整到 440 px。
 
@@ -68,7 +68,7 @@ macOS 实机对照以 1280 × 820 逻辑尺寸为起点。已看原版新会话�
 | 行内缩进、卡片及表单密度 | 行横向内边距 12 px（`--dsw-inset-row`）；常规字段与卡片内部使用 12／16 px；宽松的组件内部可用 20 px。 |
 | 独立分组、页面与面板 | 分组间 24 px（`--dsw-gap-section`），面板和弹窗内边距 24 px（`--dsw-inset-panel`），页面宽窗至少 32 px、窄窗 24 px。40／48 px 用于引导等独立的大区块。 |
 
-共享尺度与语义别名定义在 [ui-theme 的 base.css](../packages/client/ui-theme/src/styles/base.css)。Figma 的 `Harness rc.5 / Primitive → space` 保存基础尺度，`Sprix / 桌面业务布局` 用别名表达同一用途。先用已存在的语义变量，单一组件的内部尺寸可直接引用 `--dsw-space-*`。原生标题栏安全区、控件高度、图形对齐和文档正文各用其所属组件的规则。文本换行时让行和容器随内容增长。
+共享尺度与语义别名定义在 [ui-theme 的 base.css](../packages/client/ui-theme/src/styles/base.css)。Figma 的 `Harness rc.5 / Primitive → space` 保存基础尺度，`闪电AI / 桌面业务布局` 用别名表达同一用途。先用已存在的语义变量，单一组件的内部尺寸可直接引用 `--dsw-space-*`。原生标题栏安全区、控件高度、图形对齐和文档正文各用其所属组件的规则。文本换行时让行和容器随内容增长。
 
 新增或调整界面时，从共享组件调整同类关系。业务页样式用回归检查拦截裸写间距，原生窗口安全区在对应选择器里保留例外。检查 1280 × 820 和 520 × 600 的真实布局，比较同组和跨组距离、横向对齐、长文案及操作区溢出。
 
@@ -78,7 +78,7 @@ macOS 实机对照以 1280 × 820 逻辑尺寸为起点。已看原版新会话�
 
 ## 桌面文字层级
 
-DeepSeek 官方聊天 App 的历史列表与设置用较弱的分组标签组织主内容，对话让可读内容优先于工具状态。Sprix 沿用这种阅读顺序，具体尺寸按桌面控件和内容密度确定。参考 [DeepSeek 官方 App](https://www.deepseek.com/download/)。
+DeepSeek 官方聊天 App 的历史列表与设置用较弱的分组标签组织主内容，对话让可读内容优先于工具状态。闪电AI 沿用这种阅读顺序，具体尺寸按桌面控件和内容密度确定。参考 [DeepSeek 官方 App](https://www.deepseek.com/download/)。
 
 | 用途 | 字号／行高、字重 | 文字颜色 |
 | --- | --- | --- |
@@ -96,7 +96,7 @@ DeepSeek 官方聊天 App 的历史列表与设置用较弱的分组标签组织
 
 ## 按钮与反馈
 
-DeepSeek 官方聊天 App 将发送、模式选择和回复工具放在各自的操作位置。Sprix 采用同样的优先级，按钮的材质、字号和尺寸由公共 [Button](../packages/client/ui-primitives/src/Button.tsx) 与现有主题提供。参考 [DeepSeek 官方 App](https://www.deepseek.com/download/)。
+DeepSeek 官方聊天 App 将发送、模式选择和回复工具放在各自的操作位置。闪电AI 采用同样的优先级，按钮的材质、字号和尺寸由公共 [Button](../packages/client/ui-primitives/src/Button.tsx) 与现有主题提供。参考 [DeepSeek 官方 App](https://www.deepseek.com/download/)。
 
 | 角色 | 使用规则 |
 | --- | --- |
@@ -125,7 +125,7 @@ Figma 复用现有按钮组件的尺寸、类型和状态变体。提交按钮�
 
 ## 业务页版式与控件
 
-我的 Agent、发现 Agent、任务大厅、任务记录、外部技能与应用管理共用 [MarketWorkspace](../packages/client/ui-brand-official/src/client/MarketWorkspace.tsx) 的页头与面板头，以及 [业务页样式](../packages/client/ui-brand-official/src/client/MarketPages.module.css) 的内容列、共用间距与行高。Figma 的 `Sprix / 桌面业务布局` 对应这些值。新增同类页面沿用这个入口，跨页调整落到共享实现。
+我的 Agent、发现 Agent、任务大厅、任务记录、外部技能与应用管理共用 [MarketWorkspace](../packages/client/ui-brand-official/src/client/MarketWorkspace.tsx) 的页头与面板头，以及 [业务页样式](../packages/client/ui-brand-official/src/client/MarketPages.module.css) 的内容列、共用间距与行高。Figma 的 `闪电AI / 桌面业务布局` 对应这些值。新增同类页面沿用这个入口，跨页调整落到共享实现。
 
 | 用途 | 实现规则 |
 | --- | --- |
@@ -169,7 +169,7 @@ Figma 复用现有按钮组件的尺寸、类型和状态变体。提交按钮�
 | 钱包、收款、账户、设置 | 钱包、提现、待核对、记录、绑账户、账户与设置壳 | 现行钱包是弹窗；部分稿使用一级页面布局，必须明确采用哪套交互。缺支付宝二维码过期/换绑/失败、提现失败和真实回执；补通用设置与 Agent 预设的正式设计及验收。 |
 | 更新、生命周期 | 有宽窗更新与恢复 | 补下载进度、失败与重试、强制更新、退出有在途任务、恢复后的做法及窄窗。 |
 
-首要治理点：一级页面、右栏页和短决策弹窗分别有固定职责。右栏外壳显示对象（例如 Sprix Bot），内部标题只显示当前位置（例如「应用」）；空状态只留一个当前可执行主操作、有数据才显示筛选。之后用同一模式审查任务详情与带返回操作的成果面板，不再单独移动截图中的某个按钮。
+首要治理点：一级页面、右栏页和短决策弹窗分别有固定职责。右栏外壳显示对象（例如 闪电AI Bot），内部标题只显示当前位置（例如「应用」）；空状态只留一个当前可执行主操作、有数据才显示筛选。之后用同一模式审查任务详情与带返回操作的成果面板，不再单独移动截图中的某个按钮。
 
 ### 任务记录与业务页宽度校准
 
@@ -184,5 +184,5 @@ Figma 复用现有按钮组件的尺寸、类型和状态变体。提交按钮�
 ### 外部技能与原生设置的边界
 
 - 外部技能是本机只读目录。按 Codex、WorkBuddy 分组；保留「找到几项」和重新扫描入口。刷新保留名单和搜索，失败后标为上次读取；第一次失败、无技能和无搜索结果各有明确反馈。不把目录内的技能当成当前会话已启用。列表使用主题语义、公共 Input/Button/Tag，不新增全局 Token。
-- macOS 实机设置只显示「账户」「通用设置」「Agent 预设」，没有单独的模型管理或插件安装栏目；Harness 的模型选择和插件代码存在不等于 Sprix 在此版本向用户开放。正式稿的设置范围按实机入口核对，不补不可操作的页面；窄窗仍用同一个设置窗口，将栏目换到顶部，给表单完整宽度。
+- macOS 实机设置只显示「账户」「通用设置」「Agent 预设」，没有单独的模型管理或插件安装栏目；Harness 的模型选择和插件代码存在不等于 闪电AI 在此版本向用户开放。正式稿的设置范围按实机入口核对，不补不可操作的页面；窄窗仍用同一个设置窗口，将栏目换到顶部，给表单完整宽度。
 - 任务记录以外壳有无可用右栏为准，而不是只按窗口断点。右栏退出时详情占用当前主区，列表不可聚焦；返回保留分类与原有详情。宽窄切换只移动同一个工作区，不重读已打开的文件，也不清空 Bot 的技能搜索、连接表单或正在进行的应用授权；关闭面板或切换账户仍按原流程清理。我的 Agent 同样在右栏空间不足时以单栏显示详情。任务成果标签允许横向滚动，返回按钮固定，选择新成果或缩窗时保持当前标签可见。

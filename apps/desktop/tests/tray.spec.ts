@@ -43,8 +43,8 @@ it('shows the application icon with its name as the tooltip and an Open / Quit m
   const f = setup()
   expect(native.createFromPath).toHaveBeenCalledWith('C:/app/resources/tray.ico')
   expect(f.native.image).toEqual({ path: 'C:/app/resources/tray.ico' })
-  expect(f.native.setToolTip).toHaveBeenCalledWith('Sprix AI')
-  expect(labels(native.menus[0]!)).toEqual(['Open Sprix AI', 'separator', 'Quit Sprix AI'])
+  expect(f.native.setToolTip).toHaveBeenCalledWith('闪电AI')
+  expect(labels(native.menus[0]!)).toEqual(['Open 闪电AI', 'separator', 'Quit 闪电AI'])
   expect(f.native.setContextMenu).toHaveBeenCalledWith({ template: native.menus[0] })
 })
 

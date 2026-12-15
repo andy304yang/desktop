@@ -116,7 +116,7 @@ export interface SessionActivityRequest {
 
 /** Caller choices for {@link WorkspaceRegistry.archiveSession}. */
 export interface ArchiveSessionOptions {
-  /** Remove the conversation from Sprix instead of making it restorable. */
+  /** Remove the conversation from 闪电AI instead of making it restorable. */
   readonly removeConversation?: boolean
   /**
    * Ask the composed providers to stop the session's running work instead of
@@ -276,7 +276,8 @@ export class WorkspaceRegistry extends Service {
    * @param confirmedOverlaps - Existing project IDs shown during the desktop folder confirmation.
    * @returns the existing or newly durable workspace.
    */
-  async create(path: string, title?: string, exclusive: boolean = false, confirmedOverlaps: readonly WorkspaceId[] = []): Promise<Workspace> {
+  async create(path: string, title?: string, exclusive: boolean = false,
+    confirmedOverlaps: readonly WorkspaceId[] = []): Promise<Workspace> {
     return await this.enqueueOperation(async () => {
       const canonical = await realpathNormalize(path)
       if (exclusive) {
@@ -371,7 +372,8 @@ export class WorkspaceRegistry extends Service {
   async prepareDesktopChatDirectory(workspaceId: WorkspaceId, sessionId: SessionId): Promise<string | undefined> {
     const directory = this.desktopChatDirectory(workspaceId, sessionId)
     if (directory === undefined) return undefined
-    const workspace = this.entities.get(workspaceId)!
+    const workspace = this.entities.get(workspaceId)
+    if (workspace === undefined) return undefined
     const prepare = async (path: string, create: boolean) => {
       if (create) await mkdir(path).catch((error: unknown) => {
         if (!(error instanceof Error) || !('code' in error) || error.code !== 'EEXIST') throw error

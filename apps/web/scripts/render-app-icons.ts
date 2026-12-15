@@ -1,5 +1,5 @@
 /**
- * Render the committed Web App install icons from the official Sprix AI
+ * Render the committed Web App install icons from the official 闪电AI
  * mark in public/favicon.svg. The opaque tile follows the white background
  * of the official Apple icon.
  *

@@ -181,7 +181,7 @@ it.each([en, zh])('updates the Settings menu keycaps and accessible combination 
   expect(props.openSettings).toHaveBeenCalledOnce()
 })
 
-it('opens Sprix account settings without a shortcut hint in the account menu', async () => {
+it('opens 闪电AI account settings without a shortcut hint in the account menu', async () => {
   vi.stubGlobal('sprixTestMarket', { call: vi.fn().mockResolvedValue(null) })
   const { AccountMenu } = await import('../src/client/AccountMenu.tsx')
   const operations = operationsOf({ status: 'signed-out', attempt: null })
@@ -199,7 +199,7 @@ it('opens Sprix account settings without a shortcut hint in the account menu', a
   expect(openSettings).toHaveBeenCalledExactlyOnceWith('account')
 })
 
-it('opens a concise Sprix account menu without requesting wallet balances until Wallet opens', async () => {
+it('opens a concise 闪电AI account menu without requesting wallet balances until Wallet opens', async () => {
   const call = vi.fn(async (action: string) => action === 'accountProfile'
     ? { id: 'sprix-menu-user', nickname: '闪电 AI 用户', maskedPhone: '138****1234', points: 90 }
     : null)

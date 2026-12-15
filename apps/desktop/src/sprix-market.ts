@@ -267,7 +267,7 @@ function desktopProfile(profile: { id: string; nickname?: string; phone?: string
   const phone = profile.phone?.slice(-11) ?? ''
   return {
     id: profile.id,
-    nickname: profile.nickname?.trim() || 'Sprix 账户',
+    nickname: profile.nickname?.trim() || '闪电AI 账户',
     maskedPhone: /^\d{11}$/.test(phone) ? phone.slice(0, 3) + '****' + phone.slice(-4) : '',
     points: profile.points,
     avatarUrl: avatarUrl(profile.avatarUrl),
@@ -474,7 +474,7 @@ export function createMarketClient(onBrowserAccountChange: (accountId: string | 
     await restore()
     if (!saved) {
       onBrowserAccountChange(undefined)
-      throw new Error('请登录 Sprix 账户后再使用内置浏览器。')
+      throw new Error('请登录 闪电AI 账户后再使用内置浏览器。')
     }
     const active = saved
     const { id } = await verifyAccount(active)

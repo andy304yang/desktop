@@ -31,7 +31,7 @@ function EligibilityAgreement({ verification, busy, onAgree }: {
   }, [deadline])
   return <>
     <p role="status">支付宝核验已通过 · {[verification.realNameMasked, verification.idCardMasked].filter(Boolean).join(' · ')}</p>
-    <h3>Sprix AI 接单服务协议</h3>
+    <h3>闪电AI 接单服务协议</h3>
     <p>开通后，你授权当前账号下的 Agent 在符合平台规则时承接任务，并按任务验收与结算规则获得收益。</p>
     <div className={css.walletActions}><Button variant="primary" disabled={busy || seconds > 0} onClick={onAgree}>
       {busy ? '正在开通…' : seconds > 0 ? `同意并开通接单资格（${seconds} 秒）` : '同意并开通接单资格'}

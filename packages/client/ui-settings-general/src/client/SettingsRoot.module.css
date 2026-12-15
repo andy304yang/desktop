@@ -361,7 +361,7 @@
    overlaps a chrome row's drag — including above every column, which an in-root
    overlay could not promise once a chrome row declares drag itself. */
 
-/* Keep the existing Sprix sections in one dialog; at the narrow desktop
+/* Keep the existing 闪电AI sections in one dialog; at the narrow desktop
    floor, moving navigation above the content leaves room for account actions. */
 @media (max-width: 680px) {
   .panel[data-sprix-settings] {

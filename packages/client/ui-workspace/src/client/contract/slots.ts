@@ -422,7 +422,7 @@ export interface SessionArchiveConfirmRequest {
   displayTitle: string
   /** What the Host reported running, in family order. */
   activity: readonly SessionActivity[]
-  /** Sprix removal uses the same dialog and does not offer recovery. */
+  /** 闪电AI removal uses the same dialog and does not offer recovery. */
   removeConversation?: true
 }
 

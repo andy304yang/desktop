@@ -1,4 +1,4 @@
-# Sprix Desktop design baseline
+# 闪电AI Desktop design baseline
 
 English | [中文](sprix-desktop-design-baseline.zh.md)
 
@@ -6,9 +6,9 @@ Status: the upstream reference and implementation have been checked; Figma calib
 
 ## Pinned upstream reference
 
-The baseline is the official DeepSeek Harness tag `dsh-v0.2.2-rc.5`. The Sprix import does not preserve an upstream parent, so a merge base cannot establish the fork point. The official tag, initial package versions, and installed official macOS version match. The import tree contains 19,145 files with the same path and blob as the tag. Keep the upstream checkout separate from Sprix. The tag is a reproducible design reference, not proof of a unique upstream parent.
+The baseline is the official DeepSeek Harness tag `dsh-v0.2.2-rc.5`. The 闪电AI import does not preserve an upstream parent, so a merge base cannot establish the fork point. The official tag, initial package versions, and installed official macOS version match. The import tree contains 19,145 files with the same path and blob as the tag. Keep the upstream checkout separate from Sprix. The tag is a reproducible design reference, not proof of a unique upstream parent.
 
-Native macOS comparison starts at 1280 × 820 logical pixels. The upstream new session and sidebar collapse and restore, and a normal conversation in the local Sprix build, were inspected. Right-pane dragging, continuous resizing, Windows, dark theme, and complete signed-in actions still require independent verification. A screenshot or Figma prototype does not prove that a backend capability is live.
+Native macOS comparison starts at 1280 × 820 logical pixels. The upstream new session and sidebar collapse and restore, and a normal conversation in the local 闪电AI build, were inspected. Right-pane dragging, continuous resizing, Windows, dark theme, and complete signed-in actions still require independent verification. A screenshot or Figma prototype does not prove that a backend capability is live.
 
 ## Inherited and extended patterns
 
@@ -18,24 +18,24 @@ Native macOS comparison starts at 1280 × 820 logical pixels. The upstream new s
 | Navigation and workspace | [SidebarRoot](../packages/client/ui-sidebar/src/client/SidebarRoot.tsx) owns branding, the separate New Chat action, global entry points, and the account at the bottom. The project and session tree belongs to [ui-workspace](../packages/client/ui-workspace/README.md), not a second global navigation. | Reuse the same sidebar instance and fill its branding and navigation slots instead of redrawing the sidebar on each page. |
 | Theme and icons | The [theme](../packages/client/ui-theme/src/styles/design-platform.css) defines primitive values and semantic aliases. [Visual rules](web-styling.md) and [corner radii](ui-radius.md) govern implementation. Use semantic variables for state colors and hairlines for ordinary boundaries. Do not add a border to an already outlined shadow. Use the [shared icon set](../packages/client/ui-primitives/src/icons/index.tsx). | Match variable names to code semantics, keep theme and brand variables distinct, and use shared icon instances. |
 | Actions and overlays | [Button](../packages/client/ui-primitives/src/Button.module.css) is 36 high in regular size and 28 in compact size. The upstream [Modal](../packages/client/ui-primitives/src/Modal.tsx) handles decisions. Prefer Menu or Popover for local choices; do not put required recovery actions in a Toast. | Use instances by size, variant, and state. Do not redraw controls to represent focus or disabled behavior. |
-| Conversation composer | See [InputBar](../packages/client/ui-conversation/src/client/skeleton/InputBar.tsx) and its [styles](../packages/client/ui-conversation/src/client/skeleton/InputBar.module.css). Center the composer for a new conversation and dock it at the bottom of an active one. Send is a separate circular action on its right, not a regular text button. | Insert the same composer in the empty and active shells, using slots for permissions, model selection, and Sprix actions. |
+| Conversation composer | See [InputBar](../packages/client/ui-conversation/src/client/skeleton/InputBar.tsx) and its [styles](../packages/client/ui-conversation/src/client/skeleton/InputBar.module.css). Center the composer for a new conversation and dock it at the bottom of an active one. Send is a separate circular action on its right, not a regular text button. | Insert the same composer in the empty and active shells, using slots for permissions, model selection, and 闪电AI actions. |
 | Multi-pane workspace | AppFrame columns and minimum content sizes allocate space. Details and artifacts use the real right pane. Preserve task context and usable width rather than forcing three adjacent columns. | Show the real sidebar, body, and details at wide sizes. At narrow sizes verify the return target and focus without jumping back to the wide layout or dropping filters. |
 
-The normal hard window minimum is 520 × 600. Harness account onboarding can temporarily raise it to 960 × 600. Check around 1024 and 768 for auto-collapse and drawer behavior, plus 520, 1280, and wide windows. If Sprix keeps an entry visible at narrow sizes, document and verify it as a product extension rather than claiming it is upstream macOS behavior. Compare the same content and window state; canvas scaling is not a test of usable layout width.
+The normal hard window minimum is 520 × 600. Harness account onboarding can temporarily raise it to 960 × 600. Check around 1024 and 768 for auto-collapse and drawer behavior, plus 520, 1280, and wide windows. If 闪电AI keeps an entry visible at narrow sizes, document and verify it as a product extension rather than claiming it is upstream macOS behavior. Compare the same content and window state; canvas scaling is not a test of usable layout width.
 
 ## Product boundaries and review
 
-- [Sprix slots](../packages/client/ui-brand-official/src/client/index.ts) provide branding, navigation, chat actions and right-pane entry points. Desktop loads the directory and Task Hall for the verified account. Profiles without the market bridge show an unavailable state.
-- My Agents can always include the built-in Sprix Bot. “No external Bot connected” does not mean “No Bot available.” Match the real connection, status check, failure, and retry behavior before designing onboarding branches.
+- [闪电AI slots](../packages/client/ui-brand-official/src/client/index.ts) provide branding, navigation, chat actions and right-pane entry points. Desktop loads the directory and Task Hall for the verified account. Profiles without the market bridge show an unavailable state.
+- My Agents can always include the built-in 闪电AI Bot. “No external Bot connected” does not mean “No Bot available.” Match the real connection, status check, failure, and retry behavior before designing onboarding branches.
 - Current code includes a read-only Office preview and withdrawal result checks. Do not treat the old download limitation as the current contract or source code as proof of production acceptance. Track the account-scoped getting-started guide separately from independent Figma welcome explorations.
 - Project and session context in an active conversation is separate from the generic breadcrumb in an empty one. Removing the latter must not discard the former or remove business entry points.
 - Review global tokens, public components, and business pages separately. A local change does not alter shared values by default. If it must, separate that work and compare affected real screens. Record design, native checks, and backend checks as separate evidence.
 
 <a id="desktop-v11"></a>
 
-## Sprix desktop v1.1
+## 闪电AI desktop v1.1
 
-The current desktop design uses [Page 24 for tokens and components](https://www.figma.com/design/5B5k7lYMFSInG4vm88IVHd?node-id=2372-2019) and [Page 25 for assembled screens](https://www.figma.com/design/5B5k7lYMFSInG4vm88IVHd?node-id=2372-2020). The [Sprix token sheet](../packages/client/ui-theme/src/styles/sprix-tokens.css) preserves the supplied WEB names, connects them to the live theme, and maps them to the existing Harness primitives. Desktop-specific rules apply in the native application renderer.
+The current desktop design uses [Page 24 for tokens and components](https://www.figma.com/design/5B5k7lYMFSInG4vm88IVHd?node-id=2372-2019) and [Page 25 for assembled screens](https://www.figma.com/design/5B5k7lYMFSInG4vm88IVHd?node-id=2372-2020). The [闪电AI token sheet](../packages/client/ui-theme/src/styles/sprix-tokens.css) preserves the supplied WEB names, connects them to the live theme, and maps them to the existing Harness primitives. Desktop-specific rules apply in the native application renderer.
 
 The frame starts with a 248 px sidebar and collapses below 1080 px. macOS keeps a 52 px rail and places its toggle below the native window controls. Windows keeps its reopen control in the caption and collapses the sidebar to zero width. Global entries stay fixed while the workspace sessions scroll. At the 520 × 600 minimum, details open in the main workspace and return restores the list. The 40 px toolbar stays above scrolling page content and aligns with the inspector. The inspector starts at 360 px and resizes up to 440 px.
 
@@ -67,7 +67,7 @@ Choose spacing by what belongs together. Icons, titles, descriptions, rows, and 
 | Row, card, and form density | Use 12 px for row inline padding (`--dsw-inset-row`), 12 or 16 px inside ordinary cards and fields, and 20 px for roomier component interiors. |
 | Independent groups, pages, and panels | Use 24 px between groups (`--dsw-gap-section`) and inside panels and dialogs (`--dsw-inset-panel`). Keep at least 32 px at wide page edges and 24 px at narrow edges. Use 40 or 48 px for large independent sections such as onboarding. |
 
-[ui-theme's base.css](../packages/client/ui-theme/src/styles/base.css) defines the shared scale and aliases. Figma stores the scale under `Harness rc.5 / Primitive → space` and role aliases in `Sprix / 桌面业务布局`. Use a semantic alias where one exists. Component internals can consume `--dsw-space-*` for a local relationship. Native window clearance, control height, optical alignment, and document typography follow their owning components. Allow rows and containers to grow when text wraps.
+[ui-theme's base.css](../packages/client/ui-theme/src/styles/base.css) defines the shared scale and aliases. Figma stores the scale under `Harness rc.5 / Primitive → space` and role aliases in `闪电AI / 桌面业务布局`. Use a semantic alias where one exists. Component internals can consume `--dsw-space-*` for a local relationship. Native window clearance, control height, optical alignment, and document typography follow their owning components. Allow rows and containers to grow when text wraps.
 
 Change repeated relationships in shared components. The business stylesheet check rejects raw spacing, with native window clearance exceptions scoped to their selectors. Review actual layouts at 1280 × 820 and 520 × 600 for spacing within and between groups, horizontal alignment, long text, and overflowing actions.
 
@@ -77,7 +77,7 @@ The shared Modal owns the inset from the window edge. Size feature dialogs again
 
 ## Desktop typography
 
-The official DeepSeek chat app uses subdued section labels in history and settings and gives the answer more visual weight than tool status. Sprix follows that reading order with values suited to desktop controls and content density. See the [official DeepSeek app](https://www.deepseek.com/download/).
+The official DeepSeek chat app uses subdued section labels in history and settings and gives the answer more visual weight than tool status. 闪电AI follows that reading order with values suited to desktop controls and content density. See the [official DeepSeek app](https://www.deepseek.com/download/).
 
 | Role | Size / line height, weight | Text color |
 | --- | --- | --- |
@@ -95,7 +95,7 @@ Use [ui-theme font tokens](../packages/client/ui-theme/src/styles/gradient-shado
 
 ## Buttons and feedback
 
-The official DeepSeek chat app places send, mode selection, and response tools in their respective action areas. Sprix applies that priority through the shared [Button](../packages/client/ui-primitives/src/Button.tsx) and existing theme materials, type, and sizing. See the [official DeepSeek app](https://www.deepseek.com/download/).
+The official DeepSeek chat app places send, mode selection, and response tools in their respective action areas. 闪电AI applies that priority through the shared [Button](../packages/client/ui-primitives/src/Button.tsx) and existing theme materials, type, and sizing. See the [official DeepSeek app](https://www.deepseek.com/download/).
 
 | Role | Usage |
 | --- | --- |
@@ -124,7 +124,7 @@ Derive persistent selection from the component state. Apply hover while the poin
 
 ## Business page layout and controls
 
-My Agents, Discover Agents, Task Hall, Task Records, External Skills, and App Management use [MarketWorkspace](../packages/client/ui-brand-official/src/client/MarketWorkspace.tsx) headers and the content column, shared spacing, and row sizing in the [business page styles](../packages/client/ui-brand-official/src/client/MarketPages.module.css). The Figma collection `Sprix / 桌面业务布局` maps to these values. Use the same entry points for new pages of this type and make cross-page changes in the shared implementation.
+My Agents, Discover Agents, Task Hall, Task Records, External Skills, and App Management use [MarketWorkspace](../packages/client/ui-brand-official/src/client/MarketWorkspace.tsx) headers and the content column, shared spacing, and row sizing in the [business page styles](../packages/client/ui-brand-official/src/client/MarketPages.module.css). The Figma collection `闪电AI / 桌面业务布局` maps to these values. Use the same entry points for new pages of this type and make cross-page changes in the shared implementation.
 
 | Role | Implementation |
 | --- | --- |
@@ -168,7 +168,7 @@ The comparison uses actual nodes from the formal review canvas, entry points in 
 | Wallet, receiving, account, settings | Wallet, withdrawal, pending check, history, account binding, account and settings shell. | Current Wallet is a modal; some designs use a top-level page. Identify the intended model. Add Alipay code expiration, rebinding and failure, withdrawal failure and actual receipt, and final designs and acceptance for General Settings and Agent Presets. |
 | Updates and lifecycle | Wide-window update and recovery frames. | Add download progress, failure and retry, mandatory updates, exiting with tasks in flight, post-recovery behavior, and narrow windows. |
 
-Top-level pages, right-pane pages, and brief decision dialogs have distinct jobs. A right-pane shell names the object, such as Sprix Bot, and the inner title names the current location, such as Apps. An empty state has one available primary action; show filters when there is data. Review task details and artifact navigation with the same pattern rather than moving one button at a time.
+Top-level pages, right-pane pages, and brief decision dialogs have distinct jobs. A right-pane shell names the object, such as 闪电AI Bot, and the inner title names the current location, such as Apps. An empty state has one available primary action; show filters when there is data. Review task details and artifact navigation with the same pattern rather than moving one button at a time.
 
 ### Task Records and business-page width
 
@@ -182,5 +182,5 @@ Coverage is measured across the ten business areas above, not by the number of F
 ### External skills and native settings boundaries
 
 - External skills are a read-only directory on this device. Group Codex and WorkBuddy and retain the count and scan action. Refresh preserves the list and search. On failure, label previously read information, and distinguish first-load failure, no skills, and no matches. A listed skill is not enabled for the active conversation. Use semantic theme variables and public Input, Button, and Tag without adding global tokens.
-- Native macOS Settings exposes Account, General Settings, and Agent Presets. Model and plugin code in Harness does not imply separate Sprix sections in this version. Verify formal design scope against native entry points. In narrow windows, keep the same settings window, move section navigation to the top, and give the form full width.
+- Native macOS Settings exposes Account, General Settings, and Agent Presets. Model and plugin code in Harness does not imply separate 闪电AI sections in this version. Verify formal design scope against native entry points. In narrow windows, keep the same settings window, move section navigation to the top, and give the form full width.
 - Task Records uses real right-pane availability, not a window breakpoint alone. Without a right pane, details occupy the current main area and the list cannot receive focus. Back preserves category and prior details. Resizing moves the same workspace without re-reading open files or clearing Bot skill search, its connection form, or in-flight app authorization. Closing the pane or switching accounts retains the original cleanup. My Agents also displays single-column details if there is no room. Artifact tabs can scroll horizontally, the back button stays fixed, and the current tab remains visible on selection and resize.

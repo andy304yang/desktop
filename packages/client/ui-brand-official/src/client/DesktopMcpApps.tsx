@@ -190,7 +190,7 @@ export function DesktopMcpApps({ remote, agentName, onBack, onClose, t }: {
       {!apps && !loadFailed && <BotCapabilityState title="正在读取应用…"/>}
       {apps?.length === 0 && !loadFailed && <BotCapabilityState title="还没有连接应用"
         action={<Button ref={connectButton} variant="primary" onClick={connect}>连接应用</Button>}>
-        <p>连接后，Sprix Bot 可以使用该应用提供的工具。</p>
+        <p>连接后，闪电AI Bot 可以使用该应用提供的工具。</p>
       </BotCapabilityState>}
       {!!apps?.length && !visible?.length && <BotCapabilityState title="没有找到匹配的应用"
         action={<Button variant="outline" size="sm" onClick={(event) => {

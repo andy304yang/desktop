@@ -1233,7 +1233,7 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
         assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), origin)
         let dispose
         apply({ inject() {}, llm: { registerAdapter() {} }, provide() {}, effect(setup, label) {
-          if (label === 'Sprix desktop receiving connections') dispose = setup()
+          if (label === '闪电AI desktop receiving connections') dispose = setup()
         } })
         dispose()
         await reset('claim-resumed')
@@ -1379,7 +1379,7 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
       const nextKey = createHash('sha256').update(JSON.stringify([account, nextId, botId, 1])).digest('hex')
       let dispose
       apply({ inject() {}, llm: { registerAdapter() {} }, provide() {}, effect(setup, label) {
-        if (label === 'Sprix desktop receiving connections') dispose = setup()
+        if (label === '闪电AI desktop receiving connections') dispose = setup()
       } })
       try {
         assert.match(await completion([message('开启自动接单')], 'receiving-source-chat'), /SPX-T-LOCAL/)
@@ -1405,7 +1405,7 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
       await reset('delivery-review')
       let dispose
       apply({ inject() {}, llm: { registerAdapter() {} }, provide() {}, effect(setup, label) {
-        if (label === 'Sprix desktop receiving connections') dispose = setup()
+        if (label === '闪电AI desktop receiving connections') dispose = setup()
       } })
       try {
         assert.match(await completion([message('开启自动接单')], 'review-source-chat'), /SPX-T-LOCAL/)
@@ -1419,7 +1419,7 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
       await reset('delivery-restart')
       let dispose
       apply({ inject() {}, llm: { registerAdapter() {} }, provide() {}, effect(setup, label) {
-        if (label === 'Sprix desktop receiving connections') dispose = setup()
+        if (label === '闪电AI desktop receiving connections') dispose = setup()
       } })
       assert.match(await completion([message('开启自动接单')], 'original-delivery-chat'), /SPX-T-LOCAL/)
       assert.match(await completion([message('提交交付：完成结果')], 'original-delivery-chat'), /尚未确认/)
@@ -1446,7 +1446,7 @@ test('desktop MCP prototype uses the expected stdio lease and retry payload', as
     await suite.test('resumes after asynchronous review and stops waiting when the user closes accepting', async () => {
       let dispose
       apply({ inject() {}, llm: { registerAdapter() {} }, provide() {}, effect(setup, label) {
-        if (label === 'Sprix desktop receiving connections') dispose = setup()
+        if (label === '闪电AI desktop receiving connections') dispose = setup()
       } })
       try {
         await reset('delivery-review-resume')

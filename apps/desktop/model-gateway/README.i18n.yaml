@@ -2,9 +2,9 @@
 # section, a hash of its English and Chinese blocks outside code blocks and generated regions.
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write apps/desktop/model-gateway/README.md
-/sprix-test-desktop-model-gateway:
-  en: a0491b52b2de567c
-  zh: 63769ce65583f39d
-/sprix-test-desktop-model-gateway/deploy-to-the-test-environment:
+/ai-test-desktop-model-gateway:
+  en: 1014805166a95bc5
+  zh: 6f868bfd1451b4ad
+/ai-test-desktop-model-gateway/deploy-to-the-test-environment:
   en: 61393bbd9a09c4d5
-  zh: 89730f0ebf40ca8f
+  zh: 5322e1ae088a8c29

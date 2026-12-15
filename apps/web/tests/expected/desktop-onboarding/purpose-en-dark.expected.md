@@ -1,7 +1,7 @@
-- region "What would you like Sprix AI to help with?":
-  - heading "What would you like Sprix AI to help with?" [level=1]:
+- region "What would you like 闪电AI to help with?":
+  - heading "What would you like 闪电AI to help with?" [level=1]:
     - text: What would you like
-    - emphasis: Sprix AI
+    - emphasis: 闪电AI
     - text: to help with?
   - paragraph: We’ll tailor the interface and tools to fit the way you work.
   - checkbox "Office & creative work"

@@ -165,7 +165,7 @@ exports[`sidebar shell snapshots > renders Windows caption controls in expanded 
                 <span
                   class="localBuildTitle"
                 >
-                  Sprix AI
+                  闪电AI
                 </span>
                 <span
                   class="buildVersion"
@@ -456,7 +456,7 @@ exports[`sidebar shell snapshots > renders the expanded column (wordmark, capsul
                 <span
                   class="localBuildTitle"
                 >
-                  Sprix AI
+                  闪电AI
                 </span>
                 <span
                   class="buildVersion"

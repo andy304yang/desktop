@@ -4,7 +4,7 @@ import { desktopModelBridge } from '../../desktop-host/src/sprix-model.ts'
 
 afterEach(() => { vi.unstubAllGlobals() })
 
-it('sends only the current Sprix session to the test model endpoint', async () => {
+it('sends only the current 闪电AI session to the test model endpoint', async () => {
   const fetch = vi.fn(async () => Response.json({ choices: [{ message: { content: '收到' } }] }))
   vi.stubGlobal('fetch', fetch)
   const signal = new AbortController().signal
@@ -17,7 +17,7 @@ it('sends only the current Sprix session to the test model endpoint', async () =
   })
 })
 
-it('requires a Sprix session before sending model data', async () => {
+it('requires a 闪电AI session before sending model data', async () => {
   const fetch = vi.fn()
   vi.stubGlobal('fetch', fetch)
   await expect(completeDesktopModel({}, async () => undefined, new AbortController().signal)).rejects.toThrow('请登录')

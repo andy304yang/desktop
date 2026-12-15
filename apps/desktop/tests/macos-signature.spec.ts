@@ -49,7 +49,8 @@ describe('desktop macOS release signature', () => {
   it('loads release identifiers from the environment and requires code signing', async () => {
     const { createElectronBuilderConfig } = await import('../electron-builder.config.mjs')
     const config = createElectronBuilderConfig(RELEASE_ENVIRONMENT, 'darwin', 'arm64')
-    expect(config.protocols).toEqual([{ name: 'DeepSeek Harness', schemes: ['dsh'] }])
+    expect(config).toMatchObject({ productName: '闪电AI', extraMetadata: { productName: '闪电AI' } })
+    expect(config.protocols).toEqual([{ name: '闪电AI', schemes: ['shandianai'] }])
     expect(portablePath(config.directories.output)).toContain('/.desktop-build/targets/mac-arm64/artifacts')
     expect(config.mac.extendInfo).not.toHaveProperty('NSMicrophoneUsageDescription')
     expect(config.mac.extendInfo.CFBundleLocalizations).toEqual(SHIPPED_LOCALE_IDS.map(id => id === 'zh' ? 'zh_CN' : id))
@@ -60,9 +61,10 @@ describe('desktop macOS release signature', () => {
       expect(entitlements).toContain(`<key>${key}</key>\n    <true/>`)
     }
     expect(entitlements).not.toContain('com.apple.security.device.audio-input')
-    expect(config.extraResources).toHaveLength(2)
-    expect(config.extraResources[0]?.to).toBe('runtime')
-    expect(portablePath(config.extraResources[0]?.from ?? '')).toContain('/.desktop-build/targets/mac-arm64/runtime')
+    expect(config.extraResources).toHaveLength(3)
+    expect(config.extraResources[0]?.to).toBe('sprix-client')
+    expect(config.extraResources[1]?.to).toBe('runtime')
+    expect(portablePath(config.extraResources[1]?.from ?? '')).toContain('/.desktop-build/targets/mac-arm64/runtime')
     const [dshFiles, dshNodeModules] = config.files.slice(-2)
     if (!dshFiles || !dshNodeModules || typeof dshFiles === 'string' || typeof dshNodeModules === 'string') {
       throw new Error('desktop DSH resources must use electron-builder file mappings')

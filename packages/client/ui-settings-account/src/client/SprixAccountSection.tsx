@@ -148,11 +148,11 @@ export function SprixAccountSection({ t }: { t: AccountTranslate }) {
     finally { pending.current = false; setBusy(false) }
   }
 
-  if (!profile) return <section className={css.section} aria-label="Sprix 账户资料">
+  if (!profile) return <section className={css.section} aria-label="闪电AI 账户资料">
     {error ? <><p role="alert">{error}</p><Button onClick={() => { setError(''); reload(value => value + 1) }}>重试</Button></>
-      : <p role="status">{profile === null ? '请先登录 Sprix 账户。' : '正在读取账户资料…'}</p>}
+      : <p role="status">{profile === null ? '请先登录 闪电AI 账户。' : '正在读取账户资料…'}</p>}
   </section>
-  return <section className={`${css.section} ${css.sprixSection}`} aria-label="Sprix 账户资料">
+  return <section className={`${css.section} ${css.sprixSection}`} aria-label="闪电AI 账户资料">
     <div className={css.card}>
       <div className={css.identity}>
         <span className={css.avatar}><SprixAvatar url={profile.avatarUrl} /></span>

@@ -62,7 +62,7 @@ it('boots the built plugin graph and renders a fixture session end to end', asyn
   // The sidebar renders from the boot graph: every inject layer activated.
   const tree = await screen.findByRole('tree', { name: 'Sessions' }, { timeout: 10_000 })
   expect(document.querySelector('img[data-product-brand-mark]')).not.toBeNull()
-  screen.getByText('Sprix AI')
+  screen.getByText('闪电AI')
   if (clientBuildValue('DSH_CLIENT_BUILD_PROFILE') !== 'official') {
     const version = clientBuildValue('DSH_CLIENT_VERSION')
     if (version === undefined) throw new Error('default client build record must carry DSH_CLIENT_VERSION')

@@ -115,7 +115,7 @@ it.each(['identity', 'refresh'] as const)('clears desktop credentials on a confi
   await expect(readFile(credentials)).rejects.toMatchObject({ code: 'ENOENT' })
   await expect(readFile(accountMarker)).rejects.toMatchObject({ code: 'ENOENT' })
   await expect(client.request('accountProfile')).resolves.toBeNull()
-  await expect(client.verifyBrowserAccount()).rejects.toThrow('请登录 Sprix 账户')
+  await expect(client.verifyBrowserAccount()).rejects.toThrow('请登录 闪电AI 账户')
   expect(request).toHaveBeenCalledTimes(2)
   expect(expired).toHaveBeenCalledOnce()
 })

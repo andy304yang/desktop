@@ -96,7 +96,7 @@ it('reacts to permission and locale updates, prevents withdrawn actions, and dis
   menu.dispose()
 })
 
-it('shows Sprix chat removal instead of archival in the desktop menu', async () => {
+it('shows 闪电AI chat removal instead of archival in the desktop menu', async () => {
   vi.stubGlobal('sprixTestMarket', {})
   vi.stubGlobal('dshDesktop', {})
   try {

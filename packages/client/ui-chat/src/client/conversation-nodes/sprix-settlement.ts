@@ -17,7 +17,7 @@ export const sprixSettlementDefinition: ConversationNodeDefinition<MarketNotice>
     ? { id: event.data.eventId, role: 'start' } : null,
   start: (_context, { event }) => {
     if (event.type !== 'sprix/market-settlement' && event.type !== 'sprix/market-publication' && event.type !== 'sprix/market-execution') {
-      throw new Error('Expected a Sprix market notice')
+      throw new Error('Expected a 闪电AI market notice')
     }
     return event.data
   },

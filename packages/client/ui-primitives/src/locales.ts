@@ -1,6 +1,6 @@
-/** Shared copy for the Sprix guide shown in chat and Help. */
+/** Shared copy for the 闪电AI guide shown in chat and Help. */
 export const sprixGuideZh = {
-  'sprix.guide.label': 'Sprix AI 功能介绍',
+  'sprix.guide.label': '闪电AI 功能介绍',
   'sprix.guide.carousel': '轮播',
   'sprix.guide.actions': '导览操作',
   'sprix.guide.previous': '上一张',
@@ -16,7 +16,7 @@ export const sprixGuideZh = {
 export type SprixGuideKey = keyof typeof sprixGuideZh
 
 export const sprixGuideEn = {
-  'sprix.guide.label': 'Sprix AI feature guide',
+  'sprix.guide.label': '闪电AI feature guide',
   'sprix.guide.carousel': 'carousel',
   'sprix.guide.actions': 'Guide navigation',
   'sprix.guide.previous': 'Previous card',

@@ -1,5 +1,5 @@
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
-/** Sprix brand occupants for the workbench sidebar and blank home. */
+/** 闪电AI brand occupants for the workbench sidebar and blank home. */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
@@ -100,9 +100,9 @@ export function apply(ctx: ClientContext): void {
       }
       window.addEventListener('sprix:open-wallet-task', openWalletTask)
       return () => window.removeEventListener('sprix:open-wallet-task', openWalletTask)
-    }, 'Sprix wallet task navigation'))
+    }, '闪电AI wallet task navigation'))
     ctx.slots.inject('sidebar.brand.name', () =>
-      ctx.slots.register({ name: 'sidebar.brand.name' }, () => createElement('span', { 'data-sprix-sidebar-brand': '' }, 'Sprix AI')))
+      ctx.slots.register({ name: 'sidebar.brand.name' }, () => createElement('span', { 'data-sprix-sidebar-brand': '' }, '闪电AI')))
     ctx.slots.inject('sidebar.footer.action', () =>
       ctx.slots.register({ name: 'sidebar.footer.action', id: 'sprix-receiving-status' }, WorkspaceReceivingStatus))
     ctx.slots.inject('conversation.input.right', () =>

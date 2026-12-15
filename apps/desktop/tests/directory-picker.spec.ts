@@ -42,7 +42,7 @@ describe('Desktop directory picker', () => {
     electron.getPath.mockReturnValue(documents)
     const plan = electron.handle.mock.calls.find(([channel]) => channel === DESKTOP_IPC.projectFolderPlan)![1]
     const create = electron.handle.mock.calls.find(([channel]) => channel === DESKTOP_IPC.projectFolderCreate)![1]
-    const first = join(documents, 'SprixAI', 'Projects', 'Project')
+    const first = join(documents, '闪电AI', 'Projects', 'Project')
     const second = first + '1'
     await expect(plan(f.event, 'Project')).resolves.toBe(first)
     await expect(f.directoryStatus(f.event, first)).resolves.toBe('missing')

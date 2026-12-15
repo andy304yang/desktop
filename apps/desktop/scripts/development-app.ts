@@ -33,7 +33,7 @@ export function prepareDevelopmentApp(options: DevelopmentAppOptions): string {
   const stamp = join(bundle, 'Contents', 'Resources', 'dsh-development.json')
   const launcher = developmentLauncher(options, bundle)
   const icon = readFileSync(join(options.appRoot, 'resources', 'icon-macos.icns'))
-  const displayName = options.publisher ? 'Sprix Publisher Dev' : 'Sprix AI Dev'
+  const displayName = options.publisher ? '闪电AI Publisher Dev' : '闪电AI Dev'
   const localizedDisplayName = options.publisher ? '闪电AI 发单端' : '闪电AI 开发版'
   const identity = JSON.stringify({ ...options, launcher, displayName, localizedDisplayName,
     plist: readFileSync(join(source, 'Contents', 'Info.plist'), 'utf8'),
@@ -43,11 +43,11 @@ export function prepareDevelopmentApp(options: DevelopmentAppOptions): string {
     execFileSync('/usr/bin/ditto', [source, bundle])
     const plist = join(bundle, 'Contents', 'Info.plist')
     const values = {
-      CFBundleIdentifier: `com.deepseek.harness.dev.${createHash('sha256').update(options.publisher ? options.directory : options.appRoot).digest('hex').slice(0, 12)}`,
+      CFBundleIdentifier: `ai.shandian.desktop.dev.${createHash('sha256').update(options.publisher ? options.directory : options.appRoot).digest('hex').slice(0, 12)}`,
       CFBundleName: displayName,
       CFBundleDisplayName: displayName,
       CFBundleExecutable: 'HarnessDev',
-      CFBundleURLTypes: [{ CFBundleURLName: 'DeepSeek Harness', CFBundleURLSchemes: ['dsh'], CFBundleTypeRole: 'Viewer' }],
+      CFBundleURLTypes: [{ CFBundleURLName: '闪电AI', CFBundleURLSchemes: ['shandianai'], CFBundleTypeRole: 'Viewer' }],
     }
     for (const [key, value] of Object.entries(values)) {
       execFileSync('/usr/bin/plutil', ['-replace', key, '-json', JSON.stringify(value), plist])

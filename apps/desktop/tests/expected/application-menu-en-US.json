@@ -1,6 +1,6 @@
 [
   {
-    "label": "About Sprix AI",
+    "label": "About 闪电AI",
     "role": "about"
   },
   {
@@ -24,7 +24,7 @@
   },
   {
     "role": "hide",
-    "label": "Hide Sprix AI"
+    "label": "Hide 闪电AI"
   },
   {
     "role": "hideOthers",
@@ -39,6 +39,6 @@
   },
   {
     "role": "quit",
-    "label": "Quit Sprix AI"
+    "label": "Quit 闪电AI"
   }
 ]

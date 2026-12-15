@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.5/desktop-model/guide.md
 /:
-  en: 9110a38c2f889cf0
-  zh: 923cb119ecce6574
+  en: b6a0b4e9b297b8c9
+  zh: e3b8617c35f8585f
 /desktop-model-access:
   en: ca96e282c90f6fd0
   zh: 789a19de21010673
 /desktop-model-access/change:
-  en: d8fc40a1813fbe32
-  zh: 67431ef295cd3336
+  en: e1577138b8f6fa49
+  zh: 91f7dce52f37acf0
 /desktop-model-access/migration:
-  en: 906396c8e62f7806
-  zh: 0665e89fe164b561
+  en: 004b13b7b4af5f56
+  zh: 2885266c0f601f03

@@ -51,7 +51,7 @@ it('uses the English locale for session recovery, sign-in, and activation', asyn
   fireEvent.click(agreement)
   fireEvent.click(screen.getByText('Sign in'))
   const invitation = await screen.findByLabelText('Invitation code')
-  expect(screen.getByText('Activate your Sprix account', { selector: 'h1' })).toBeTruthy()
+  expect(screen.getByText('Activate your 闪电AI account', { selector: 'h1' })).toBeTruthy()
   expect(screen.getByText('Back to sign in')).toBeTruthy()
   fireEvent.change(invitation, { target: { value: 'fixture-invitation' } })
   fireEvent.click(screen.getByText('Activate and continue'))

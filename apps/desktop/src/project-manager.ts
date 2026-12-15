@@ -42,6 +42,7 @@ const LEGACY_MODEL_PATCH = `# Sprix desktop defaults for the local Codex subscri
     model: gpt-6.2-sol
 `
 const SPRIX_MODEL_PATCH = LEGACY_MODEL_PATCH
+  .replace('# Sprix', '# 闪电AI')
   .replace('the local Codex subscription', 'Volcengine Ark DeepSeek')
   .replace('gpt-6.2-sol', 'deepseek-v4-1-flash-261017')
 const EMPTY_PROFILE_PATCH = '# Your patch layer for this dsh profile, applied after every bundle layer:\n'

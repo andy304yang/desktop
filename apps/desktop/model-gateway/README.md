@@ -1,8 +1,8 @@
-# Sprix test Desktop model gateway
+# 闪电AI test Desktop model gateway
 
 English | [中文](README.zh.md)
 
-Desktop sends model requests to `POST /api/desktop-model/v1/chat/completions` after Sprix sign-in. The gateway verifies the session through `/api/auth/me` and calls Volcengine Ark using its private `ARK_API_KEY`. It defaults to `deepseek-v4-1-flash-261017`. An operator can set `ARK_MODEL_ID` to an `ep-…` inference endpoint for that model.
+Desktop sends model requests to `POST /api/desktop-model/v1/chat/completions` after 闪电AI sign-in. The gateway verifies the session through `/api/auth/me` and calls Volcengine Ark using its private `ARK_API_KEY`. It defaults to `deepseek-v4-1-flash-261017`. An operator can set `ARK_MODEL_ID` to an `ep-…` inference endpoint for that model.
 
 ## Deploy to the test environment
 

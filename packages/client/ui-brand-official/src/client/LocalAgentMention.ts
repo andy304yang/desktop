@@ -81,8 +81,8 @@ export function registerLocalAgentMention(ctx: Context) {
     },
   }
 
-  ctx.effect(() => ctx.inputTriggers.registerSource(source), 'Sprix local Agent @ source')
-  ctx.effect(() => ctx.uiConversation.userText.register(mentionRule), 'Sprix local Agent mention text')
+  ctx.effect(() => ctx.inputTriggers.registerSource(source), '闪电AI local Agent @ source')
+  ctx.effect(() => ctx.uiConversation.userText.register(mentionRule), '闪电AI local Agent mention text')
   ctx.slots.inject('conversation.user.text.node', () => ctx.slots.register({
     name: 'conversation.user.text.node', key: 'sprix-local-agent', priority: 100,
   }, ({ node }) => createElement('strong', null, '@' + node.data.name)))

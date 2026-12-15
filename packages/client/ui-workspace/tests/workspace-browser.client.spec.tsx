@@ -361,7 +361,7 @@ describe('WorkspaceBrowser', () => {
     }
   })
 
-  it.each(['workspace', 'workspace-tree'] as const)('only shows a Sprix conversation row after the draft becomes a conversation in %s view', (mode) => {
+  it.each(['workspace', 'workspace-tree'] as const)('only shows a 闪电AI conversation row after the draft becomes a conversation in %s view', (mode) => {
     vi.stubGlobal('sprixTestMarket', {})
     try {
       const preferences = createWorkspaceViewStore().create()
@@ -380,7 +380,7 @@ describe('WorkspaceBrowser', () => {
     }
   })
 
-  it.each(['workspace', 'workspace-tree'] as const)('uses recent activity and disables conversation drag in the Sprix %s view', (mode) => {
+  it.each(['workspace', 'workspace-tree'] as const)('uses recent activity and disables conversation drag in the 闪电AI %s view', (mode) => {
     vi.stubGlobal('sprixTestMarket', {})
     try {
       const preferences = createWorkspaceViewStore().create()
@@ -2856,7 +2856,7 @@ describe('WorkspaceBrowser', () => {
     expect(screen.queryByRole('dialog', { name: '删除工作区' })).toBeNull()
   })
 
-  it('explains that Sprix desktop removes project chats and keeps local files', () => {
+  it('explains that 闪电AI desktop removes project chats and keeps local files', () => {
     vi.stubGlobal('sprixTestMarket', {})
     try {
       const project = workspace('alpha', ['session'], 'Alpha')

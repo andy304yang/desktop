@@ -11,7 +11,7 @@ async function planProjectFolder(title: unknown): Promise<string> {
     || /[. ]$/.test(title) || /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(title)) {
     throw new Error('此项目名称无法用作文件夹名，请修改名称。')
   }
-  const parent = join(await realpath(app.getPath('documents')), 'SprixAI', 'Projects')
+  const parent = join(await realpath(app.getPath('documents')), '闪电AI', 'Projects')
   for (let suffix = 0; suffix < 10_000; suffix++) {
     const path = join(parent, suffix === 0 ? title : title + suffix)
     try { await lstat(path) }
@@ -38,7 +38,7 @@ export function installDesktopDirectoryPicker(getWindow: () => BrowserWindow | u
     assertDesktopSender(event, ['app'])
     return window
   }
-  ipcMain.handle(DESKTOP_IPC.directoryPick, async event => {
+  ipcMain.handle(DESKTOP_IPC.directoryPick, async (event) => {
     const window = requireWindow(event)
     const existing = pending.get(window)
     if (existing !== undefined) return existing
@@ -75,12 +75,12 @@ export function installDesktopDirectoryPicker(getWindow: () => BrowserWindow | u
     if (path !== confirmedPath) throw new Error('文件夹已被占用。请重新确认新的目录路径。')
     const parent = dirname(path)
     for (const directory of [dirname(parent), parent]) {
-      await mkdir(directory).catch(error => {
+      await mkdir(directory).catch((error) => {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
       })
       if (await realpath(directory) !== directory) throw new Error('项目默认目录已被重定向，请选择实际文件夹。')
     }
-    await mkdir(path).catch(error => {
+    await mkdir(path).catch((error) => {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
       throw new Error('文件夹已被占用。请重新确认新的目录路径。')
     })

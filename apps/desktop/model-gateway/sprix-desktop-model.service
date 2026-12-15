@@ -1,5 +1,5 @@
 [Unit]
-Description=Sprix Desktop DeepSeek model gateway
+Description=闪电AI Desktop DeepSeek model gateway
 After=network-online.target
 Wants=network-online.target
 

@@ -17,17 +17,17 @@ export function SprixGettingStartedNodeView({ sessionId, focusComposer, t, useIn
     function confirm() {
       if (document.visibilityState === 'visible') {
         void api?.call('gettingStartedShown', { sessionId })
-          .catch((error) => { console.warn('Sprix welcome could not be confirmed', error) })
+          .catch((error) => { console.warn('闪电AI welcome could not be confirmed', error) })
       }
     }
     confirm()
     document.addEventListener('visibilitychange', confirm)
     return () => document.removeEventListener('visibilitychange', confirm)
   }, [sessionId])
-  return <article className={css.guide} aria-label="Sprix Bot 的欢迎介绍">
-    <div className={css.author}><SprixBrandMark size={20} /> <span>Sprix Bot</span></div>
+  return <article className={css.guide} aria-label="闪电AI Bot 的欢迎介绍">
+    <div className={css.author}><SprixBrandMark size={20} /> <span>闪电AI Bot</span></div>
     <header className={css.intro}>
-      <h2>欢迎使用 Sprix</h2>
+      <h2>欢迎使用 闪电AI</h2>
       <p>先在下方试一件你想做的事。现在就能开始，不用先连接外部 Bot。</p>
     </header>
     <SprixGuideCarousel t={t} finish={{ label: t('sprix.guide.startChat'), run: focusComposer, disabled: writingLocked }} />

@@ -55,7 +55,7 @@ async function authenticate(root: string): Promise<void> {
           }
         } catch { /* CLI may print non-protocol diagnostics. */ }
       })
-      send(1, 'initialize', { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'Sprix AI', version: '1.0' } })
+      send(1, 'initialize', { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: '闪电AI', version: '1.0' } })
     })
   } finally {
     lines.close()

@@ -14,7 +14,7 @@ export async function readSprixPermissionReset(home: string): Promise<SprixPermi
   if (raw === undefined) return undefined
   const state = JSON.parse(raw) as Partial<SprixPermissionReset>
   if (!state || typeof state.epoch !== 'string' || !/^[0-9a-f-]{36}$/i.test(state.epoch)
-    || typeof state.resetDefault !== 'boolean') throw new Error('无法核对 Sprix 设备权限状态。')
+    || typeof state.resetDefault !== 'boolean') throw new Error('无法核对 闪电AI 设备权限状态。')
   return { epoch: state.epoch, resetDefault: state.resetDefault }
 }
 
@@ -76,7 +76,7 @@ export class SprixWorkspaceHomes {
   }
 
   async forAccount(accountId: string | undefined): Promise<string> {
-    if (accountId !== undefined && !validAccount.test(accountId)) throw new Error('Sprix 工作区账号无效。')
+    if (accountId !== undefined && !validAccount.test(accountId)) throw new Error('闪电AI 工作区账号无效。')
     const home = join(this.root, accountId ?? 'signed-out')
     if (accountId !== undefined) {
       let owner = await readOptional(this.legacyOwnerPath)

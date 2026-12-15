@@ -116,7 +116,7 @@ export function DesktopLogin({ t }: { t: TaskFlowTranslate }) {
     let active = true
     void api.call<string | undefined>('gettingStarted').then((sessionId) => {
       if (active && sessionId) window.dispatchEvent(new CustomEvent('sprix:open-getting-started', { detail: sessionId }))
-    }).catch((error) => { console.warn('Sprix welcome could not be opened', error) })
+    }).catch((error) => { console.warn('闪电AI welcome could not be opened', error) })
     return () => { active = false }
   }, [api, ready])
 
@@ -177,7 +177,7 @@ export function DesktopLogin({ t }: { t: TaskFlowTranslate }) {
   return <dialog ref={dialog} className={css.login} aria-label={title}
     onCancel={event => event.preventDefault()}>
     <header className={css.loginHeader} data-window-drag>
-      <OfficialBrandMark size={23}/><strong>Sprix AI</strong><small>{t('login.testEnvironment')}</small>
+      <OfficialBrandMark size={23}/><strong>闪电AI</strong><small>{t('login.testEnvironment')}</small>
     </header>
     {ready === undefined ? <form onSubmit={(event) => {
       event.preventDefault()

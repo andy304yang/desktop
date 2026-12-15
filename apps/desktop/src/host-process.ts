@@ -320,7 +320,7 @@ export class DesktopHostProcess {
 
   async finalizeQuit(accountId?: string): Promise<void> {
     const response = await this.control({ type: 'quit-finalize', ...(accountId === undefined ? {} : { accountId }) }, 8_000,
-      'desktop quit: Sprix settlement timed out', 'desktop quit')
+      'desktop quit: 闪电AI settlement timed out', 'desktop quit')
     if (response.type !== 'quit-finalize') throw new Error('desktop quit: Host answered with a different control response')
   }
 

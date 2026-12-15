@@ -82,7 +82,7 @@ async function bench(access: ClientAccessState, options: { ungroupedSession?: Se
 }
 
 describe('Workspace header actions under the page access snapshot', () => {
-  it('offers Rename and Remove in the Sprix conversation menu', async () => {
+  it('offers Rename and Remove in the 闪电AI conversation menu', async () => {
     vi.stubGlobal('sprixTestMarket', {})
     const sessionId = 's1' as SessionId
     const runtime = await bench(new ClientAccessState({ type: 'baseline', owner: true }), { ungroupedSession: sessionId })

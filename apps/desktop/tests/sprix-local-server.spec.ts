@@ -13,7 +13,7 @@ vi.mock('electron', () => ({
 vi.mock('../src/sprix-legacy-agent.ts', () => ({ sprixTestOrigin: environment.origin, legacyAgent: vi.fn() }))
 import { createMarketClient } from '../src/sprix-market.ts'
 
-it.runIf(process.env.SPRIX_LOCAL_INTEGRATION === '1')('uses the local Sprix API for OTP, session recovery, market and settlement', async () => {
+it.runIf(process.env.SPRIX_LOCAL_INTEGRATION === '1')('uses the local 闪电AI API for OTP, session recovery, market and settlement', async () => {
   environment.path = await mkdtemp(join(tmpdir(), 'sprix-local-integration-'))
   const http = globalThis.fetch
   let code = ''

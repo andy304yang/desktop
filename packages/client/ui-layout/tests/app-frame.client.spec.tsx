@@ -226,7 +226,7 @@ describe('AppFrame', () => {
     expect(tracks(frame)).toEqual([280, 0])
   })
 
-  it('keeps the Sprix rail at minimum width and restores the expanded sidebar after widening', () => {
+  it('keeps the 闪电AI rail at minimum width and restores the expanded sidebar after widening', () => {
     document.documentElement.setAttribute('data-sprix-desktop', '')
     try {
       frameWidth = 1280
@@ -254,7 +254,7 @@ describe('AppFrame', () => {
   it.each([
     { width: 1920, sprix: false }, { width: 390, sprix: false },
     { width: 1280, sprix: true }, { width: 520, sprix: true },
-  ])('keeps Windows caption controls mounted at $width px with a zero-width collapsed column (Sprix: $sprix)', ({ width, sprix }) => {
+  ])('keeps Windows caption controls mounted at $width px with a zero-width collapsed column (闪电AI: $sprix)', ({ width, sprix }) => {
     document.documentElement.setAttribute('data-windows-titlebar', '')
     if (sprix) document.documentElement.setAttribute('data-sprix-desktop', '')
     try {

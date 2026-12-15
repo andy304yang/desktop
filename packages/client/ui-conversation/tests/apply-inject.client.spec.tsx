@@ -625,7 +625,7 @@ describe('Conversation inject API', () => {
     expect(view.container.querySelector('[data-ref-chip="folder"]')?.getAttribute('title')).toBe('@"my project/"')
   })
 
-  it('stores the original native path for Sprix desktop draft files even inside the current project', async () => {
+  it('stores the original native path for 闪电AI desktop draft files even inside the current project', async () => {
     vi.stubGlobal('sprixTestMarket', {})
     vi.stubGlobal('__DSH_HOST_PATHS__', { pathFor: (file: File) => `/proj/${file.name}` })
     onTestFinished(() => { vi.unstubAllGlobals() })

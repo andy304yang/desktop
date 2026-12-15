@@ -1,9 +1,9 @@
 /**
- * Sprix Desktop Design System v1.1 — Obsidian Ink & Archival Paper Edition
+ * 闪电AI Desktop Design System v1.1 — Obsidian Ink & Archival Paper Edition
  * 1:1 synced with Figma Variables:
- *   - Sprix DS v1 / Primitives
- *   - Sprix DS v1 / Semantic (Light & Dark modes)
- *   - Sprix DS v1 / Geometry (Desktop scale)
+ *   - 闪电AI DS v1 / Primitives
+ *   - 闪电AI DS v1 / Semantic (Light & Dark modes)
+ *   - 闪电AI DS v1 / Geometry (Desktop scale)
  */
 
 @layer reset, tokens, base, layouts, components, utilities;

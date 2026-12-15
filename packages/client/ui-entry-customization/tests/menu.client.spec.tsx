@@ -218,7 +218,7 @@ describe('More menu registrations', () => {
     }
   })
 
-  it('opens the Sprix plugin creator with an isolated draft', async () => {
+  it('opens the 闪电AI plugin creator with an isolated draft', async () => {
     vi.stubGlobal('sprixTestMarket', {})
     try {
       const b = await bench('zh')

@@ -12,14 +12,14 @@ type CompleteModel = (body: object, signal: AbortSignal) => Promise<string>
 
 function modelError(status: number): string {
   switch (status) {
-    case 401: case 403: return '请登录当前 Sprix 账号后再使用桌面模型。'
+    case 401: case 403: return '请登录当前 闪电AI 账号后再使用桌面模型。'
     case 400: case 413: return '模型请求超出输入限制，请缩短对话或减少图片后重试。'
     case 429: return '桌面模型已达到使用上限，请稍后重试。'
     default: return '桌面模型服务暂不可用，请稍后重试。'
   }
 }
 
-/** Forward a single model call using the Desktop's existing Sprix session. */
+/** Forward a single model call using the Desktop's existing 闪电AI session. */
 export async function completeDesktopModel(
   body: object, accessToken: () => Promise<string | undefined>, signal: AbortSignal,
 ): Promise<string> {

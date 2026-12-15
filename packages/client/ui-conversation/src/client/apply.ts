@@ -524,7 +524,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
               uploads.push(file)
               continue
             }
-            // Sprix shares one draft across workspaces. Keep native selections
+            // 闪电AI shares one draft across workspaces. Keep native selections
             // bound to the selected file before any workspace summary arrives.
             const referencePath = 'sprixTestMarket' in globalThis ? path : relativizeToCwd(path, cwd)
             // A completed directory chip needs closed quotes; the directory grammar keeps them open for drill.

@@ -36,7 +36,7 @@ it.each(workspacePages)('keeps window dragging outside the scrollable content of
   expect(strip?.parentElement).toBe(content.parentElement?.parentElement)
 })
 
-it.each(workspacePages)('keeps the Sprix toolbar outside the heading of $label so it can stick while scrolling', (page) => {
+it.each(workspacePages)('keeps the 闪电AI toolbar outside the heading of $label so it can stick while scrolling', (page) => {
   document.documentElement.setAttribute('data-sprix-desktop', '')
   try {
     render(<WorkspacePage page={page} t={t}/>)

@@ -365,7 +365,7 @@ it('continues an unbound account after confirmed identity and the eligibility ag
   fireEvent.change(screen.getByRole('textbox', { name: '身份证号' }), { target: { value: '12345619990101002X' } })
   fireEvent.click(screen.getByRole('button', { name: '生成支付宝核验二维码' }))
   await screen.findByRole('img', { name: '支付宝身份核验二维码' })
-  expect(screen.queryByRole('heading', { name: 'Sprix AI 接单服务协议' })).toBeNull()
+  expect(screen.queryByRole('heading', { name: '闪电AI 接单服务协议' })).toBeNull()
   const confirm = await screen.findByRole<HTMLButtonElement>('button', { name: /同意并开通接单资格/ }, { timeout: 4000 })
   expect(confirm.disabled).toBe(true)
   fireEvent.click(confirm)

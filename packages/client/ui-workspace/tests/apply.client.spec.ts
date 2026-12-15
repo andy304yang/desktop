@@ -599,7 +599,7 @@ describe('ui-workspace apply', () => {
     vi.stubGlobal('sprixTestMarket', {})
     try {
       const b = await bench()
-      b.setSessions(sessionState([{ ...summary('one', 1), displayTitle: 'Sprix chat' }]))
+      b.setSessions(sessionState([{ ...summary('one', 1), displayTitle: '闪电AI chat' }]))
       declare(b.slots, 'sidebar.workspaces', 'shell.overlay')
       await b.ctx.plugin({ inject: [...inject], apply }).await()
       const archiveSession = vi.spyOn(b.ctx.uiWorkspace, 'archiveSession').mockResolvedValue(undefined)
@@ -609,7 +609,7 @@ describe('ui-workspace apply', () => {
       archive.archiveSession(sid('one'))
       expect(archiveSession).not.toHaveBeenCalled()
       expect(confirm.hooks.archiveRequest.getSnapshot()).toMatchObject({
-        sessionId: 'one', displayTitle: 'Sprix chat', removeConversation: true,
+        sessionId: 'one', displayTitle: '闪电AI chat', removeConversation: true,
       })
       await confirm.stopAndArchiveSession(sid('one'), { removeConversation: true })
       expect(archiveSession).toHaveBeenCalledExactlyOnceWith('one', { removeConversation: true })

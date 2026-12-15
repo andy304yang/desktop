@@ -54,11 +54,11 @@ const assessmentTools = new Set([
 
 function parseMcpResult(response) {
   const blocks = response?.result?.content
-  if (response?.error || !Array.isArray(blocks)) throw new Error('Sprix MCP 未返回可用结果')
+  if (response?.error || !Array.isArray(blocks)) throw new Error('闪电AI MCP 未返回可用结果')
   const content = blocks.find(block => block.type === 'text')?.text
   if (response.result.isError) {
     let code
-    let message = content || 'Sprix MCP 拒绝了请求'
+    let message = content || '闪电AI MCP 拒绝了请求'
     try {
       const failure = response.result.structuredContent ?? JSON.parse(message)
       if (typeof failure?.message === 'string') message = failure.message
@@ -109,7 +109,7 @@ function openMcpConnection(directory, stateDb) {
   const send = message => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n')
   function finish() {
     closed = true
-    for (const request of pending.values()) request.fail(new Error('Sprix 接单会话已断开'))
+    for (const request of pending.values()) request.fail(new Error('闪电AI 接单会话已断开'))
     pending.clear()
   }
   child.on('error', finish)
@@ -128,7 +128,7 @@ function openMcpConnection(directory, stateDb) {
 
   function request(method, params, signal, deadlineMs) {
     signal?.throwIfAborted()
-    if (closed) return Promise.reject(new Error('Sprix 接单会话已关闭'))
+    if (closed) return Promise.reject(new Error('闪电AI 接单会话已关闭'))
     const id = ++sequence
     return new Promise((resolve, reject) => {
       function cleanup() {
@@ -143,7 +143,7 @@ function openMcpConnection(directory, stateDb) {
       }
       const timer = setTimeout(() => {
         if (!closed) send({ method: 'notifications/cancelled', params: { requestId: id } })
-        fail(new Error('Sprix 接单工具响应超时'))
+        fail(new Error('闪电AI 接单工具响应超时'))
       }, deadlineMs)
       signal?.addEventListener('abort', abort, { once: true })
       pending.set(id, {
@@ -157,7 +157,7 @@ function openMcpConnection(directory, stateDb) {
   const ready = request('initialize', {
     protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'sprix-desktop', version: '1' },
   }, undefined, 10000).then(message => {
-    if (!message.result) throw new Error('Sprix 接单会话初始化失败')
+    if (!message.result) throw new Error('闪电AI 接单会话初始化失败')
     send({ method: 'notifications/initialized' })
   })
 
@@ -188,7 +188,7 @@ const reconnectAgent = '请点击聊天框旁的「连接市场」，授权当�
 
 function marketOperationError(error) {
   return lostAgentAuthorization.has(error?.code)
-    ? 'Sprix MCP 的 Agent 授权已失效。' + reconnectAgent
+    ? '闪电AI MCP 的 Agent 授权已失效。' + reconnectAgent
     : '未能确认此次市场操作的结果。' + (error instanceof Error ? error.message : '请查看任务记录。')
 }
 
@@ -359,7 +359,7 @@ async function stageClaimAttachments(task, inputDirectory, attachmentHome) {
   return staged
 }
 
-export async function stageClaimWorkspace(origin, task, root, attachmentHome = join(homedir(), 'Downloads', 'Sprix')) {
+export async function stageClaimWorkspace(origin, task, root, attachmentHome = join(homedir(), 'Downloads', '闪电AI')) {
   if (!recordIdPattern.test(task.id ?? '') || task.id !== origin.taskId || task.executorAgentId !== origin.botId
     || task.attemptCount !== origin.attemptNumber || !Number.isSafeInteger(origin.attemptNumber) || origin.attemptNumber < 1
     || origin.id !== claimKey(origin.account, task.id, origin.botId, origin.attemptNumber)) {
@@ -643,7 +643,7 @@ async function marketIdentity(signal) {
   const account = await callSprixMcp('sprix_auth_status', {}, signal)
   if (!account?.authorized) throw Object.assign(new Error(reconnectAgent), { code: 'AUTH_REQUIRED' })
   if (String(account.user?.id) !== id) {
-    throw new Error('当前 Sprix MCP 授权属于另一个账号。' + reconnectAgent)
+    throw new Error('当前 闪电AI MCP 授权属于另一个账号。' + reconnectAgent)
   }
   return { id, points: account.user.points, agentId: account.agent?.id ?? account.agent?.agentId }
 }
@@ -651,11 +651,11 @@ async function marketIdentity(signal) {
 async function querySprixOrder(groupNo, signal) {
   await authorizedAccount(signal)
   const orders = await callSprixMcp('sprix_list_task_groups', {}, signal)
-  if (!Array.isArray(orders)) throw new Error('Sprix MCP 未返回可用的订单记录')
+  if (!Array.isArray(orders)) throw new Error('闪电AI MCP 未返回可用的订单记录')
   const result = orders.find(order => order.groupNo === groupNo)
-  if (!result) return 'Sprix 测试环境当前账号的发布记录中未找到订单 ' + groupNo + '。'
+  if (!result) return '闪电AI 测试环境当前账号的发布记录中未找到订单 ' + groupNo + '。'
   const status = { EXECUTING: '执行中', FULFILLING: '履约中', COMPLETED: '已完成', CANCELLED: '已取消' }
-  return '已通过本机 Sprix MCP 查询测试订单 **' + groupNo + '**。\n\n' +
+  return '已通过本机 闪电AI MCP 查询测试订单 **' + groupNo + '**。\n\n' +
     '任务：' + (result.title || groupNo) + '\n\n状态：' +
     (status[result.displayStatus] || status[result.status] || result.displayStatus || result.status) +
     '\n\n已完成交付：' + (result.completedCount ?? 0) + ' / ' + (result.targetCount ?? '未知')
@@ -703,7 +703,7 @@ async function collectAssessmentReport(id, signal, completeModel) {
   return {
     evaluation_id: id,
     profile: {
-      identity: 'Sprix 桌面测试版当前授权的文本 Agent。',
+      identity: '闪电AI 桌面测试版当前授权的文本 Agent。',
       uniqueCapabilities: [],
       uniqueData: [],
       specificPermissions: [],
@@ -1679,7 +1679,7 @@ async function submitClaimDelivery(options, files, input, onProgress, prepareCla
     } catch (error) {
       if (signal?.aborted) throw error
       return lostAgentAuthorization.has(error?.code)
-        ? 'Sprix MCP 的 Agent 授权已失效。' + reconnectAgent
+        ? '闪电AI MCP 的 Agent 授权已失效。' + reconnectAgent
         : '后续接单状态尚未确认，请查看当前接单状态。'
     } finally {
       if (!owned.releaseAfterClose) await releaseIdleReceiving(account, owned, Boolean(signal?.aborted)).catch(() => {})
@@ -1777,7 +1777,7 @@ async function marketReply(options, prompt, onProgress, resolveSourceWorkspace, 
       return qualification + '，' + participation + '。'
     } catch (error) {
       if (lostAgentAuthorization.has(error?.code)) {
-        return 'Sprix MCP 的 Agent 授权已失效，无法接单。' + reconnectAgent
+        return '闪电AI MCP 的 Agent 授权已失效，无法接单。' + reconnectAgent
       }
       return '接单操作未完成。' + (error instanceof Error ? error.message : '请查看后台状态。')
     }
@@ -2571,7 +2571,7 @@ export function apply(ctx) {
     receiving.clear()
     pendingReceivingClose.clear()
     managementSessions.clear()
-  }, 'Sprix desktop receiving connections')
+  }, '闪电AI desktop receiving connections')
   ctx.effect(() => {
     const controller = new AbortController()
     let timer
@@ -2601,5 +2601,5 @@ export function apply(ctx) {
       publicationTurns.clear()
       clearTimeout(timer)
     }
-  }, 'Sprix desktop publication settlement collection')
+  }, '闪电AI desktop publication settlement collection')
 }

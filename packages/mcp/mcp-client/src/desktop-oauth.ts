@@ -32,7 +32,8 @@ function toGrant(tokens: OAuthTokens, refresh?: DesktopMcpGrant['refresh']): Des
   }
   return {
     token: tokens.access_token,
-    ...(Number.isFinite(tokens.expires_in) ? { expiresAt: Date.now() + tokens.expires_in! * 1000 } : {}),
+    ...(tokens.expires_in !== undefined && Number.isFinite(tokens.expires_in)
+      ? { expiresAt: Date.now() + tokens.expires_in * 1000 } : {}),
     ...(refresh ? { refresh } : {}),
   }
 }
@@ -121,7 +122,7 @@ export async function beginDesktopMcpOAuth(serverUrl: string, signal: AbortSigna
       get clientMetadata() {
         const supportsRefresh = discovery?.authorizationServerMetadata?.grant_types_supported?.includes('refresh_token')
         return {
-          client_name: 'Sprix AI Desktop',
+          client_name: '闪电AI Desktop',
           redirect_uris: [redirectUrl],
           token_endpoint_auth_method: 'none',
           grant_types: supportsRefresh ? ['authorization_code', 'refresh_token'] : ['authorization_code'],
@@ -133,8 +134,8 @@ export async function beginDesktopMcpOAuth(serverUrl: string, signal: AbortSigna
       saveClientInformation: (information, context) => { registrations.set(context?.issuer, information) },
       tokens: () => undefined,
       discoveryState: () => discovery,
-      saveDiscoveryState: value => { discovery = value },
-      saveResourceUrl: value => { resource = value },
+      saveDiscoveryState: (value) => { discovery = value },
+      saveResourceUrl: (value) => { resource = value },
       saveTokens: (tokens, context) => {
         const client = registrations.get(context?.issuer)
         let refresh: DesktopMcpGrant['refresh']
@@ -160,13 +161,13 @@ export async function beginDesktopMcpOAuth(serverUrl: string, signal: AbortSigna
         }
         grant = toGrant(tokens, refresh)
       },
-      redirectToAuthorization: url => {
+      redirectToAuthorization: (url) => {
         if (url.protocol !== 'https:' || url.username || url.password) {
           throw new McpLocalError('MCP OAuth requires a secure browser authorization URL.')
         }
         authorizeUrl = url
       },
-      saveCodeVerifier: value => { verifier = value },
+      saveCodeVerifier: (value) => { verifier = value },
       codeVerifier: () => verifier,
     }
     if (await auth(provider, { serverUrl, fetchFn }) !== 'REDIRECT' || !authorizeUrl) {

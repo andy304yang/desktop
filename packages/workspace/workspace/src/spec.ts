@@ -62,7 +62,7 @@ export const workspaceDomainState = z.object({
   defaultWorkspaceId: workspaceId.optional(),
   workspaceIds: z.array(workspaceId),
   archivedSessionIds: z.array(sessionId).default([]),
-  /** Sessions removed from Sprix desktop are hidden and cannot be restored as archives. */
+  /** Sessions removed from 闪电AI desktop are hidden and cannot be restored as archives. */
   removedSessionIds: z.array(sessionId).optional(),
   pinnedSessionIds: z.array(sessionId).default([]),
   pendingMutation: workspacePendingMutation.optional(),

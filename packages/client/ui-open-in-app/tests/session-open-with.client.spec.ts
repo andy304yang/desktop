@@ -43,7 +43,7 @@ it.each([null, [], ['unlabelled']])('omits unavailable catalog %j from both menu
   for (const kind of ['session', 'sessionHeader'] as const) expect(b.resolve(kind).source.getSnapshot()).toEqual([])
 })
 
-it('keeps Open in on the Sprix conversation header only', async () => {
+it('keeps Open in on the 闪电AI conversation header only', async () => {
   vi.stubGlobal('sprixTestMarket', {})
   onTestFinished(() => { vi.unstubAllGlobals() })
   const b = bench()

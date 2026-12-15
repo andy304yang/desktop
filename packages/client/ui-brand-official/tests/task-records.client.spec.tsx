@@ -56,7 +56,7 @@ it.each(['restored account', 'signed out', 'focus moved'] as const)(
     const other = screen.getByRole('button', { name: '其他操作' })
     if (scenario === 'focus moved') other.focus()
     await act(async () => { recovered.resolve(scenario === 'signed out' ? null : { id: 'account-recovered' }) })
-    if (scenario === 'signed out') expect(await screen.findByText('请先登录 Sprix 账户。')).toBeTruthy()
+    if (scenario === 'signed out') expect(await screen.findByText('请先登录 闪电AI 账户。')).toBeTruthy()
     else expect(await screen.findByRole('button', { name: '刷新任务记录' })).toBeTruthy()
     expect(document.activeElement).toBe(scenario === 'focus moved' ? other : screen.getByRole('heading', { name: '任务记录' }))
   },

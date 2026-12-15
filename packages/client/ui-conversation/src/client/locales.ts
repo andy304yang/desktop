@@ -20,7 +20,7 @@ export const zh = {
   'placeholder.plan': PLAN_NEXT_ACTION_ZH,
   'placeholder.default': '发消息或创建任务, / 调用指令, @ 文件或对话',
   'placeholder.unavailable': '会话不可用',
-  'placeholder.hero': '告诉 Sprix AI，你想聊什么、完成什么…',
+  'placeholder.hero': '告诉 闪电AI，你想聊什么、完成什么…',
   'placeholder.workspace': '选择一个工作区开始',
   'placeholder.steerQueue': 'Cmd/Ctrl+Enter 插话发送全部排队消息',
   'input.commands': '添加文件或调用指令',

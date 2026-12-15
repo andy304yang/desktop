@@ -75,6 +75,6 @@ export async function legacyAgent(action: 'status' | 'begin' | 'finish' | 'parti
   } catch (error) {
     const stderr = (error as { stderr?: string }).stderr
     const reason = stderr?.split('\n').reverse().find(line => /^(?:sprix_client\.\w+|RuntimeError): /.test(line))
-    throw new Error(reason?.split(': ').slice(1).join(': ') || '旧 Sprix MCP 本地连接失败')
+    throw new Error(reason?.split(': ').slice(1).join(': ') || '旧 闪电AI MCP 本地连接失败')
   }
 }

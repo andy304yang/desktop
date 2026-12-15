@@ -847,7 +847,7 @@ it('asks the user where to save an approved browser download and reports the act
     { lease: reservation.lease, status: 'cancelled', name: 'download.txt' })
 })
 
-it('persists browser storage per verified Sprix account and workspace and revokes old account guests', async () => {
+it('persists browser storage per verified 闪电AI account and workspace and revokes old account guests', async () => {
   const f = await fixture('macos')
   const guests = new DesktopBrowserGuests(() => 'http://127.0.0.1:3456') as GuestsFixture
   guests.bind(f.window, () => () => {})

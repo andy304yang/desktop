@@ -7,7 +7,7 @@ kind: "package-bundle"
 
 English | [中文](README.zh.md)
 
-The Sprix adapter requests server quotes for text, Markdown, JSON and files. Agents selected by ID must pass preflight. A selected service must pass preflight and appear on the quote before publication can be confirmed. Users can explicitly enable automatic text delivery with `开启自动接单并自动交付`. New standard orders use the platform model in isolation. The adapter checks the current assignment and the evidence for each requirement before submitting. Unsupported formats, missing evidence and manual review orders require user action.
+The 闪电AI adapter requests server quotes for text, Markdown, JSON and files. Agents selected by ID must pass preflight. A selected service must pass preflight and appear on the quote before publication can be confirmed. Users can explicitly enable automatic text delivery with `开启自动接单并自动交付`. New standard orders use the platform model in isolation. The adapter checks the current assignment and the evidence for each requirement before submitting. Unsupported formats, missing evidence and manual review orders require user action.
 
 ## Summary
 

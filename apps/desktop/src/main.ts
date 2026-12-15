@@ -127,12 +127,17 @@ function restartDesktop(): void {
   quitWithoutConfirmation()
 }
 
+function applicationPaths() {
+  return resolveDesktopPaths(app.isPackaged && process.platform === 'darwin' && process.env.DSH_HOME === undefined
+    ? join(app.getPath('userData'), 'home') : undefined)
+}
+
 const recovery = new DesktopFatalRecovery({
   messages: () => currentDesktopLocale().messages,
   show: options => dialog.showMessageBox(options),
   stop: () => { shuttingDown = true; return stopForRecovery() },
   disablePlugins: async () => {
-    const manager = new DesktopProjectManager(resolveDesktopPaths(), runtimeResources())
+    const manager = new DesktopProjectManager(applicationPaths(), runtimeResources())
     const backupPath = await manager.disableAllPlugins()
     console.info('Desktop profile recovery completed:', { profilePatchBackup: backupPath ?? null, homePatch: 'unchanged' })
   },
@@ -417,7 +422,7 @@ async function main(): Promise<void> {
   const journalDirectory = process.env.DSH_DESKTOP_UPDATE_JOURNAL_DIR
   const updateJournal = journalDirectory === undefined ? undefined : new DesktopUpdateJournal(journalDirectory, app.getVersion())
   const resources = runtimeResources()
-  const paths = resolveDesktopPaths()
+  const paths = applicationPaths()
   const development = !app.isPackaged
   const primaryRuntime = development
     ? await developmentPrimaryRuntime()
@@ -1045,7 +1050,7 @@ async function main(): Promise<void> {
       }
       const stopReceiving = () =>
         host.finalizeQuit(accountId).catch((error: unknown) => {
-          console.error('Sprix session end: order interruption was not confirmed', error)
+          console.error('闪电AI session end: order interruption was not confirmed', error)
         })
       if (phoneChange !== undefined) await marketClient.confirmPhoneChange(phoneChange, stopReceiving)
       else await marketClient.logout(accountId, async () => {
@@ -1056,7 +1061,7 @@ async function main(): Promise<void> {
     } finally {
       if (backend.host === host) {
         await host.updateTasks('unlock').catch((error: unknown) => {
-          console.error('Sprix logout: Host admission unlock failed', error)
+          console.error('闪电AI logout: Host admission unlock failed', error)
         })
       }
     }
@@ -1730,10 +1735,10 @@ async function main(): Promise<void> {
     window.focus()
   }
 
-  if (app.isPackaged || process.env.DSH_DESKTOP_DEV_APP === '1') app.setAsDefaultProtocolClient('dsh')
+  if (app.isPackaged || process.env.DSH_DESKTOP_DEV_APP === '1') app.setAsDefaultProtocolClient('shandianai')
   app.on('open-url', (event, url) => {
     event.preventDefault()
-    if (url === 'dsh://open' || url === 'dsh://open/') focusPrimaryWindow()
+    if (url === 'shandianai://open' || url === 'shandianai://open/') focusPrimaryWindow()
   })
 
   app.on('activate', (_event, hasVisibleWindows) => {
@@ -1753,7 +1758,7 @@ async function main(): Promise<void> {
     const settleOrders = host === undefined || backend.state.phase !== 'ready' || sessionEnding
       ? Promise.resolve()
       : host.finalizeQuit().catch((error: unknown) => {
-        console.error('Sprix quit: order interruption was not confirmed', error)
+        console.error('闪电AI quit: order interruption was not confirmed', error)
       })
     updateJournal?.action('quit-requested')
     quitConfirmation.dispose()

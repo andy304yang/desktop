@@ -2,48 +2,48 @@
 # section, a hash of its English and Chinese blocks outside code blocks and generated regions.
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/sprix-desktop-design-baseline.md
-/sprix-desktop-design-baseline:
-  en: 98df6b444648d2d0
-  zh: 23febea3372d2fec
-/sprix-desktop-design-baseline/pinned-upstream-reference:
-  en: 3f7ef87fd9835bc0
-  zh: 08492d976e42f29c
-/sprix-desktop-design-baseline/inherited-and-extended-patterns:
-  en: 5b933536f424531c
-  zh: e87db0bbd632c158
-/sprix-desktop-design-baseline/product-boundaries-and-review:
-  en: 8e7f1563a5903ec1
-  zh: 74b8008a210095b4
-/sprix-desktop-design-baseline/sprix-desktop-v1-1:
-  en: aff29a57be69cb54
-  zh: 68a5d6a51b9f661b
-/sprix-desktop-design-baseline/single-source-for-tokens-and-components:
+/ai-desktop-design-baseline:
+  en: 83543b04db92592a
+  zh: 58d4c0957587ca11
+/ai-desktop-design-baseline/pinned-upstream-reference:
+  en: 2189ceaf95b4d1fb
+  zh: fbab86283cd022d7
+/ai-desktop-design-baseline/inherited-and-extended-patterns:
+  en: edee883997c0ba68
+  zh: d939b6ad6edc8a6e
+/ai-desktop-design-baseline/product-boundaries-and-review:
+  en: f90637a3be47a7a7
+  zh: b10429f70f4363be
+/ai-desktop-design-baseline/ai-desktop-v1-1:
+  en: 71cd1a8fc3486373
+  zh: 7de83d9d4f6b7b51
+/ai-desktop-design-baseline/single-source-for-tokens-and-components:
   en: 3048a6b8df8d7f82
   zh: 8452e9a2d00ea17b
-/sprix-desktop-design-baseline/desktop-spacing:
-  en: 8562a5f71410ceeb
-  zh: f155ac53a61dd54c
-/sprix-desktop-design-baseline/desktop-typography:
-  en: e1f6545fb5b7f6c0
-  zh: 2173935579477213
-/sprix-desktop-design-baseline/buttons-and-feedback:
-  en: 25215ca3a5533352
-  zh: 896fd52397b80a9e
-/sprix-desktop-design-baseline/selection-states:
+/ai-desktop-design-baseline/desktop-spacing:
+  en: 171b343107c0408b
+  zh: 56b081e7d5d3c7ea
+/ai-desktop-design-baseline/desktop-typography:
+  en: 1d958624e04a4cfb
+  zh: 10edc19461eead01
+/ai-desktop-design-baseline/buttons-and-feedback:
+  en: 50f83e075a78bcac
+  zh: e5722f2017ad410a
+/ai-desktop-design-baseline/selection-states:
   en: a40d1c28b2e8e362
   zh: 3b1b07eb1a44b463
-/sprix-desktop-design-baseline/business-page-layout-and-controls:
-  en: 0271e027575c3c4d
-  zh: 2cbf7bc8e2106a37
-/sprix-desktop-design-baseline/local-migration-record-2026-12-07:
+/ai-desktop-design-baseline/business-page-layout-and-controls:
+  en: 486f5c9f65a6a976
+  zh: 1f4793f56c1f34d8
+/ai-desktop-design-baseline/local-migration-record-2026-12-07:
   en: d9d22cdf24f7bf68
   zh: ce4a4941b4d2184d
-/sprix-desktop-design-baseline/figma-page-20-coverage-review-2026-12-07:
-  en: 207b0d9d92c8a242
-  zh: a409bce92d327947
-/sprix-desktop-design-baseline/figma-page-20-coverage-review-2026-12-07/task-records-and-business-page-width:
+/ai-desktop-design-baseline/figma-page-20-coverage-review-2026-12-07:
+  en: 1ad649beb5610053
+  zh: 7b8e3874d8c717e8
+/ai-desktop-design-baseline/figma-page-20-coverage-review-2026-12-07/task-records-and-business-page-width:
   en: 1702999438ca1188
   zh: 165ba69861afebd2
-/sprix-desktop-design-baseline/figma-page-20-coverage-review-2026-12-07/external-skills-and-native-settings-boundaries:
-  en: 3a27875c0ea3157d
-  zh: ea979fb16d658ef7
+/ai-desktop-design-baseline/figma-page-20-coverage-review-2026-12-07/external-skills-and-native-settings-boundaries:
+  en: f8fa7805286de06d
+  zh: 5ce2487dae1388e9

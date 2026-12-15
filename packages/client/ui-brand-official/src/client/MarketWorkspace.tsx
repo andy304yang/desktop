@@ -158,7 +158,7 @@ export function MarketAccountPage({ title, children }: {
     <main className={css.content}>
       <MarketPageHeader title={title} headingRef={fallbackHeading} />
       {checking || !error
-        ? <p role="status">{accountId === null ? '请先登录 Sprix 账户。' : '正在核对当前账户…'}</p>
+        ? <p role="status">{accountId === null ? '请先登录 闪电AI 账户。' : '正在核对当前账户…'}</p>
         : <p role="alert" className={css.error}>{error}</p>}
       {error && <Button ref={retryButton} variant="outline" loading={checking} onClick={() => {
         setChecking(true)

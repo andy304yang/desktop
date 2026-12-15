@@ -1,11 +1,11 @@
 {
   "darwin:en-US": {
     "menu": [
-      { "label": "About Sprix AI", "role": "about" },
+      { "label": "About 闪电AI", "role": "about" },
       { "type": "separator" }
     ],
     "options": {
-      "applicationName": "Sprix AI",
+      "applicationName": "闪电AI",
       "applicationVersion": "1.0.0",
       "version": "",
       "copyright": "",
@@ -40,11 +40,11 @@
   },
   "win32:en-US": {
     "menu": [
-      { "label": "About Sprix AI" },
+      { "label": "About 闪电AI" },
       { "type": "separator" }
     ],
     "options": {
-      "applicationName": "Sprix AI",
+      "applicationName": "闪电AI",
       "applicationVersion": "1.0.0",
       "version": "",
       "copyright": "",

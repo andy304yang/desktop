@@ -7,7 +7,7 @@ kind: "package-reference"
 
 English | [中文](README.zh.md)
 
-The Sprix desktop accepts personal agent profiles from My Agents or a three-line chat draft beginning with `创建 Agent：`, `职责：` and `要求：`. Creation requires a click. A local profile stays with the account and can be mentioned in chat. Discover Agents opens a separate draft for a selected service. Task Hall shows the points balance and daily claim quota and rechecks eligibility before a confirmed claim. Catalog applications require explicit confirmation before connecting.
+The 闪电AI desktop accepts personal agent profiles from My Agents or a three-line chat draft beginning with `创建 Agent：`, `职责：` and `要求：`. Creation requires a click. A local profile stays with the account and can be mentioned in chat. Discover Agents opens a separate draft for a selected service. Task Hall shows the points balance and daily claim quota and rechecks eligibility before a confirmed claim. Catalog applications require explicit confirmation before connecting.
 
 ## Summary
 
@@ -35,7 +35,7 @@ The shipped Web and Desktop compositions already mount this plugin. Home feedbac
 
 ### Desktop workspace chrome
 
-The Sprix workspace pages share a macOS drag strip in the existing top clearance. It sits outside the scrollable content and leaves room for the native resize edge and column handles. The page controls and content do not move the window.
+The 闪电AI workspace pages share a macOS drag strip in the existing top clearance. It sits outside the scrollable content and leaves room for the native resize edge and column handles. The page controls and content do not move the window.
 
 ### Home feedback
 

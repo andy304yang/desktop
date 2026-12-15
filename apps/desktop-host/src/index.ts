@@ -116,7 +116,7 @@ async function main(): Promise<void> {
           await settleDesktopReceivingForExit(ctx, accountId)
           await send({ type: 'quit-finalize', requestId })
         } catch {
-          await send({ type: 'quit-finalize', requestId, error: 'Sprix order interruption was not confirmed' })
+          await send({ type: 'quit-finalize', requestId, error: '闪电AI order interruption was not confirmed' })
         }
       })().catch((error: unknown) => { console.error(error) })
       return
