@@ -263,12 +263,16 @@ function avatarUrl(value: unknown): string | undefined {
   } catch { /* Invalid profile URL. */ }
 }
 
+/** Only exact server defaults and empty nicknames follow the account's current phone. */
 function desktopProfile(profile: { id: string; nickname?: string; phone?: string; points?: number; avatarUrl?: string }) {
   const phone = profile.phone?.slice(-11) ?? ''
+  const suffix = /^\d{11}$/.test(phone) ? phone.slice(-4) : ''
+  const nickname = profile.nickname?.trim()
+  const isDefault = !nickname || nickname === '闪电AI 用户' || nickname === 'Sprix AI 用户'
   return {
     id: profile.id,
-    nickname: profile.nickname?.trim() || '闪电AI 账户',
-    maskedPhone: /^\d{11}$/.test(phone) ? phone.slice(0, 3) + '****' + phone.slice(-4) : '',
+    nickname: isDefault ? '闪电AI用户' + suffix : nickname,
+    maskedPhone: suffix ? phone.slice(0, 3) + '****' + suffix : '',
     points: profile.points,
     avatarUrl: avatarUrl(profile.avatarUrl),
   }
@@ -993,7 +997,7 @@ export function createMarketClient(onBrowserAccountChange: (accountId: string | 
         pendingAgent = {
           id, loginId: login.loginId, userCode, confirmationToken: preview.confirmationToken, userId: account.id, replacementRequired,
         }
-        return { authorized: false, previewId: id, nickname: account.nickname, replacementRequired, impacts }
+        return { authorized: false, previewId: id, nickname: desktopProfile(account).nickname, replacementRequired, impacts }
       }
       case 'agentApprove': {
         const pending = pendingAgent

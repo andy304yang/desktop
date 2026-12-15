@@ -28,6 +28,28 @@ afterEach(async () => {
   if (fixture.userData) await rm(fixture.userData, { recursive: true, force: true })
 })
 
+it.each([
+  ['闪电AI 用户', '+8613800000012', '闪电AI用户0012', '138****0012'],
+  ['Sprix AI 用户', '13900001234', '闪电AI用户1234', '139****1234'],
+  [undefined, '13800000000', '闪电AI用户0000', '138****0000'],
+  ['  ', undefined, '闪电AI用户', ''],
+  ['闪电AI 用户', '1234', '闪电AI用户', ''],
+  ['闪电AI 用户 A', '13800001234', '闪电AI 用户 A', '138****1234'],
+])('displays the account nickname %s with phone %s', async (nickname, phone, expected, maskedPhone) => {
+  fixture.userData = await mkdtemp(join(tmpdir(), 'sprix-nickname-'))
+  await writeFile(join(fixture.userData, 'sprix-test-session.bin'), JSON.stringify({
+    accessToken: 'fixture', refreshToken: 'fixture-refresh',
+    accessExpiresAt: new Date(Date.now() + 600_000).toISOString(),
+  }))
+  vi.stubGlobal('fetch', async (url: URL) => {
+    expect(url.pathname).toBe('/api/auth/me')
+    return Response.json({ id: '1000000001', nickname, phone })
+  })
+  const profile = await createMarketClient().request('accountProfile')
+  expect(profile).toMatchObject({ nickname: expected, maskedPhone })
+  expect(profile).not.toHaveProperty('phone')
+})
+
 it('reads participation and points for the same verified account without changing either', async () => {
   fixture.userData = await mkdtemp(join(tmpdir(), 'sprix-participation-fixture-'))
   await writeFile(join(fixture.userData, 'sprix-test-session.bin'), JSON.stringify({
@@ -818,7 +840,7 @@ it('authorizes the desktop account separately and requires explicit replacement 
   const id = '1000000001'
   let approved = false
   vi.stubGlobal('fetch', async (url: URL) => {
-    if (url.pathname === '/api/auth/me') return Response.json({ id })
+    if (url.pathname === '/api/auth/me') return Response.json({ id, nickname: '闪电AI 用户', phone: '13800005678' })
     if (url.pathname === '/api/auth/oauth/session') return Response.json({ replacementRequired: true, confirmationToken: 'preview' })
     if (url.pathname === '/api/auth/oauth/confirm') {
       approved = true
@@ -832,7 +854,8 @@ it('authorizes the desktop account separately and requires explicit replacement 
     return { authorized: true, userId: approved ? id : 'different' }
   })
   const client = createMarketClient()
-  const { previewId } = await client.request('agentPreview', {})
+  const { previewId, nickname } = await client.request('agentPreview', {})
+  expect(nickname).toBe('闪电AI用户5678')
   await expect(client.request('agentApprove', { previewId })).rejects.toThrow('请确认是否替换')
   expect(approved).toBe(false)
   await expect(client.request('agentApprove', { previewId, replace: 'yes' })).resolves.toEqual({ authorized: true })
