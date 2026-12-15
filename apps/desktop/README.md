@@ -8,7 +8,7 @@ English | [中文](README.zh.md)
 
 The 闪电AI edition uses the test server for SMS sign-in, market access and payments. Node packaging tools read the same test origin without initializing Electron. The main process checks the signed-in account before making requests and keeps provider credentials on the server. Development loads the Python client from the sibling `server/client` directory or `SPRIX_LEGACY_CLIENT_DIR`. Packaging copies the desktop entry point and its Python modules into `sprix-client` and uses the bundled interpreter.
 
-For accounts with a default or empty nickname, Desktop displays `闪电AI用户` followed by the last four digits of the registered phone number when available. Custom nicknames appear unchanged.
+For accounts with a default or empty nickname, Desktop displays `闪电AI用户` followed by the last four digits of the user ID. Changing the registered phone number leaves the nickname unchanged. Desktop preserves custom nicknames.
 
 ## Summary
 

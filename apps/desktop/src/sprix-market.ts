@@ -263,16 +263,15 @@ function avatarUrl(value: unknown): string | undefined {
   } catch { /* Invalid profile URL. */ }
 }
 
-/** Only exact server defaults and empty nicknames follow the account's current phone. */
+/** Default and empty nicknames use the stable business user ID across phone changes. */
 function desktopProfile(profile: { id: string; nickname?: string; phone?: string; points?: number; avatarUrl?: string }) {
   const phone = profile.phone?.slice(-11) ?? ''
-  const suffix = /^\d{11}$/.test(phone) ? phone.slice(-4) : ''
   const nickname = profile.nickname?.trim()
   const isDefault = !nickname || nickname === '闪电AI 用户' || nickname === 'Sprix AI 用户'
   return {
     id: profile.id,
-    nickname: isDefault ? '闪电AI用户' + suffix : nickname,
-    maskedPhone: suffix ? phone.slice(0, 3) + '****' + suffix : '',
+    nickname: isDefault ? '闪电AI用户' + profile.id.slice(-4) : nickname,
+    maskedPhone: /^\d{11}$/.test(phone) ? phone.slice(0, 3) + '****' + phone.slice(-4) : '',
     points: profile.points,
     avatarUrl: avatarUrl(profile.avatarUrl),
   }

@@ -29,13 +29,14 @@ afterEach(async () => {
 })
 
 it.each([
-  ['闪电AI 用户', '+8613800000012', '闪电AI用户0012', '138****0012'],
-  ['Sprix AI 用户', '13900001234', '闪电AI用户1234', '139****1234'],
-  [undefined, '13800000000', '闪电AI用户0000', '138****0000'],
-  ['  ', undefined, '闪电AI用户', ''],
-  ['闪电AI 用户', '1234', '闪电AI用户', ''],
-  ['闪电AI 用户 A', '13800001234', '闪电AI 用户 A', '138****1234'],
-])('displays the account nickname %s with phone %s', async (nickname, phone, expected, maskedPhone) => {
+  ['1000000012', '闪电AI 用户', '+8613800005678', '闪电AI用户0012', '138****5678'],
+  ['1000000012', '闪电AI 用户', '13900001234', '闪电AI用户0012', '139****1234'],
+  ['1234567890', 'Sprix AI 用户', '13900001234', '闪电AI用户7890', '139****1234'],
+  ['1000000000', undefined, '13800001234', '闪电AI用户0000', '138****1234'],
+  ['1000000001', '  ', undefined, '闪电AI用户0001', ''],
+  ['1000000001', '闪电AI 用户', '1234', '闪电AI用户0001', ''],
+  ['1000000001', '闪电AI 用户 A', '13800001234', '闪电AI 用户 A', '138****1234'],
+])('displays nickname for user ID %s, name %s and phone %s', async (id, nickname, phone, expected, maskedPhone) => {
   fixture.userData = await mkdtemp(join(tmpdir(), 'sprix-nickname-'))
   await writeFile(join(fixture.userData, 'sprix-test-session.bin'), JSON.stringify({
     accessToken: 'fixture', refreshToken: 'fixture-refresh',
@@ -43,7 +44,7 @@ it.each([
   }))
   vi.stubGlobal('fetch', async (url: URL) => {
     expect(url.pathname).toBe('/api/auth/me')
-    return Response.json({ id: '1000000001', nickname, phone })
+    return Response.json({ id, nickname, phone })
   })
   const profile = await createMarketClient().request('accountProfile')
   expect(profile).toMatchObject({ nickname: expected, maskedPhone })
@@ -855,7 +856,7 @@ it('authorizes the desktop account separately and requires explicit replacement 
   })
   const client = createMarketClient()
   const { previewId, nickname } = await client.request('agentPreview', {})
-  expect(nickname).toBe('闪电AI用户5678')
+  expect(nickname).toBe('闪电AI用户0001')
   await expect(client.request('agentApprove', { previewId })).rejects.toThrow('请确认是否替换')
   expect(approved).toBe(false)
   await expect(client.request('agentApprove', { previewId, replace: 'yes' })).resolves.toEqual({ authorized: true })
